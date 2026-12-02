@@ -70,11 +70,7 @@ export const PublicRegistrationPage: React.FC = () => {
   const [divisionId, setDivisionId] = useState<string>(() => enabledDivisions[0]?.id || '');
   const selectedDivision = useMemo(
     () =>
-      enabledDivisions.find((d) => d.id === divisionId && !tournament?.registrationAvailability?.[`${d.id}|${getDivisionFormat(d)}`]?.full) ||
-      enabledDivisions.find((d) => {
-        const format = getDivisionFormat(d);
-        return !tournament?.registrationAvailability?.[`${d.id}|${format}`]?.full;
-      }) ||
+      enabledDivisions.find((d) => d.id === divisionId) ||
       enabledDivisions[0],
     [enabledDivisions, divisionId, tournament]
   );
@@ -197,7 +193,7 @@ export const PublicRegistrationPage: React.FC = () => {
     })();
 
   const handleSubmit = async () => {
-    if (selectedAvailability?.full) {
+    if (selectedAvailability?.full && !tournament?.registrationConfig.enableWaitingList) {
       notify('error', 'ระดับมือและประเภทนี้มีผู้สมัครครบแล้ว กรุณาติดต่อผู้จัดรายการ');
       return;
     }
@@ -389,15 +385,22 @@ export const PublicRegistrationPage: React.FC = () => {
                     const availabilityLabel = availability?.unlimited
                       ? 'ไม่จำกัดจำนวน'
                       : availability?.full
-                      ? 'เต็ม — ติดต่อผู้จัด'
+                      ? tournament.registrationConfig.enableWaitingList
+                        ? 'เต็ม — สมัคร Waiting List ได้'
+                        : 'เต็ม — ติดต่อผู้จัด'
                       : `เหลือ ${availability?.remaining ?? 0} ทีม`;
                     return (
-                      <option key={d.id} value={d.id} disabled={availability?.full}>
+                      <option key={d.id} value={d.id} disabled={availability?.full && !tournament.registrationConfig.enableWaitingList}>
                         {d.nameTh} · {fmt === 'singles' ? 'เดี่ยว 1 คน' : 'คู่ 2 คน'} · {availabilityLabel} (฿{dFee})
                       </option>
                     );
                   })}
                 </select>
+                {selectedAvailability?.full && tournament.registrationConfig.enableWaitingList && (
+                  <div className="mt-2 rounded-lg border border-[#F3D28A] bg-[#FFF8E7] p-2.5 font-semibold text-[#8A5B00] dark:border-[#684B16] dark:bg-[#2B210E] dark:text-[#F8D37B]">
+                    ระดับนี้เต็มแล้ว ใบสมัครจะเข้า Waiting List และยังไม่ต้องชำระเงินจนกว่าผู้จัดจะเลื่อนเป็นผู้เข้าร่วม
+                  </div>
+                )}
               </div>
 
               <div className="p-2.5 rounded-xl bg-[#EFF6FF] dark:bg-[#162742] border border-[#BFDBFE] dark:border-[#2B4368] text-[#1D4ED8] dark:text-[#93C5FD] flex items-center gap-2 font-semibold">
@@ -754,7 +757,7 @@ export const PublicRegistrationPage: React.FC = () => {
             </div>
 
             <div className="flex justify-center">
-              <QRCodeMatrix value={statusUrl} size={156} />
+              <QRCodeMatrix value={statusUrl} size={156} fileName="registration-status-qr.png" />
             </div>
 
             <div className="p-2.5 rounded-xl bg-[#F7F6F2] dark:bg-[#0B121C] border border-[#E2DFD5] dark:border-[#25354C] text-[11px] font-mono truncate">

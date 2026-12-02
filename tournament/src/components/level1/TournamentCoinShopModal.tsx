@@ -3,6 +3,7 @@ import {
   Check,
   ClipboardList,
   Coins,
+  Download,
   History,
   LoaderCircle,
   Upload,
@@ -195,6 +196,17 @@ export const TournamentCoinShopModal: React.FC<{
     (productType === 'coin' || payload.subscriptionEligibility?.canPurchase !== false)
   );
 
+  const downloadPaymentQr = () => {
+    const source = paymentQr || payload.paymentQrImage;
+    if (!source) return;
+    const link = document.createElement('a');
+    link.href = source;
+    link.download = `${productType === 'coin' ? 'coin' : 'subscription'}-payment-qr.png`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
   const submitOrder = async () => {
     if (!canSubmit || !selectedPackage || !slipFile) return;
     if (slipFile.size > 1_800_000) {
@@ -300,8 +312,9 @@ export const TournamentCoinShopModal: React.FC<{
                 </div>
                 <p className="mt-3 font-bold">{selectedPackage?.name || 'กรุณาเลือกแพ็กเกจ'}</p>
                 {payload.promptPayReceiverName && <p className="mt-1 text-xs text-[#667085]">ผู้รับเงิน: {payload.promptPayReceiverName}</p>}
-                <div className="mt-4 grid min-h-52 place-items-center rounded-xl bg-[#F7F6F2] p-3 dark:bg-[#0B121C]">
+                <div className="mt-4 grid min-h-52 place-items-center gap-2 rounded-xl bg-[#F7F6F2] p-3 dark:bg-[#0B121C]">
                   {paymentQr ? <img src={paymentQr} alt="PromptPay QR ตามยอด" className="h-48 w-48 rounded-lg bg-white object-contain p-2" /> : payload.paymentQrImage ? <img src={payload.paymentQrImage} alt="QR ชำระเงินสำรอง" className="h-48 w-48 rounded-lg bg-white object-contain p-2" /> : <p className="max-w-48 text-center text-sm font-semibold text-[#667085]">Backoffice ยังไม่ได้ตั้ง PromptPay หรือ QR สำรอง</p>}
+                  {(paymentQr || payload.paymentQrImage) && <button type="button" onClick={downloadPaymentQr} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#C2BCAC] bg-white px-3 text-xs font-bold text-[#142642]"><Download className="h-4 w-4" />ดาวน์โหลด QR</button>}
                 </div>
                 <label className="mt-4 flex min-h-20 cursor-pointer items-center justify-center gap-3 rounded-xl border border-dashed border-[#C2BCAC] px-3 text-center text-sm font-bold transition hover:border-[#156143] hover:bg-[#156143]/5 dark:border-[#3D5270]">
                   <Upload className="h-5 w-5 text-[#156143]" /><span>{slipFile ? 'เปลี่ยนรูปสลิป' : 'เลือกรูปสลิป'}</span>

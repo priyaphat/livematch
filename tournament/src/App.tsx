@@ -546,7 +546,7 @@ const MainWorkspace: React.FC = () => {
               สแกนด้วยมือถือหรือแท็บเล็ตเพื่อเปิดเว็บแอปกรรมการแบบเต็มจอแยกออกจากระบบจัดการหลัก (ติดตั้งลงหน้าจอโฮมได้)
             </p>
             <div className="flex justify-center">
-              <QRCodeMatrix value={umpireAppUrl} size={168} />
+              <QRCodeMatrix value={umpireAppUrl} size={168} fileName="director-login-qr.png" />
             </div>
             <div className="p-2.5 rounded-lg bg-[#F7F6F2] dark:bg-[#0B121C] border border-[#E2DFD5] dark:border-[#25354C] text-[11px] font-mono truncate">
               {umpireAppUrl}

@@ -413,7 +413,9 @@ export const PublicPlayerStatusPage: React.FC = () => {
                         : 'warning'
                     }
                     label={
-                      data.player.paymentStatus === 'paid'
+                      data.player.waitingList
+                        ? `Waiting List${data.player.waitingPosition ? ` ลำดับ ${data.player.waitingPosition}` : ''} · ยังไม่ต้องชำระเงิน`
+                        : data.player.paymentStatus === 'paid'
                         ? `ชำระครบ ฿${data.player.amountPaid.toLocaleString()}`
                         : data.player.paymentStatus === 'pending_verify'
                         ? 'ส่งสลิปแล้ว · รอตรวจสอบ'
@@ -432,8 +434,14 @@ export const PublicPlayerStatusPage: React.FC = () => {
                       รอเจ้าหน้าที่อนุมัติใบสมัครก่อน ระบบจึงจะเปิดข้อมูลชำระเงินและปุ่มแนบสลิป
                     </div>
                   )}
+                  {!data.player.withdrawn && data.player.waitingList && data.player.documentStatus === 'approved' && (
+                    <div className="mt-2 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] p-2.5 text-[11px] text-[#1D4ED8] dark:border-[#2B4368] dark:bg-[#162742] dark:text-[#93C5FD]">
+                      ผ่านการประเมินมือแล้วและกำลังรอผู้จัดเลื่อนเป็นผู้เข้าร่วม ระบบจะเปิดการชำระเงินหลังเลื่อนสถานะ
+                    </div>
+                  )}
                   {!data.player.withdrawn &&
                     data.player.documentStatus === 'approved' &&
+                    !data.player.waitingList &&
                     data.player.paymentStatus !== 'paid' && (
                     <div className="mt-2 rounded-lg border border-[#E2DFD5] bg-white p-3 text-[11px] leading-5 dark:border-[#25354C] dark:bg-[#131E2E]">
                       <div className="font-bold text-[#156143] dark:text-[#4ADE80]">ข้อมูลชำระค่าสมัคร</div>
@@ -446,7 +454,7 @@ export const PublicPlayerStatusPage: React.FC = () => {
                       )}
                       {data.payment?.promptPayPayload && (
                         <div className="mt-3 flex flex-col items-center rounded-xl bg-[#F7F6F2] p-3 text-center dark:bg-[#0B121C]">
-                          <QRCodeMatrix value={data.payment.promptPayPayload} size={188} />
+                          <QRCodeMatrix value={data.payment.promptPayPayload} size={188} fileName="payment-qr.png" />
                           <div className="mt-2 font-bold">QR PromptPay ยอด ฿{(data.payment.amountSatang / 100).toLocaleString()}</div>
                           <div className="text-[10px] text-[#667085] dark:text-[#9AA8BC]">ยอดถูกฝังและล็อกอยู่ใน QR กรุณาตรวจชื่อผู้รับในแอปธนาคารก่อนยืนยัน</div>
                         </div>
@@ -455,6 +463,7 @@ export const PublicPlayerStatusPage: React.FC = () => {
                   )}
                   {!data.player.withdrawn &&
                     data.player.documentStatus === 'approved' &&
+                    !data.player.waitingList &&
                     data.player.paymentStatus !== 'paid' && (
                     <label className="mt-2 w-full min-h-[38px] px-3 rounded-lg border border-dashed border-[#156143] text-[#156143] dark:text-[#4ADE80] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer">
                       <Upload className="w-3.5 h-3.5" />

@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   Info,
   Lock,
   PauseCircle,
@@ -257,9 +258,10 @@ export const ToastStack: React.FC = () => {
 };
 
 /** Standards-compliant QR code used by registration, status and Director login flows. */
-export const QRCodeMatrix: React.FC<{ value: string; size?: number }> = ({
+export const QRCodeMatrix: React.FC<{ value: string; size?: number; fileName?: string }> = ({
   value,
   size = 132,
+  fileName = 'livematch-qr.png',
 }) => {
   const qr = QRCode.create(value, { errorCorrectionLevel: 'M' });
   const cells = qr.modules.size;
@@ -274,8 +276,23 @@ export const QRCodeMatrix: React.FC<{ value: string; size?: number }> = ({
     }
   }
 
+  const downloadQr = async () => {
+    const dataUrl = await QRCode.toDataURL(value, {
+      errorCorrectionLevel: 'M',
+      margin: quietZone,
+      width: Math.max(512, size * 2),
+      color: { dark: '#142642', light: '#FFFFFF' },
+    });
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = fileName.endsWith('.png') ? fileName : `${fileName}.png`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
   return (
-    <div className="inline-flex p-3 bg-white rounded-xl border border-[#E2DFD5]">
+    <div className="inline-flex flex-col items-center gap-2 p-3 bg-white rounded-xl border border-[#E2DFD5]">
       <svg
         width={size}
         height={size}
@@ -287,6 +304,16 @@ export const QRCodeMatrix: React.FC<{ value: string; size?: number }> = ({
         <rect width={viewSize} height={viewSize} fill="#FFFFFF" />
         {rects}
       </svg>
+      <button
+        type="button"
+        onClick={() => void downloadQr()}
+        className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg border border-[#D5D1C5] bg-white px-2.5 text-[11px] font-semibold text-[#142642] hover:bg-[#F7F6F2]"
+        aria-label="ดาวน์โหลด QR Code"
+        title="ดาวน์โหลด QR Code"
+      >
+        <Download className="h-3.5 w-3.5" />
+        {size >= 96 && <span>ดาวน์โหลด QR</span>}
+      </button>
     </div>
   );
 };

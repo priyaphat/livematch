@@ -257,3 +257,35 @@
   }
 }
 
+/* Public navigation intentionally keeps a visible horizontal scrollbar so TV,
+   tablet and mobile users can discover every tab without wrapping the layout. */
+.public-tab-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #9aa8bc #efece4;
+}
+
+.public-tab-scroll::-webkit-scrollbar {
+  height: 7px;
+}
+
+.public-tab-scroll::-webkit-scrollbar-track {
+  background: #efece4;
+  border-radius: 999px;
+}
+
+.public-tab-scroll::-webkit-scrollbar-thumb {
+  background: #9aa8bc;
+  border-radius: 999px;
+}
+
+.dark .public-tab-scroll {
+  scrollbar-color: #52657f #1b293d;
+}
+
+.dark .public-tab-scroll::-webkit-scrollbar-track {
+  background: #1b293d;
+}
+
+.dark .public-tab-scroll::-webkit-scrollbar-thumb {
+  background: #52657f;
+}

@@ -46,6 +46,9 @@ import {
 } from '../common/AthleteRegistrationFields';
 
 const getPlayerPaymentPresentation = (player: PlayerRecord) => {
+  if (player.waitingList) {
+    return { tone: 'info' as const, label: 'Waiting List · ยังไม่เปิดชำระเงิน', canConfirm: false };
+  }
   switch (player.paymentStatus) {
     case 'paid':
       return { tone: 'success' as const, label: `ชำระแล้ว ฿${player.amountPaid}`, canConfirm: false };
@@ -298,21 +301,12 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
   const handleUpdatePlayer = async (id: string, patch: Partial<PlayerRecord>, msg: string) => {
     try {
       const withdrawing = patch.withdrawn === true;
-      const res = await apiFetch<{ promotedPlayer?: PlayerRecord | null; promotedPlayerId?: string }>(`/api/players/${id}`, {
+      await apiFetch(`/api/players/${id}`, {
         method: withdrawing ? 'DELETE' : 'PATCH',
         body: withdrawing ? undefined : JSON.stringify(patch),
       });
       await refreshState();
-      if (res.promotedPlayer || res.promotedPlayerId) {
-        notify(
-          'success',
-          res.promotedPlayer
-            ? `${msg} · เลื่อนสิทธิ์ "${res.promotedPlayer.teamName}" จาก Waiting List อัตโนมัติแล้ว!`
-            : `${msg} · เลื่อนผู้สมัครลำดับแรกจาก Waiting List อัตโนมัติแล้ว`
-        );
-      } else {
-        notify('success', msg);
-      }
+      notify('success', msg);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'อัปเดตไม่สำเร็จ');
     }
@@ -1171,7 +1165,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                         </td>
                         <td className="py-4 px-3 align-top text-right">
                           <div className="inline-flex max-w-full flex-wrap items-center justify-end gap-1.5">
-                            {!p.checkedIn && !p.withdrawn && p.documentStatus === 'approved' && hasPermission('checkIn') && (
+                            {!p.checkedIn && !p.withdrawn && !p.waitingList && p.documentStatus === 'approved' && hasPermission('checkIn') && (
                               <button
                                 onClick={() =>
                                   handleUpdatePlayer(
@@ -1185,13 +1179,16 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                                 Check-in
                               </button>
                             )}
-                            {p.waitingList && !p.withdrawn && p.documentStatus !== 'rejected' && hasPermission('approveRegistration') && (
+                            {p.waitingList && !p.withdrawn && p.documentStatus === 'approved' && hasPermission('approveRegistration') && (
                               <button
                                 onClick={() => void handlePromoteWaitingPlayer(p)}
                                 className="min-h-[34px] px-2.5 rounded-lg border border-[#156143] text-[#156143] dark:text-[#4ADE80] font-semibold"
                               >
                                 เลื่อนเป็นสถานะปกติ
                               </button>
+                            )}
+                            {p.waitingList && !p.withdrawn && p.documentStatus === 'pending' && (
+                              <span className="text-[10px] font-semibold text-[#B7791F]">รอประเมินมือก่อนเลื่อน</span>
                             )}
                             {hasPermission('approveRegistration') && (
                               <button
@@ -1812,7 +1809,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                   </div>
 
                   <div className="p-3 rounded-xl bg-white border border-[#E2DFD5]">
-                    <QRCodeMatrix value={publicRegisterUrl} size={156} />
+                    <QRCodeMatrix value={publicRegisterUrl} size={156} fileName="player-registration-qr.png" />
                   </div>
 
                   <div className="w-full p-2.5 rounded-lg bg-white dark:bg-[#131E2E] border border-[#E2DFD5] dark:border-[#25354C] text-[11px] font-mono break-all text-left text-[#525C6B] dark:text-[#9AA8BC]">
@@ -1858,7 +1855,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                   </div>
 
                   <div className="p-3 rounded-xl bg-white border border-[#E2DFD5]">
-                    <QRCodeMatrix value={publicStatusUrl} size={156} />
+                    <QRCodeMatrix value={publicStatusUrl} size={156} fileName="player-status-qr.png" />
                   </div>
 
                   <div className="w-full p-2.5 rounded-lg bg-white dark:bg-[#131E2E] border border-[#E2DFD5] dark:border-[#25354C] text-[11px] font-mono break-all text-left text-[#525C6B] dark:text-[#9AA8BC]">
@@ -1898,7 +1895,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4" role="dialog" aria-modal="true">
           <div className="w-full max-w-md rounded-2xl border border-[#E2DFD5] bg-white p-5 text-center shadow-2xl dark:border-[#25354C] dark:bg-[#131E2E]">
             <div className="flex items-center justify-between"><div className="text-left"><h3 className="text-base font-bold">QR สมัครกรรมการออนไลน์</h3><p className="mt-1 text-[11px] text-[#667085] dark:text-[#9AA8BC]">สมัครฟรี · เอกสารแนบไม่บังคับ · ต้องรออนุมัติก่อนเข้าสู่ระบบ</p></div><button type="button" onClick={() => setShowDirectorOnlineModal(false)} className="p-2"><X className="h-5 w-5" /></button></div>
-            <div className="mx-auto mt-5 w-fit rounded-xl border border-[#E2DFD5] bg-white p-3"><QRCodeMatrix value={publicDirectorApplyUrl} size={210} /></div>
+            <div className="mx-auto mt-5 w-fit rounded-xl border border-[#E2DFD5] bg-white p-3"><QRCodeMatrix value={publicDirectorApplyUrl} size={210} fileName="director-registration-qr.png" /></div>
             <div className="mt-4 break-all rounded-lg bg-[#F7F6F2] p-3 text-left font-mono text-[11px] dark:bg-[#0B121C]">{publicDirectorApplyUrl}</div>
             <div className="mt-4 grid grid-cols-2 gap-2"><button type="button" onClick={() => { navigator.clipboard?.writeText(publicDirectorApplyUrl); notify('success', 'คัดลอกลิงก์สมัครกรรมการแล้ว'); }} className="min-h-10 rounded-lg border border-[#D8D5CC] text-xs font-bold"><Copy className="mr-1 inline h-4 w-4" />คัดลอกลิงก์</button><a href={publicDirectorApplyUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center justify-center gap-1 rounded-lg bg-[#156143] text-xs font-bold text-white"><ExternalLink className="h-4 w-4" />เปิดหน้าสมัคร</a></div>
           </div>
@@ -1987,7 +1984,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
               ) : (
                 <button
                   onClick={async () => {
-                    if (!window.confirm(`ยืนยันถอนตัวทีม ${editPlayer.teamName}? ทีมนี้จะไม่ถูกนับในโควตา และระบบจะเลื่อน Waiting List ลำดับแรกอัตโนมัติ`)) return;
+                    if (!window.confirm(`ยืนยันถอนตัวทีม ${editPlayer.teamName}? ทีมนี้จะไม่ถูกนับในโควตา ผู้จัดสามารถเลือกเลื่อนทีมจาก Waiting List ได้ภายหลัง`)) return;
                     await handleUpdatePlayer(
                       editPlayer.id,
                       { withdrawn: true },
@@ -2389,6 +2386,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                   typeof window !== 'undefined' ? window.location.origin : 'https://livematch.th'
                 }/?mode=umpire&code=${qrUmpire.loginCode12}`}
                 size={164}
+                fileName="director-login-qr.png"
               />
             </div>
             <div className="p-2 rounded-lg bg-[#F7F6F2] dark:bg-[#0B121C] font-mono text-xs">

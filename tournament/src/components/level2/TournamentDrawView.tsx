@@ -2573,6 +2573,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
             <QRCodeMatrix
               value={publicBracketUrl}
               size={140}
+              fileName="tournament-bracket-qr.png"
             />
             <div className="w-full p-2 rounded bg-[#F7F6F2] dark:bg-[#0B121C] border border-[#E2DFD5] dark:border-[#25354C] text-xs font-mono truncate">
               {publicBracketUrl}

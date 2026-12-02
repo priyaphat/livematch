@@ -21,7 +21,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { apiFetch } from '../../services/api';
+import { apiFetch, stageTournamentFile } from '../../services/api';
 import {
   CourtConfig,
   DivisionConfig,
@@ -59,6 +59,8 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
   });
   const [draft, setDraft] = useState<Tournament>(() => structuredClone(tournament));
   const [saving, setSaving] = useState(false);
+  const [uploadingPoster, setUploadingPoster] = useState(false);
+  const [posterPreviewUrl, setPosterPreviewUrl] = useState('');
 
   const changeSection = (nextSection: number) => {
     setSection(nextSection);
@@ -70,7 +72,52 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
 
   useEffect(() => {
     setDraft(structuredClone(tournament));
+    setPosterPreviewUrl('');
   }, [tournament]);
+
+  useEffect(() => () => {
+    if (posterPreviewUrl.startsWith('blob:')) URL.revokeObjectURL(posterPreviewUrl);
+  }, [posterPreviewUrl]);
+
+  const handlePosterUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      notify('error', 'โปสเตอร์รองรับเฉพาะ JPEG, PNG และ WebP');
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      notify('error', 'ไฟล์โปสเตอร์ต้องมีขนาดไม่เกิน 8 MB');
+      return;
+    }
+    setUploadingPoster(true);
+    try {
+      const staged = await stageTournamentFile(
+        `/api/files/stage?tournamentId=${encodeURIComponent(tournament.id)}`,
+        file,
+        'public_poster'
+      );
+      const preview = URL.createObjectURL(file);
+      setPosterPreviewUrl((previous) => {
+        if (previous.startsWith('blob:')) URL.revokeObjectURL(previous);
+        return preview;
+      });
+      setDraft((previous) => ({
+        ...previous,
+        publicViewConfig: {
+          ...previous.publicViewConfig,
+          posterFileId: staged.fileId,
+          posterUrl: '',
+        },
+      }));
+      notify('success', 'อัปโหลดโปสเตอร์แล้ว กรุณากดบันทึกการตั้งค่า');
+    } catch (error) {
+      notify('error', error instanceof Error ? error.message : 'อัปโหลดโปสเตอร์ไม่สำเร็จ');
+    } finally {
+      setUploadingPoster(false);
+    }
+  };
 
   // Resize uploaded logo/banner cleanly on client canvas so state & JSON stay lightweight
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -124,6 +171,11 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
   const [newCourtRest, setNewCourtRest] = useState<number | ''>(20);
 
   const canEdit = hasPermission('editSettings');
+  const savedPosterUrl = draft.publicViewConfig.posterUrl || (
+    draft.publicViewConfig.posterFileId && tournament.publicToken
+      ? `/api/public-tournament/files/${encodeURIComponent(draft.publicViewConfig.posterFileId)}?token=${encodeURIComponent(tournament.publicToken)}`
+      : ''
+  );
 
   const maxParticipantsCap = draft.maxParticipants ?? 20;
   const pricingFreeParticipants = Math.max(
@@ -464,7 +516,7 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block font-medium mb-1">ชื่อรายการแข่งขัน</label>
                 <input
@@ -484,13 +536,27 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
                 />
               </div>
               <div>
-                <label className="block font-medium mb-1">ผู้จัด / ช่องทางติดต่อ</label>
+                <label className="block font-medium mb-1">ผู้จัดรายการ</label>
                 <input
                   disabled={!canEdit}
                   value={draft.organizer}
                   onChange={(e) => setDraft({ ...draft, organizer: e.target.value })}
                   className="w-full min-h-[40px] px-3 rounded-lg border border-[#E2DFD5] dark:border-[#25354C] bg-[#F7F6F2] dark:bg-[#0B121C]"
                 />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="block font-medium mb-1">ข้อมูลติดต่อสำหรับผู้สมัครและผู้ชม</label>
+                <textarea
+                  rows={3}
+                  disabled={!canEdit}
+                  value={draft.contact || ''}
+                  onChange={(e) => setDraft({ ...draft, contact: e.target.value })}
+                  placeholder={'ตัวอย่าง:\nโทรศัพท์: 054-511-290\nLINE: @phraeopen2026\nFacebook / อีเมล / เว็บไซต์ หรือช่องทางอื่นๆ'}
+                  className="w-full px-3 py-2 rounded-lg border border-[#E2DFD5] dark:border-[#25354C] bg-[#F7F6F2] dark:bg-[#0B121C] resize-y"
+                />
+                <p className="mt-1 text-[11px] text-[#667085] dark:text-[#9AA8BC]">
+                  กรอกได้หลายบรรทัด ข้อมูลนี้จะแสดงในหน้า Public Live Score แท็บรายละเอียดรายการ
+                </p>
               </div>
               <div>
                 <label className="block font-medium mb-1">สถานะรายการแข่งขัน</label>
@@ -1334,15 +1400,31 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
                 />
               </div>
               <div>
-                <label className="block font-medium mb-1">ธนาคาร / ชื่อบัญชี</label>
+                <label className="block font-medium mb-1">ธนาคาร</label>
                 <input
-                  value={`${draft.paymentConfig.bankName} · ${draft.paymentConfig.bankAccountNo}`}
+                  value={draft.paymentConfig.bankName}
                   onChange={(e) =>
                     setDraft({
                       ...draft,
                       paymentConfig: { ...draft.paymentConfig, bankName: e.target.value },
                     })
                   }
+                  className="w-full min-h-[40px] px-3 rounded-lg border border-[#E2DFD5] dark:border-[#25354C] bg-[#F7F6F2] dark:bg-[#0B121C]"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">เลขบัญชี</label>
+                <input
+                  value={draft.paymentConfig.bankAccountNo}
+                  onChange={(e) => setDraft({ ...draft, paymentConfig: { ...draft.paymentConfig, bankAccountNo: e.target.value } })}
+                  className="w-full min-h-[40px] px-3 rounded-lg border border-[#E2DFD5] dark:border-[#25354C] bg-[#F7F6F2] dark:bg-[#0B121C]"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">ชื่อบัญชี</label>
+                <input
+                  value={draft.paymentConfig.bankAccountName}
+                  onChange={(e) => setDraft({ ...draft, paymentConfig: { ...draft.paymentConfig, bankAccountName: e.target.value } })}
                   className="w-full min-h-[40px] px-3 rounded-lg border border-[#E2DFD5] dark:border-[#25354C] bg-[#F7F6F2] dark:bg-[#0B121C]"
                 />
               </div>
@@ -1488,6 +1570,36 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
         {section === 9 && (
           <div className="space-y-4">
             <h2 className="text-base font-bold">9. Public View และ Live Score</h2>
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(240px,360px)_1fr] gap-4 rounded-xl border border-[#E2DFD5] bg-[#F7F6F2] p-4 dark:border-[#25354C] dark:bg-[#0B121C]">
+              <div className="overflow-hidden rounded-xl border border-[#E2DFD5] bg-white dark:border-[#25354C] dark:bg-[#131E2E]">
+                {(posterPreviewUrl || savedPosterUrl) ? (
+                  <img src={posterPreviewUrl || savedPosterUrl} alt="โปสเตอร์รายการ" className="aspect-[4/5] w-full object-contain" />
+                ) : (
+                  <div className="flex aspect-[4/5] items-center justify-center text-center text-xs text-[#667085]"><ImageIcon className="mr-2 h-5 w-5" />ยังไม่มีโปสเตอร์</div>
+                )}
+              </div>
+              <div className="space-y-3">
+                <div>
+                  <label className="block font-medium mb-1">ข้อความหน้ารายละเอียดรายการ</label>
+                  <textarea
+                    rows={7}
+                    disabled={!canEdit}
+                    value={draft.publicViewConfig.detailText || ''}
+                    onChange={(event) => setDraft({ ...draft, publicViewConfig: { ...draft.publicViewConfig, detailText: event.target.value } })}
+                    placeholder="รายละเอียดรายการ กำหนดการ หรือประกาศที่ต้องการให้ผู้ชมเห็นเป็นหน้าแรก"
+                    className="w-full rounded-lg border border-[#E2DFD5] bg-white p-3 dark:border-[#25354C] dark:bg-[#131E2E]"
+                  />
+                </div>
+                {canEdit && <div className="flex flex-wrap gap-2">
+                  <label className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg bg-[#142642] px-3 text-xs font-semibold text-white">
+                    <Upload className="h-4 w-4" />{uploadingPoster ? 'กำลังอัปโหลด...' : 'อัปโหลด/เปลี่ยนโปสเตอร์'}
+                    <input type="file" accept="image/jpeg,image/png,image/webp" disabled={uploadingPoster} onChange={handlePosterUpload} className="hidden" />
+                  </label>
+                  {(posterPreviewUrl || draft.publicViewConfig.posterFileId || draft.publicViewConfig.posterUrl) && <button type="button" onClick={() => { setPosterPreviewUrl(''); setDraft({ ...draft, publicViewConfig: { ...draft.publicViewConfig, posterFileId: '', posterUrl: '' } }); }} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-[#FECACA] px-3 text-xs font-semibold text-[#B91C1C]"><Trash2 className="h-4 w-4" />ลบโปสเตอร์</button>}
+                </div>}
+                <p className="text-[11px] text-[#667085]">รองรับ JPEG, PNG, WebP สูงสุด 8 MB และจะแสดงในแท็บแรกของ Public Live Score</p>
+              </div>
+            </div>
             <div className="space-y-2">
               {[
                 { key: 'enabled' as const, label: 'เปิดใช้งานหน้า Public View (ไม่ต้อง Login)' },

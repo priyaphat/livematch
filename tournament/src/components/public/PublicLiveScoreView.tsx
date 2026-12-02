@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   BookOpen,
+  CalendarDays,
   Copy,
   ExternalLink,
   GitBranch,
   Megaphone,
+  MapPin,
   Monitor,
   QrCode,
   Search,
@@ -35,6 +37,7 @@ interface PublicTeamSummary {
   divisionId: string;
   format: 'singles' | 'doubles';
   waitingList?: boolean;
+  publicStatus?: 'pending_assessment' | 'waiting_list' | 'pending_payment' | 'pending_payment_review' | 'payment_rejected' | 'passed';
   players: Array<{
     firstName: string;
     lastName: string;
@@ -46,18 +49,19 @@ interface PublicTeamSummary {
   }>;
 }
 
-type PublicScoreTab = 'center' | 'live' | 'bracket' | 'venue' | 'players' | 'rules';
+type PublicScoreTab = 'detail' | 'center' | 'live' | 'bracket' | 'venue' | 'players' | 'rules';
 
 interface PublicStateResponse {
   tournaments: Tournament[];
   teams?: PublicTeamSummary[];
+  statusSummary?: { assessmentRejected: number; withdrawn: number };
   matches: MatchRecord[];
   serverTime: string;
   streamCursor?: number;
 }
 
 function tabLabelsForManifest(tab: PublicScoreTab) {
-  return ({ center: 'LM Match Center', live: 'LM Live Score', bracket: 'LM Bracket', venue: 'LM Venue TV', players: 'LM Players', rules: 'LM Rules' } as const)[tab];
+  return ({ detail: 'LM Tournament Detail', center: 'LM Match Center', live: 'LM Live Score', bracket: 'LM Bracket', venue: 'LM Venue TV', players: 'LM Players', rules: 'LM Rules' } as const)[tab];
 }
 
 const isPublicCompletedMatch = (match: MatchRecord) =>
@@ -93,6 +97,8 @@ export const PublicLiveScoreView: React.FC = () => {
   // Venue Display TV auto-rotate
   const [tvAutoRotate, setTvAutoRotate] = useState(true);
   const [tvSlide, setTvSlide] = useState<'courts' | 'queue'>('courts');
+  const [tvCourtPage, setTvCourtPage] = useState(0);
+  const [tvPageSize, setTvPageSize] = useState(4);
 
   useEffect(() => {
     setTab(publicInitialTab);
@@ -152,14 +158,6 @@ export const PublicLiveScoreView: React.FC = () => {
     if (appleTitle) appleTitle.content = tabLabelsForManifest(tab);
   }, [publicToken, tab]);
 
-  useEffect(() => {
-    if (!tvAutoRotate || tab !== 'venue') return;
-    const timer = setInterval(() => {
-      setTvSlide((s) => (s === 'courts' ? 'queue' : 'courts'));
-    }, 8000);
-    return () => clearInterval(timer);
-  }, [tvAutoRotate, tab]);
-
   const tournaments = publicData?.tournaments || state.tournaments;
   const activeTournament =
     tournaments.find((t) => t.id === selectedTournamentId) || tournaments[0];
@@ -167,6 +165,34 @@ export const PublicLiveScoreView: React.FC = () => {
     () => activeTournament?.divisions.filter((division) => division.enabled) || [],
     [activeTournament?.divisions]
   );
+  const tvCourtPageCount = Math.max(1, Math.ceil((activeTournament?.courts.length || 0) / tvPageSize));
+  const visibleTvCourts = activeTournament?.courts.slice(tvCourtPage * tvPageSize, (tvCourtPage + 1) * tvPageSize) || [];
+
+  useEffect(() => {
+    const updatePageSize = () => setTvPageSize(window.innerWidth < 640 || window.innerHeight < 650 ? 2 : 4);
+    updatePageSize();
+    window.addEventListener('resize', updatePageSize);
+    return () => window.removeEventListener('resize', updatePageSize);
+  }, []);
+
+  useEffect(() => {
+    setTvCourtPage((page) => Math.min(page, tvCourtPageCount - 1));
+  }, [tvCourtPageCount]);
+
+  useEffect(() => {
+    if (!tvAutoRotate || tab !== 'venue') return;
+    const timer = window.setInterval(() => {
+      if (tvSlide === 'courts' && tvCourtPage + 1 < tvCourtPageCount) {
+        setTvCourtPage((page) => page + 1);
+      } else if (tvSlide === 'courts') {
+        setTvSlide('queue');
+      } else {
+        setTvCourtPage(0);
+        setTvSlide('courts');
+      }
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [tvAutoRotate, tab, tvSlide, tvCourtPage, tvCourtPageCount]);
 
   useEffect(() => {
     if (filterDiv !== 'all' && !enabledDivisions.some((division) => division.id === filterDiv)) {
@@ -300,6 +326,7 @@ export const PublicLiveScoreView: React.FC = () => {
   }
 
   const tabLabels: Record<PublicScoreTab, string> = {
+    detail: 'รายละเอียดรายการ',
     center: 'Match Center',
     live: 'Live Match View',
     bracket: 'Bracket View',
@@ -307,6 +334,40 @@ export const PublicLiveScoreView: React.FC = () => {
     players: 'รายชื่อนักกีฬา',
     rules: 'กติกา & กรณีต่างๆ',
   };
+
+  const publicStatusMeta = (status: PublicTeamSummary['publicStatus']) => ({
+    pending_assessment: { label: 'รอประเมินมือ', tone: 'warning' as const },
+    waiting_list: { label: 'Waiting List', tone: 'info' as const },
+    pending_payment: { label: 'รอชำระเงิน', tone: 'warning' as const },
+    pending_payment_review: { label: 'รอตรวจสอบการชำระเงิน', tone: 'warning' as const },
+    payment_rejected: { label: 'ชำระเงินไม่ผ่าน', tone: 'danger' as const },
+    passed: { label: 'ผ่าน', tone: 'success' as const },
+  }[status || 'pending_assessment']);
+
+  const renderPublicDetail = (kiosk = false) => (
+    <div className={`grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] ${kiosk ? 'relative z-10 flex-1 w-full max-w-7xl mx-auto p-4 sm:p-6 text-white' : ''}`}>
+      <div className={`overflow-hidden rounded-2xl border-2 p-2 shadow-sm ${kiosk ? 'border-white/25 bg-[#0D1826]/90' : 'border-[#C9C3B5] bg-white dark:border-[#3A4B63] dark:bg-[#131E2E]'}`}>
+        {activeTournament.publicViewConfig.posterUrl ? (
+          <img src={activeTournament.publicViewConfig.posterUrl} alt={`โปสเตอร์ ${activeTournament.name}`} className={`aspect-[4/5] h-full max-h-[72dvh] w-full rounded-xl border object-contain ${kiosk ? 'border-white/10' : 'border-[#E2DFD5] dark:border-[#25354C]'}`} />
+        ) : (
+          <img src={activeTournament.bannerUrl} alt={activeTournament.name} className={`aspect-[4/5] h-full max-h-[72dvh] w-full rounded-xl border object-cover ${kiosk ? 'border-white/10' : 'border-[#E2DFD5] dark:border-[#25354C]'}`} />
+        )}
+      </div>
+      <section className={`rounded-2xl border p-5 sm:p-7 ${kiosk ? 'border-white/10 bg-[#0D1826]/90' : 'border-[#E2DFD5] bg-white dark:border-[#25354C] dark:bg-[#131E2E]'}`}>
+        <div className="flex items-start gap-3">
+          <TeamLogoBadge teamName={activeTournament.name} logoUrl={activeTournament.emblemUrl} size="lg" />
+          <div><div className={`text-xs font-bold uppercase tracking-wider ${kiosk ? 'text-[#4ADE80]' : 'text-[#156143]'}`}>Tournament detail</div><h2 className="mt-1 text-xl font-bold sm:text-2xl">{activeTournament.name}</h2></div>
+        </div>
+        <div className={`mt-5 grid gap-3 rounded-xl p-4 text-sm sm:grid-cols-2 ${kiosk ? 'bg-white/5 text-white/75' : 'bg-[#F7F6F2] text-[#334155] dark:bg-[#0B121C] dark:text-[#C7D2E3]'}`}>
+          <div className="flex gap-2"><CalendarDays className="h-4 w-4 shrink-0" /><span>{activeTournament.startDate} – {activeTournament.endDate}<br />{activeTournament.startTime} – {activeTournament.endTime} น.</span></div>
+          <div className="flex gap-2"><MapPin className="h-4 w-4 shrink-0" /><span>{activeTournament.venue || '-'}</span></div>
+          <div><strong>ผู้จัด:</strong> {activeTournament.organizer || '-'}</div>
+          <div className="whitespace-pre-wrap"><strong>ติดต่อ:</strong>{activeTournament.contact ? `\n${activeTournament.contact}` : ' -'}</div>
+        </div>
+        <div className={`mt-5 whitespace-pre-wrap text-sm leading-7 ${kiosk ? 'text-white/80' : 'text-[#334155] dark:text-[#C7D2E3]'}`}>{activeTournament.publicViewConfig.detailText?.trim() || activeTournament.description || 'ผู้จัดยังไม่ได้ระบุรายละเอียดเพิ่มเติม'}</div>
+      </section>
+    </div>
+  );
 
   const tabKioskUrl =
     typeof window !== 'undefined'
@@ -319,7 +380,7 @@ export const PublicLiveScoreView: React.FC = () => {
     <div className={`space-y-4 ${kiosk ? 'relative z-10 flex-1 w-full max-w-7xl mx-auto p-4 sm:p-6 text-white' : ''}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-base font-bold">รายชื่อนักกีฬาที่ผ่านการอนุมัติ ({filteredPublicTeams.length} ทีม)</h2>
+          <h2 className="text-base font-bold">รายชื่อนักกีฬา ({filteredPublicTeams.length} ทีม)</h2>
           <p className={`mt-1 text-xs ${kiosk ? 'text-white/60' : 'text-[#667085] dark:text-[#9AA8BC]'}`}>แสดงตามระดับมือและประเภทที่ลงสมัคร โดยไม่เปิดเผยข้อมูลติดต่อ</p>
         </div>
         <select value={filterDiv} onChange={(event) => setFilterDiv(event.target.value)} className={`min-h-[42px] rounded-lg border px-3 text-xs font-semibold ${kiosk ? 'border-white/15 bg-[#0D1826] text-white' : 'border-[#E2DFD5] bg-white dark:border-[#25354C] dark:bg-[#131E2E]'}`}>
@@ -327,6 +388,12 @@ export const PublicLiveScoreView: React.FC = () => {
           {enabledDivisions.map((division) => <option key={division.id} value={division.id}>{division.nameTh}</option>)}
         </select>
       </div>
+      {(publicData?.statusSummary?.assessmentRejected || publicData?.statusSummary?.withdrawn) ? (
+        <div className={`grid grid-cols-2 gap-3 text-xs ${kiosk ? 'text-white' : ''}`}>
+          <div className={`rounded-xl border p-3 ${kiosk ? 'border-white/10 bg-[#0D1826]/90' : 'border-[#FECACA] bg-[#FEF2F2] dark:border-[#7F1D1D] dark:bg-[#361215]'}`}><div className="font-semibold">ไม่ผ่านประเมินมือ</div><div className="mt-1 text-xl font-bold font-mono">{publicData?.statusSummary?.assessmentRejected || 0} ทีม</div></div>
+          <div className={`rounded-xl border p-3 ${kiosk ? 'border-white/10 bg-[#0D1826]/90' : 'border-[#E2DFD5] bg-[#F7F6F2] dark:border-[#25354C] dark:bg-[#0B121C]'}`}><div className="font-semibold">ถอนตัว</div><div className="mt-1 text-xl font-bold font-mono">{publicData?.statusSummary?.withdrawn || 0} ทีม</div></div>
+        </div>
+      ) : null}
       <div className={`overflow-x-auto rounded-xl border ${kiosk ? 'border-white/10 bg-[#0D1826]/90' : 'border-[#E2DFD5] bg-white dark:border-[#25354C] dark:bg-[#131E2E]'}`}>
         <div className={`border-b px-4 py-3 text-sm font-bold ${kiosk ? 'border-white/10' : 'border-[#E2DFD5] dark:border-[#25354C]'}`}>สรุประดับมือที่เปิดรับสมัคร</div>
         <table className="w-full min-w-[650px] border-collapse text-left text-xs">
@@ -360,7 +427,7 @@ export const PublicLiveScoreView: React.FC = () => {
         <EmptyStateCard title="ยังไม่มีรายชื่อนักกีฬาในระดับนี้" description="รายชื่อจะแสดงหลังผู้จัดอนุมัติใบสมัคร" />
       ) : (
         <div className={`overflow-x-auto rounded-xl border ${kiosk ? 'border-white/10 bg-[#0D1826]/90' : 'border-[#E2DFD5] bg-white dark:border-[#25354C] dark:bg-[#131E2E]'}`}>
-          <table className="w-full min-w-[1050px] border-collapse text-left text-xs">
+          <table className="w-full min-w-[1160px] border-collapse text-left text-xs">
             <thead className={kiosk ? 'bg-white/5 text-white/65' : 'bg-[#F7F6F2] text-[#525C6B] dark:bg-[#0B121C] dark:text-[#9AA8BC]'}>
               <tr className="border-b border-current/10">
                 <th className="w-12 px-3 py-3 text-center">#</th>
@@ -372,6 +439,7 @@ export const PublicLiveScoreView: React.FC = () => {
                 <th className="px-3 py-3 text-center">อายุ</th>
                 <th className="px-3 py-3">สโมสร</th>
                 <th className="px-3 py-3">จังหวัด</th>
+                <th className="px-3 py-3">สถานะ</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-current/10">
@@ -409,6 +477,7 @@ export const PublicLiveScoreView: React.FC = () => {
                     <td className="px-3 py-3 text-center font-mono">{player.age ?? '-'}</td>
                     <td className="px-3 py-3">{player.club || '-'}</td>
                     <td className="px-3 py-3">{player.province || '-'}</td>
+                    <td className="px-3 py-3"><StatusIndicator {...publicStatusMeta(team.publicStatus)} compact /></td>
                   </tr>
                 );
               })}
@@ -470,7 +539,7 @@ export const PublicLiveScoreView: React.FC = () => {
     };
 
     return (
-      <div className="relative min-h-[100dvh] w-full bg-[#070E17] text-[#F3F5F8] overflow-x-hidden flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+      <div className={`relative w-full bg-[#070E17] text-[#F3F5F8] overflow-x-hidden flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] ${tab === 'venue' ? 'h-[100dvh] overflow-y-hidden' : 'min-h-[100dvh]'}`}>
         {/* Subtle Architectural Court Lines Backdrop */}
         <svg
           aria-hidden="true"
@@ -495,6 +564,8 @@ export const PublicLiveScoreView: React.FC = () => {
             <EmergencyPauseBanner reason={activeTournament.emergencyReason} />
           </div>
         )}
+
+        {tab === 'detail' && renderPublicDetail(true)}
 
         {/* KIOSK 1: MATCH CENTER */}
         {tab === 'center' && (
@@ -918,7 +989,7 @@ export const PublicLiveScoreView: React.FC = () => {
 
         {/* KIOSK 4: VENUE DISPLAY (TV / Big Screen — Zero checkboxes, smooth auto-rotate) */}
         {tab === 'venue' && (
-          <div className="relative z-10 flex-1 w-full max-w-[1440px] mx-auto p-4 sm:p-6 lg:p-8 flex flex-col gap-5">
+          <div className="relative z-10 flex min-h-0 w-full max-w-[1440px] flex-1 flex-col gap-3 overflow-hidden p-3 sm:p-4 lg:p-5 mx-auto">
             {/* Subtle top 8-second cycle sweep bar */}
             <div className="space-y-2">
               <div className="h-[2px] w-full bg-white/10 overflow-hidden rounded-full">
@@ -932,7 +1003,7 @@ export const PublicLiveScoreView: React.FC = () => {
                   {tvSlide === 'courts' ? 'คะแนนสดทุกสนาม' : 'คิวคู่ถัดไป & เรียกนักกีฬา'}
                 </span>
                 <span className="font-mono text-white/50 tabular-nums">
-                  {tvSlide === 'courts' ? '1 / 2' : '2 / 2'}
+                  {tvSlide === 'courts' ? `${tvCourtPage + 1} / ${tvCourtPageCount}` : 'คิวแข่งขัน'}
                 </span>
               </div>
             </div>
@@ -940,9 +1011,9 @@ export const PublicLiveScoreView: React.FC = () => {
             {tvSlide === 'courts' ? (
               <div
                 key="slide-courts"
-                className="lm-slide-crossfade flex-1 grid grid-cols-1 md:grid-cols-2 gap-4 lg:gap-5 content-start"
+                className="lm-slide-crossfade grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-hidden sm:grid-cols-2 lg:gap-4"
               >
-                {activeTournament.courts.map((c, idx) => {
+                {visibleTvCourts.map((c, idx) => {
                   const m = allMatches.find(
                     (item) =>
                       item.courtId === c.id && (item.status === 'live' || item.status === 'interval')
@@ -957,7 +1028,7 @@ export const PublicLiveScoreView: React.FC = () => {
                     <div
                       key={c.id}
                       style={{ animationDelay: `${idx * 55}ms` }}
-                      className="lm-card-enter rounded-2xl bg-[#0D1826]/95 border border-white/10 p-6 flex flex-col justify-between gap-5 min-h-[210px]"
+                      className="lm-card-enter min-h-0 rounded-2xl bg-[#0D1826]/95 border border-white/10 p-3 sm:p-4 flex flex-col justify-between gap-2"
                     >
                       <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-3">
                         <span className="text-lg sm:text-xl font-bold text-[#FACC15]">
@@ -1055,7 +1126,7 @@ export const PublicLiveScoreView: React.FC = () => {
             ) : (
               <div
                 key="slide-queue"
-                className="lm-slide-crossfade flex-1 rounded-2xl bg-[#0D1826]/95 border border-white/10 p-6 sm:p-8 space-y-5"
+                className="lm-slide-crossfade min-h-0 flex-1 overflow-hidden rounded-2xl bg-[#0D1826]/95 border border-white/10 p-4 sm:p-5 space-y-3"
               >
                 <div className="flex items-center gap-2.5 text-lg sm:text-xl font-bold text-[#FACC15] border-b border-white/10 pb-3">
                   <Megaphone className="w-5 h-5" />
@@ -1067,7 +1138,7 @@ export const PublicLiveScoreView: React.FC = () => {
                   </div>
                 ) : (
                   <div className="divide-y divide-white/10">
-                    {kioskUpcomingMatches.map((m, idx) => (
+                    {kioskUpcomingMatches.slice(0, tvPageSize === 2 ? 4 : 8).map((m, idx) => (
                       <div
                         key={m.id}
                         style={{ animationDelay: `${idx * 45}ms` }}
@@ -1158,9 +1229,10 @@ export const PublicLiveScoreView: React.FC = () => {
         </div>
 
         {/* Navigation Tabs + Per-Tab Standalone PWA Button */}
-        <div className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 border-t border-[#E2DFD5] dark:border-[#25354C]">
-          <div className="flex flex-wrap gap-1.5">
+        <div className="px-4 py-2.5 flex flex-col items-stretch gap-3 border-t border-[#E2DFD5] dark:border-[#25354C] xl:flex-row xl:items-center xl:justify-between">
+          <div className="public-tab-scroll flex max-w-full flex-nowrap gap-1.5 overflow-x-auto pb-2">
             {[
+              { id: 'detail' as const, label: 'รายละเอียดรายการ', icon: <BookOpen className="w-4 h-4" /> },
               { id: 'center' as const, label: 'Match Center', icon: <Activity className="w-4 h-4" /> },
               { id: 'live' as const, label: 'Live Match View', icon: <Monitor className="w-4 h-4" /> },
               { id: 'bracket' as const, label: 'Bracket View', icon: <GitBranch className="w-4 h-4" /> },
@@ -1174,7 +1246,7 @@ export const PublicLiveScoreView: React.FC = () => {
                   setTab(t.id);
                   setPublicInitialTab(t.id);
                 }}
-                className={`min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 ${
+                className={`min-h-[40px] shrink-0 px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 ${
                   tab === t.id
                     ? 'bg-[#156143] text-white'
                     : 'bg-[#F7F6F2] dark:bg-[#0B121C] text-[#141D2B] dark:text-[#F3F5F8] hover:bg-[#EFECE4] dark:hover:bg-[#1B293D]'
@@ -1206,6 +1278,8 @@ export const PublicLiveScoreView: React.FC = () => {
       {activeTournament.emergencyPaused && (
         <EmergencyPauseBanner reason={activeTournament.emergencyReason} />
       )}
+
+      {tab === 'detail' && renderPublicDetail()}
 
       {/* 1. MATCH CENTER */}
       {tab === 'center' && (
@@ -1638,7 +1712,7 @@ export const PublicLiveScoreView: React.FC = () => {
                 </strong>
               </div>
               <div className="flex items-center gap-2 text-xs">
-                <QRCodeMatrix value={tabKioskUrl} size={48} />
+                <QRCodeMatrix value={tabKioskUrl} size={48} fileName={`public-${tab}-qr.png`} />
                 <span>สแกนดูหน้าจอนี้</span>
               </div>
             </div>
@@ -1671,7 +1745,7 @@ export const PublicLiveScoreView: React.FC = () => {
               เปิดหรือสแกน QR เพื่อแสดงผลหน้า <strong>{tabLabels[tab]}</strong> แบบสาธารณะเต็มจอ (ไม่มีโลโก้ แถบเมนู ฟิลเตอร์ หรือ checkbox เอาเฉพาะเนื้อหาสำหรับจอทีวีหรือมือถือ)
             </p>
             <div className="flex justify-center">
-              <QRCodeMatrix value={tabKioskUrl} size={168} />
+              <QRCodeMatrix value={tabKioskUrl} size={168} fileName={`public-${tab}-qr.png`} />
             </div>
             <div className="p-2.5 rounded-lg bg-[#F7F6F2] dark:bg-[#0B121C] border border-[#E2DFD5] dark:border-[#25354C] text-[11px] font-mono truncate">
               {tabKioskUrl}

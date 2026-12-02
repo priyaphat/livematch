@@ -11,6 +11,7 @@ import {
   Search,
   Settings,
   Share2,
+  Trash2,
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -50,6 +51,8 @@ export function getStatusTone(status: TournamentStatus): SemanticTone {
 interface DashboardTournament extends Tournament {
   applicantCount: number;
   progress: number;
+  hasPaymentActivity: boolean;
+  canDelete: boolean;
 }
 
 interface TournamentDashboardPayload {
@@ -117,6 +120,7 @@ export const TournamentListView: React.FC = () => {
   const [dashboardReload, setDashboardReload] = useState(0);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [shareTournament, setShareTournament] = useState<Tournament | null>(null);
+  const isOwner = state.activeUserRole === 'owner';
 
   // Create form state
   const [newName, setNewName] = useState('');
@@ -183,7 +187,7 @@ export const TournamentListView: React.FC = () => {
   const sharePublicUrl = shareTournament && typeof window !== 'undefined'
     ? `${window.location.origin}/?mode=public&tournament=${encodeURIComponent(
         shareTournament.publicToken || shareTournament.id
-      )}&tab=center`
+      )}&tab=detail`
     : '';
 
   const handleArchive = (t: Tournament) => {
@@ -194,13 +198,32 @@ export const TournamentListView: React.FC = () => {
       destructive: true,
       requireReason: true,
       onConfirm: async (reason) => {
-        await apiFetch(`/api/tournaments/${t.id}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ status: 'Archived', _auditReason: reason }),
+        await apiFetch(`/api/tournaments/${t.id}/archive`, {
+          method: 'POST',
+          body: JSON.stringify({ reason }),
         });
         await refreshState();
         setDashboardReload((value) => value + 1);
         notify('success', `ย้าย "${t.name}" ไปคลังแล้ว`);
+      },
+    });
+  };
+
+  const handleDelete = (t: DashboardTournament) => {
+    requestConfirm({
+      title: `ลบรายการ "${t.name}" ถาวร?`,
+      description: 'ระบบจะลบผู้สมัคร สายการแข่งขัน แมตช์ กรรมการ และไฟล์ทั้งหมดของรายการนี้ การลบไม่คืน Coin และไม่สามารถกู้คืนได้',
+      confirmLabel: 'ยืนยันลบถาวร',
+      destructive: true,
+      requireReason: true,
+      onConfirm: async (reason) => {
+        await apiFetch(`/api/tournaments/${t.id}`, {
+          method: 'DELETE',
+          body: JSON.stringify({ reason }),
+        });
+        await refreshState();
+        setDashboardReload((value) => value + 1);
+        notify('success', `ลบรายการ "${t.name}" แล้ว`);
       },
     });
   };
@@ -531,6 +554,17 @@ export const TournamentListView: React.FC = () => {
                                   <Archive className="w-4 h-4" />
                                 </button>
                               )}
+                              {isOwner && (
+                                <button
+                                  onClick={() => t.canDelete && handleDelete(t)}
+                                  disabled={!t.canDelete}
+                                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg border border-[#E2DFD5] dark:border-[#25354C] enabled:hover:bg-[#FEF2F2] enabled:hover:text-[#B91C1C] dark:enabled:hover:bg-[#361215] disabled:cursor-not-allowed disabled:opacity-40"
+                                  title={t.canDelete ? 'ลบรายการถาวร' : 'ลบไม่ได้ เพราะมีประวัติหรือหลักฐานการชำระเงินแล้ว'}
+                                  aria-label={t.canDelete ? 'ลบรายการถาวร' : 'รายการนี้มีประวัติการชำระเงิน จึงลบไม่ได้'}
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -598,6 +632,26 @@ export const TournamentListView: React.FC = () => {
                           <Share2 className="w-4 h-4" />
                           <span>แชร์</span>
                         </button>
+                        {hasPermission('editSettings') && (
+                          <button
+                            onClick={() => handleArchive(t)}
+                            className="min-h-[42px] px-3 py-2 rounded-lg border border-[#E2DFD5] dark:border-[#25354C] text-xs font-medium inline-flex items-center gap-1.5"
+                          >
+                            <Archive className="w-4 h-4" />
+                            <span>เข้าคลัง</span>
+                          </button>
+                        )}
+                        {isOwner && (
+                          <button
+                            onClick={() => t.canDelete && handleDelete(t)}
+                            disabled={!t.canDelete}
+                            title={t.canDelete ? 'ลบรายการถาวร' : 'มีประวัติหรือหลักฐานการชำระเงินแล้ว'}
+                            className="min-h-[42px] px-3 py-2 rounded-lg border border-[#FECACA] text-xs font-medium text-[#B91C1C] inline-flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                            <span>{t.canDelete ? 'ลบ' : 'ลบไม่ได้'}</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -891,7 +945,7 @@ export const TournamentListView: React.FC = () => {
               {shareTournament.name}
             </p>
             <div className="flex justify-center">
-              <QRCodeMatrix value={sharePublicUrl} size={156} />
+              <QRCodeMatrix value={sharePublicUrl} size={156} fileName="tournament-share-qr.png" />
             </div>
             <div className="p-2.5 rounded-lg bg-[#F7F6F2] dark:bg-[#0B121C] border border-[#E2DFD5] dark:border-[#25354C] text-xs font-mono break-all text-left">
               {sharePublicUrl}

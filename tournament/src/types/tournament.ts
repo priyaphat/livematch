@@ -141,6 +141,9 @@ export interface NotificationConfig {
 
 export interface PublicViewConfig {
   enabled: boolean;
+  detailText?: string;
+  posterFileId?: string;
+  posterUrl?: string;
   showResults: boolean;
   showLiveScore: boolean;
   nextMatchesCount: number;

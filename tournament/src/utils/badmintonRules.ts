@@ -54,6 +54,13 @@ export function getManualSwapsMap(match: MatchRecord): ManualSwapBySet {
   return cloned;
 }
 
+export function canConfigureDoublesServe(match: MatchRecord): boolean {
+  if (match.format === 'singles' || match.locked) return false;
+  const activeSet = match.sets[match.currentSet - 1] || match.sets[match.sets.length - 1];
+  if (!activeSet) return true;
+  return activeSet.scoreA + activeSet.scoreB === 0;
+}
+
 export function getActiveCourtState(match: MatchRecord) {
   const activeSet = match.sets[match.currentSet - 1] || {
     setNumber: match.currentSet || 1,
@@ -209,6 +216,7 @@ export function applyBadmintonPoint(match: MatchRecord, scoringTeam: 'A' | 'B') 
 }
 
 export function applyManualTeamServeToggle(match: MatchRecord) {
+  if (match.format !== 'singles' && !canConfigureDoublesServe(match)) return false;
   const pos = getInitialCourtPositions(match);
   const nextTeam: 'A' | 'B' = match.servingTeam === 'A' ? 'B' : 'A';
   const activeSet = match.sets[match.currentSet - 1] || { scoreA: 0, scoreB: 0 };
@@ -219,6 +227,7 @@ export function applyManualTeamServeToggle(match: MatchRecord) {
   match.courtPositions = pos;
   match.servingPlayerIndex =
     players.length > 1 ? (nextScore % 2 === 0 ? pos[nextTeam][0] : pos[nextTeam][1]) : 0;
+  return true;
 }
 
 export function applyManualServerPlayerSwap(
@@ -233,16 +242,15 @@ export function applyManualServerPlayerSwap(
       error: 'ประเภทเดี่ยวมีผู้เล่น 1 คน ไม่สามารถสลับคนเสิร์ฟในทีมได้',
     };
   }
-
-  const setKey = String(match.currentSet || 1);
-  const swaps = getManualSwapsMap(match);
-  if (swaps[setKey][team]) {
+  if (!canConfigureDoublesServe(match)) {
     return {
       ok: false,
-      error: `ทีม ${team} ใช้สิทธิ์สลับคนเสิร์ฟในเซตที่ ${match.currentSet} ครบ 1 ครั้งแล้ว (ที่เหลือสลับอัตโนมัติตามกติกา)`,
+      error: `เซตที่ ${match.currentSet} เริ่มแข่งขันแล้ว ไม่สามารถเปลี่ยนตำแหน่งผู้เสิร์ฟหรือผู้รับได้ กรุณา Undo กลับเป็น 0–0 ก่อน`,
     };
   }
 
+  const setKey = String(match.currentSet || 1);
+  const swaps = getManualSwapsMap(match);
   const pos = getInitialCourtPositions(match);
   pos[team] = [pos[team][1], pos[team][0]];
   swaps[setKey][team] = true;

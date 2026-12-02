@@ -172,6 +172,7 @@ func tournamentEventForSubscription(event tournamentRealtimeEvent, sub *tourname
 
 func writePublicTournamentManifest(w http.ResponseWriter, token, appKind string) {
 	labels := map[string][2]string{
+		"detail":  {"LiveMatch Tournament Detail", "LM Detail"},
 		"center":  {"LiveMatch Match Center", "LM Center"},
 		"live":    {"LiveMatch Live Score", "LM Score"},
 		"bracket": {"LiveMatch Bracket", "LM Bracket"},
@@ -181,7 +182,7 @@ func writePublicTournamentManifest(w http.ResponseWriter, token, appKind string)
 	}
 	label, valid := labels[appKind]
 	if !valid {
-		appKind, label = "center", labels["center"]
+		appKind, label = "detail", labels["detail"]
 	}
 	manifest := map[string]any{
 		"id":   "/pwa/public/" + tournamentSecretDigest(token)[:16] + "/" + appKind,

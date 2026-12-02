@@ -44,6 +44,7 @@ import {
   applyBadmintonPoint,
   applyManualServerPlayerSwap,
   applyManualTeamServeToggle,
+  canConfigureDoublesServe,
   createSnapshotForUndo,
   getActiveCourtState,
   getEffectiveTeamPlayers,
@@ -345,6 +346,10 @@ export const DirectorPortal: React.FC = () => {
     } else if (type === 'shuttle_remove') {
       optimistic.shuttlesUsed = Math.max(0, (optimistic.shuttlesUsed || 0) - 1);
     } else if (type === 'toggle_server') {
+      if (optimistic.format !== 'singles' && !canConfigureDoublesServe(optimistic)) {
+        notify('warning', `เซตที่ ${optimistic.currentSet} เริ่มแข่งขันแล้ว กรุณา Undo กลับเป็น 0–0 ก่อนเปลี่ยนฝ่ายเสิร์ฟ`);
+        return false;
+      }
       const undoSnapshot = createSnapshotForUndo(optimistic);
       applyManualTeamServeToggle(optimistic);
       optimistic.timeline = [
@@ -368,6 +373,7 @@ export const DirectorPortal: React.FC = () => {
         notify('warning', swapRes.error);
         return false;
       }
+      const changedPlayerRole = swapRes.swappedTeam === optimistic.servingTeam ? 'คนเสิร์ฟ' : 'คนรับ';
       optimistic.timeline = [
         {
           id: eventId,
@@ -375,7 +381,7 @@ export const DirectorPortal: React.FC = () => {
           setNumber: optimistic.currentSet,
           type: 'serve_change',
           scoreSnapshot: `${activeSet.scoreA} - ${activeSet.scoreB}`,
-          detail: `สลับคนเสิร์ฟทีม ${swapRes.swappedTeam} (${swapRes.serverName}) · ใช้สิทธิ์ 1/1 ของเซต ${optimistic.currentSet} · ${getServeLogDetail(optimistic)}`,
+          detail: `เลือก${changedPlayerRole}ทีม ${swapRes.swappedTeam} (${swapRes.serverName}) ก่อนเริ่มเซต ${optimistic.currentSet} · ${getServeLogDetail(optimistic)}`,
           actor: actorName,
           undoSnapshot,
         },
@@ -661,8 +667,8 @@ export const DirectorPortal: React.FC = () => {
       activeSet.scoreB,
       tourney?.scoringRules
     );
-    const servingSwapUsed = courtState.swapsInCurrentSet[courtState.servingTeam];
     const servingPlayers = getEffectiveTeamPlayers(activeMatch, courtState.servingTeam);
+    const doublesServeSetupOpen = canConfigureDoublesServe(activeMatch);
 
     const leftSide: 'A' | 'B' = activeMatch.endsSwapped ? 'B' : 'A';
     const rightSide: 'A' | 'B' = activeMatch.endsSwapped ? 'A' : 'B';
@@ -676,7 +682,6 @@ export const DirectorPortal: React.FC = () => {
       const isServing = courtState.servingTeam === side;
       const isDoubles = activeMatch.format !== 'singles';
       const singlesPresentation = getSinglesCourtPresentation(activeMatch, side);
-      const sideSwapUsed = courtState.swapsInCurrentSet[side];
       const playerRoleLabel = isServing ? 'คนเสิร์ฟ' : 'คนรับ';
       const boxOrder = courtState.courtPositions[side];
       const isLeadingSetWinner = suggestedSetWinner === side;
@@ -791,26 +796,26 @@ export const DirectorPortal: React.FC = () => {
                   </div>
                   <button
                     type="button"
-                    disabled={activeMatch.locked || sideSwapUsed}
+                    disabled={!doublesServeSetupOpen}
                     onClick={() =>
                       setPendingActionConfirm({
-                        title: `ยืนยันสลับ${playerRoleLabel}ทีม ${side}?`,
-                        description: `สลับตำแหน่ง${playerRoleLabel}ของ ${name} (ใช้สิทธิ์ 1/1 สำหรับเซตที่ ${activeMatch.currentSet})`,
-                        confirmLabel: `ยืนยันสลับทีม ${side}`,
+                        title: `ยืนยันเปลี่ยน${playerRoleLabel}ทีม ${side}?`,
+                        description: `เลือก${playerRoleLabel}ของ ${name} ก่อนเริ่มเซตที่ ${activeMatch.currentSet} สามารถเปลี่ยนได้จนกว่าจะมีแต้มแรก`,
+                        confirmLabel: `ยืนยันเปลี่ยน${playerRoleLabel}`,
                         tone: 'warning',
                         onConfirm: () =>
                           dispatchMatchEvent(activeMatch, 'toggle_server_player', { team: side }),
                       })
                     }
                     className={`w-full min-h-[36px] sm:min-h-[38px] px-2 rounded-xl border text-[10px] sm:text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap ${
-                      sideSwapUsed
+                      !doublesServeSetupOpen
                         ? 'border-[#E2DFD5] dark:border-[#25354C] bg-[#F7F6F2] dark:bg-[#0B121C] text-[#525C6B]/60 dark:text-[#9AA8BC]/60 cursor-not-allowed'
                         : 'border-[#D97706]/50 dark:border-[#FACC15]/40 bg-[#FFFBEB] dark:bg-[#261B07] text-[#92400E] dark:text-[#FACC15] hover:bg-[#FEF3C7] dark:hover:bg-[#3A280A] active:scale-[0.98]'
                     } disabled:opacity-70`}
                   >
                     <UserCheck className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">
-                      {sideSwapUsed ? 'สลับแล้ว (0/1)' : `สลับ${playerRoleLabel} ${side} (1/1)`}
+                      {doublesServeSetupOpen ? `เปลี่ยน${playerRoleLabel} ${side}` : 'เริ่มเซตแล้ว'}
                     </span>
                   </button>
                 </div>
@@ -1002,7 +1007,7 @@ export const DirectorPortal: React.FC = () => {
             <div className={`grid grid-cols-12 gap-1 sm:gap-1.5 ${activeMatch.format === 'singles' ? 'sm:grid-cols-6' : 'sm:grid-cols-7'}`}>
               <button
                 type="button"
-                disabled={activeMatch.locked}
+                disabled={activeMatch.locked || (activeMatch.format !== 'singles' && !doublesServeSetupOpen)}
                 onClick={() =>
                   setPendingActionConfirm({
                     title: 'ยืนยันย้อนกลับ (Undo)?',
@@ -1039,11 +1044,11 @@ export const DirectorPortal: React.FC = () => {
               {activeMatch.format !== 'singles' && (
                 <button
                   type="button"
-                  disabled={activeMatch.locked || servingPlayers.length < 2 || servingSwapUsed}
+                  disabled={servingPlayers.length < 2 || !doublesServeSetupOpen}
                   onClick={() =>
                     setPendingActionConfirm({
                       title: `ยืนยันสลับคนเสิร์ฟทีม ${courtState.servingTeam}?`,
-                      description: `ใช้สิทธิ์สลับตำแหน่งผู้เล่นคู่ของทีม ${courtState.servingTeam} (1/1 ในเซตที่ ${activeMatch.currentSet})`,
+                      description: `เลือกผู้เสิร์ฟของทีม ${courtState.servingTeam} ก่อนเริ่มเซตที่ ${activeMatch.currentSet} สามารถเปลี่ยนได้จนกว่าจะมีแต้มแรก`,
                       confirmLabel: 'ยืนยันสลับคนเสิร์ฟ',
                       tone: 'warning',
                       onConfirm: () =>
@@ -1056,7 +1061,7 @@ export const DirectorPortal: React.FC = () => {
                 >
                   <UserCheck className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">
-                    {servingSwapUsed ? 'คนเสิร์ฟ 0/1' : 'คนเสิร์ฟ 1/1'}
+                    {doublesServeSetupOpen ? 'เปลี่ยนคนเสิร์ฟ' : 'เริ่มเซตแล้ว'}
                   </span>
                 </button>
               )}
@@ -1415,7 +1420,7 @@ export const DirectorPortal: React.FC = () => {
 
                 <p className="text-[11px] text-[#525C6B] dark:text-[#9AA8BC] leading-relaxed">
                   {willAdvanceSet
-                    ? `เมื่อยืนยันแล้ว ระบบจะบันทึกผลเซตที่ ${activeMatch.currentSet} สลับแดนอัตโนมัติ เริ่มเซตที่ ${activeMatch.currentSet + 1} และรีเซ็ตสิทธิ์สลับคนเสิร์ฟเป็น 1/1 ต่อทีม`
+                    ? `เมื่อยืนยันแล้ว ระบบจะบันทึกผลเซตที่ ${activeMatch.currentSet} สลับแดนอัตโนมัติ เริ่มเซตที่ ${activeMatch.currentSet + 1} และเปิดให้เลือกฝ่าย/คนเสิร์ฟใหม่จนกว่าจะมีแต้มแรก`
                     : `บันทึกผลเซตที่ ${activeMatch.currentSet} แล้ว พร้อมสรุปผลแมตช์ กรุณากด “จบแมตช์ & ยืนยัน” เพื่อปิดและล็อกผลการแข่งขัน`}
                 </p>
 

@@ -3,6 +3,7 @@ import {
   applyBadmintonPoint,
   applyManualServerPlayerSwap,
   applyManualTeamServeToggle,
+  canConfigureDoublesServe,
   createSnapshotForUndo,
   getEffectiveTeamPlayers,
   getMatchOutcomeByRules,
@@ -75,6 +76,65 @@ describe('getMatchOutcomeByRules', () => {
 });
 
 describe('manual doubles service order', () => {
+  it('allows unlimited setup changes at 0-0 and locks them after the first point', () => {
+    const match = {
+      format: 'doubles', status: 'live', currentSet: 1, servingTeam: 'A', servingPlayerIndex: 0,
+      teamAPlayers: ['A1', 'A2'], teamBPlayers: ['B1', 'B2'],
+      courtPositions: { A: [0, 1], B: [0, 1] },
+      manualServerSwaps: { '1': { A: false, B: false } },
+      sets: [{ setNumber: 1, scoreA: 0, scoreB: 0 }],
+    } as unknown as MatchRecord;
+
+    expect(canConfigureDoublesServe(match)).toBe(true);
+    expect(applyManualServerPlayerSwap(match, 'A')).toMatchObject({ ok: true, serverName: 'A2' });
+    expect(applyManualServerPlayerSwap(match, 'A')).toMatchObject({ ok: true, serverName: 'A1' });
+    expect(applyManualTeamServeToggle(match)).toBe(true);
+    expect(match.servingTeam).toBe('B');
+
+    const beforeFirstPoint = createSnapshotForUndo(match);
+    applyBadmintonPoint(match, 'B');
+    expect(canConfigureDoublesServe(match)).toBe(false);
+    expect(applyManualServerPlayerSwap(match, 'B')).toMatchObject({ ok: false });
+    expect(applyManualTeamServeToggle(match)).toBe(false);
+    expect(match.servingTeam).toBe('B');
+
+    restoreSnapshotForUndo(match, beforeFirstPoint);
+    expect(canConfigureDoublesServe(match)).toBe(true);
+    expect(applyManualServerPlayerSwap(match, 'B')).toMatchObject({ ok: true });
+  });
+
+  it('reopens serve setup for a new set at 0-0', () => {
+    const match = {
+      format: 'doubles', status: 'live', currentSet: 2, servingTeam: 'B', servingPlayerIndex: 0,
+      teamAPlayers: ['A1', 'A2'], teamBPlayers: ['B1', 'B2'],
+      courtPositions: { A: [0, 1], B: [0, 1] },
+      sets: [
+        { setNumber: 1, scoreA: 21, scoreB: 18, winner: 'A' },
+        { setNumber: 2, scoreA: 0, scoreB: 0 },
+      ],
+    } as unknown as MatchRecord;
+
+    expect(canConfigureDoublesServe(match)).toBe(true);
+    expect(applyManualServerPlayerSwap(match, 'B')).toMatchObject({ ok: true, serverName: 'B2' });
+  });
+
+  it('changes the receiver without changing the current server', () => {
+    const match = {
+      format: 'doubles', status: 'live', currentSet: 1, servingTeam: 'A', servingPlayerIndex: 0,
+      teamAPlayers: ['A1', 'A2'], teamBPlayers: ['B1', 'B2'],
+      courtPositions: { A: [0, 1], B: [0, 1] },
+      sets: [{ setNumber: 1, scoreA: 0, scoreB: 0 }],
+    } as unknown as MatchRecord;
+
+    expect(getServeLogDetail(match)).toContain('ผู้เสิร์ฟ: A1');
+    expect(getServeLogDetail(match)).toContain('ผู้รับ: B1');
+    expect(applyManualServerPlayerSwap(match, 'B')).toMatchObject({ ok: true, serverName: 'B2' });
+    expect(match.servingTeam).toBe('A');
+    expect(match.servingPlayerIndex).toBe(0);
+    expect(getServeLogDetail(match)).toContain('ผู้เสิร์ฟ: A1');
+    expect(getServeLogDetail(match)).toContain('ผู้รับ: B2');
+  });
+
   it('keeps the manually selected server after that team wins the first rally', () => {
     const match = {
       status: 'live', currentSet: 1, servingTeam: 'A', servingPlayerIndex: 0,

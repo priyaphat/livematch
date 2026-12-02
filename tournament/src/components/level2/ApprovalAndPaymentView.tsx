@@ -89,6 +89,9 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
   const [listedDirectorTotal, setListedDirectorTotal] = useState(0);
   const [listedPayments, setListedPayments] = useState<PlayerRecord[]>([]);
   const [listedPaymentTotal, setListedPaymentTotal] = useState(0);
+  const [playerCounts, setPlayerCounts] = useState<Record<string, number>>({});
+  const [directorCounts, setDirectorCounts] = useState<Record<string, number>>({});
+  const [paymentCounts, setPaymentCounts] = useState<Record<string, number>>({});
 
   // Reject Reason Modal state
   const [rejectTarget, setRejectTarget] = useState<
@@ -117,11 +120,11 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
 
   // Pending badges
   const counts = useMemo(() => {
-    const pendingPlayers = tPlayers.filter((p) => p.documentStatus === 'pending').length;
-    const pendingDirectors = tUmpires.filter(
+    const pendingPlayers = playerCounts.pending ?? tPlayers.filter((p) => p.documentStatus === 'pending').length;
+    const pendingDirectors = directorCounts.pending ?? tUmpires.filter(
       (u) => (u.approvalStatus || 'approved') === 'pending'
     ).length;
-    const pendingPayments = onlinePlayers.filter(
+    const pendingPayments = paymentCounts.pending_verify ?? onlinePlayers.filter(
       (p) => p.paymentStatus === 'pending_verify' && Boolean(p.slipImageUrl)
     ).length;
     const pendingVerifyAmount = onlinePlayers
@@ -129,7 +132,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
       .reduce((sum, p) => sum + (p.slipTransferAmount ?? p.amountDue), 0);
 
     return { pendingPlayers, pendingDirectors, pendingPayments, pendingVerifyAmount };
-  }, [tPlayers, tUmpires, onlinePlayers]);
+  }, [tPlayers, tUmpires, onlinePlayers, playerCounts, directorCounts, paymentCounts]);
 
   useEffect(() => {
     if (
@@ -149,29 +152,35 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
 
   useEffect(() => {
     setPlayerPage(1);
-  }, [tournament.id, playerStatusFilter, playerSourceFilter, playerSearch]);
+  }, [tournament.id, playerStatusFilter, playerSourceFilter, playerSearch, playerPageSize]);
 
   useEffect(() => {
     setDirectorPage(1);
-  }, [tournament.id, directorStatusFilter, directorSearch]);
+  }, [tournament.id, directorStatusFilter, directorSearch, directorPageSize]);
 
   useEffect(() => {
     setPaymentPage(1);
-  }, [tournament.id, paymentFilter, paymentSearch]);
+  }, [tournament.id, paymentFilter, paymentSearch, paymentPageSize]);
 
   useEffect(() => {
+    const controller = new AbortController();
     const params = new URLSearchParams({ kind: 'players', tournamentId: tournament.id, page: String(playerPage), pageSize: String(playerPageSize), search: playerSearch, status: playerStatusFilter, source: playerSourceFilter });
-    void apiFetch<{items: PlayerRecord[]; pagination: {total: number}}>(`/api/registrations?${params}`).then((data) => { setListedPlayers(data.items); setListedPlayerTotal(data.pagination.total); }).catch((error) => notify('error', error instanceof Error ? error.message : 'โหลดใบสมัครไม่สำเร็จ'));
+    void apiFetch<{items: PlayerRecord[]; counts: Record<string, number>; pagination: {page: number; total: number}}>(`/api/registrations?${params}`, { signal: controller.signal }).then((data) => { setListedPlayers(data.items); setListedPlayerTotal(data.pagination.total); setPlayerCounts(data.counts || {}); if (data.pagination.page !== playerPage) setPlayerPage(data.pagination.page); }).catch((error) => { if (!(error instanceof DOMException && error.name === 'AbortError')) notify('error', error instanceof Error ? error.message : 'โหลดใบสมัครไม่สำเร็จ'); });
+    return () => controller.abort();
   }, [tournament.id, playerPage, playerPageSize, playerSearch, playerStatusFilter, playerSourceFilter, state.players, notify]);
 
   useEffect(() => {
+    const controller = new AbortController();
     const params = new URLSearchParams({ kind: 'directors', tournamentId: tournament.id, page: String(directorPage), pageSize: String(directorPageSize), search: directorSearch, status: directorStatusFilter });
-    void apiFetch<{items: DirectorUmpire[]; pagination: {total: number}}>(`/api/registrations?${params}`).then((data) => { setListedDirectors(data.items); setListedDirectorTotal(data.pagination.total); }).catch((error) => notify('error', error instanceof Error ? error.message : 'โหลดใบสมัครกรรมการไม่สำเร็จ'));
+    void apiFetch<{items: DirectorUmpire[]; counts: Record<string, number>; pagination: {page: number; total: number}}>(`/api/registrations?${params}`, { signal: controller.signal }).then((data) => { setListedDirectors(data.items); setListedDirectorTotal(data.pagination.total); setDirectorCounts(data.counts || {}); if (data.pagination.page !== directorPage) setDirectorPage(data.pagination.page); }).catch((error) => { if (!(error instanceof DOMException && error.name === 'AbortError')) notify('error', error instanceof Error ? error.message : 'โหลดใบสมัครกรรมการไม่สำเร็จ'); });
+    return () => controller.abort();
   }, [tournament.id, directorPage, directorPageSize, directorSearch, directorStatusFilter, state.umpires, notify]);
 
   useEffect(() => {
+    const controller = new AbortController();
     const params = new URLSearchParams({ kind: 'payments', tournamentId: tournament.id, page: String(paymentPage), pageSize: String(paymentPageSize), search: paymentSearch, payment: paymentFilter });
-    void apiFetch<{items: PlayerRecord[]; pagination: {total: number}}>(`/api/registrations?${params}`).then((data) => { setListedPayments(data.items); setListedPaymentTotal(data.pagination.total); }).catch((error) => notify('error', error instanceof Error ? error.message : 'โหลดรายการชำระเงินไม่สำเร็จ'));
+    void apiFetch<{items: PlayerRecord[]; counts: Record<string, number>; pagination: {page: number; total: number}}>(`/api/registrations?${params}`, { signal: controller.signal }).then((data) => { setListedPayments(data.items); setListedPaymentTotal(data.pagination.total); setPaymentCounts(data.counts || {}); if (data.pagination.page !== paymentPage) setPaymentPage(data.pagination.page); }).catch((error) => { if (!(error instanceof DOMException && error.name === 'AbortError')) notify('error', error instanceof Error ? error.message : 'โหลดรายการชำระเงินไม่สำเร็จ'); });
+    return () => controller.abort();
   }, [tournament.id, paymentPage, paymentPageSize, paymentSearch, paymentFilter, state.players, notify]);
 
   const paginatedPlayers = listedPlayers;

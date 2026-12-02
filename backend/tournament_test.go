@@ -107,7 +107,7 @@ func TestTournamentScheduleTimes(t *testing.T) {
 }
 
 func TestApplyTournamentScoreEvent(t *testing.T) {
-	state := map[string]any{"sets": []any{map[string]any{"setNumber": 1, "scoreA": 20, "scoreB": 19}}}
+	state := map[string]any{"format": "singles", "sets": []any{map[string]any{"setNumber": 1, "scoreA": 20, "scoreB": 19}}}
 	applyTournamentScoreEvent(state, "point", map[string]any{"team": "A"}, "Director")
 	set := state["sets"].([]any)[0].(map[string]any)
 	if set["scoreA"] != 21 {
@@ -262,6 +262,62 @@ func TestTournamentManualServerSwapPersistsAfterFirstPoint(t *testing.T) {
 	positions := tournamentCourtPositions(state)
 	if positions["A"] != [2]int{0, 1} {
 		t.Fatalf("court rotation after the point is inconsistent: %v", positions["A"])
+	}
+}
+
+func TestTournamentDoublesServeSetupWindow(t *testing.T) {
+	state := map[string]any{
+		"format": "doubles", "stage": "group", "status": "live", "currentSet": 1,
+		"servingTeam": "A", "servingPlayerIndex": 0,
+		"teamAPlayers": []any{"A1", "A2"}, "teamBPlayers": []any{"B1", "B2"},
+		"courtPositions": map[string]any{"A": []any{0, 1}, "B": []any{0, 1}},
+		"sets":           []any{map[string]any{"setNumber": 1, "scoreA": 0, "scoreB": 0}}, "timeline": []any{},
+	}
+	if tournamentDoublesSetStarted(state) {
+		t.Fatal("0-0 must remain open for serve setup")
+	}
+	applyTournamentScoreEvent(state, "toggle_server_player", map[string]any{"team": "A"}, "Director")
+	if got := intValueForTournament(state["servingPlayerIndex"], -1); got != 1 {
+		t.Fatalf("first setup change selected player %d, want 1", got)
+	}
+	applyTournamentScoreEvent(state, "toggle_server_player", map[string]any{"team": "A"}, "Director")
+	if got := intValueForTournament(state["servingPlayerIndex"], -1); got != 0 {
+		t.Fatalf("second setup change selected player %d, want 0", got)
+	}
+	applyTournamentScoreEvent(state, "toggle_server", map[string]any{"team": "B"}, "Director")
+	if state["servingTeam"] != "B" {
+		t.Fatalf("team serve setup did not switch to B: %+v", state)
+	}
+
+	applyTournamentScoreEvent(state, "point_B", nil, "Director")
+	if !tournamentDoublesSetStarted(state) {
+		t.Fatal("serve setup must lock after the first point")
+	}
+	serverBefore := intValueForTournament(state["servingPlayerIndex"], -1)
+	applyTournamentScoreEvent(state, "toggle_server_player", map[string]any{"team": "B"}, "Director")
+	applyTournamentScoreEvent(state, "toggle_server", map[string]any{"team": "A"}, "Director")
+	applyTournamentScoreEvent(state, "correction_serve", map[string]any{"team": "A", "playerIndex": 1, "reason": "test"}, "Director")
+	if state["servingTeam"] != "B" || intValueForTournament(state["servingPlayerIndex"], -1) != serverBefore {
+		t.Fatalf("manual serve changes must be ignored after scoring: %+v", state)
+	}
+
+	applyTournamentScoreEvent(state, "undo", nil, "Director")
+	if tournamentDoublesSetStarted(state) {
+		t.Fatal("undoing the first point to 0-0 must reopen serve setup")
+	}
+	applyTournamentScoreEvent(state, "toggle_server_player", map[string]any{"team": "B"}, "Director")
+	if got := len(state["timeline"].([]any)); got == 0 {
+		t.Fatal("serve setup changes must be recorded in the timeline")
+	}
+	latest := state["timeline"].([]any)[0].(map[string]any)
+	if detail := stringValue(latest["detail"], ""); !strings.Contains(detail, "ผู้เสิร์ฟ:") || !strings.Contains(detail, "ผู้รับ:") {
+		t.Fatalf("serve timeline is missing server/receiver detail: %s", detail)
+	}
+
+	state["currentSet"] = 2
+	state["sets"] = append(state["sets"].([]any), map[string]any{"setNumber": 2, "scoreA": 0, "scoreB": 0})
+	if tournamentDoublesSetStarted(state) {
+		t.Fatal("a new 0-0 set must reopen serve setup")
 	}
 }
 
@@ -755,5 +811,36 @@ func TestPublicTournamentMemberExposesRosterFieldsWithoutPII(t *testing.T) {
 	}
 	if member["club"] != "สโมสรทดสอบ" || member["province"] != "เชียงใหม่" {
 		t.Fatalf("public roster fields missing: %+v", member)
+	}
+}
+
+func TestClampRegistrationPage(t *testing.T) {
+	page, offset, pages := clampRegistrationPage(5, 10, 12)
+	if page != 2 || offset != 10 || pages != 2 {
+		t.Fatalf("clampRegistrationPage()=(%d,%d,%d) want (2,10,2)", page, offset, pages)
+	}
+	page, offset, pages = clampRegistrationPage(5, 10, 0)
+	if page != 1 || offset != 0 || pages != 0 {
+		t.Fatalf("empty pagination=(%d,%d,%d) want (1,0,0)", page, offset, pages)
+	}
+}
+
+func TestPublicTournamentEntryStatus(t *testing.T) {
+	tests := []struct {
+		document, payment, slip string
+		waiting                 bool
+		want                    string
+	}{
+		{document: "pending", want: "pending_assessment"},
+		{document: "approved", waiting: true, want: "waiting_list"},
+		{document: "approved", want: "pending_payment"},
+		{document: "approved", payment: "pending_verify", want: "pending_payment_review"},
+		{document: "approved", slip: "rejected", want: "payment_rejected"},
+		{document: "approved", payment: "paid", want: "passed"},
+	}
+	for _, tc := range tests {
+		if got := publicTournamentEntryStatus(tc.document, tc.payment, tc.waiting, tc.slip); got != tc.want {
+			t.Fatalf("status(%q,%q,%v,%q)=%q want %q", tc.document, tc.payment, tc.waiting, tc.slip, got, tc.want)
+		}
 	}
 }

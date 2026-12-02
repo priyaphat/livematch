@@ -152,7 +152,7 @@ export const PublicDirectorApplicationPage: React.FC = () => {
               <Copy className="h-4 w-4" /> คัดลอกรหัส
             </button>
           </div>
-          <div className="mx-auto mt-5 w-fit rounded-xl bg-white p-3"><QRCodeMatrix value={loginUrl} size={176} /></div>
+          <div className="mx-auto mt-5 w-fit rounded-xl bg-white p-3"><QRCodeMatrix value={loginUrl} size={176} fileName="director-login-qr.png" /></div>
           <a href={loginUrl} className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#156143] px-5 text-sm font-bold text-white">
             <LogIn className="h-4 w-4" /> ไปหน้าเข้าสู่ระบบกรรมการ
           </a>
