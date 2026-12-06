@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Activity,
   ExternalLink,
@@ -14,6 +14,10 @@ import {
 import { useApp } from '../../context/AppContext';
 import { apiFetch } from '../../services/api';
 import { MatchRecord, Tournament } from '../../types/tournament';
+import {
+  buildTournamentAnnouncementText,
+  playTournamentAnnouncement,
+} from '../../utils/tournamentAnnouncement';
 import { EmergencyPauseBanner, StatusIndicator } from '../common/UIPrimitives';
 import { Level2Tab } from './TournamentShell';
 
@@ -31,6 +35,7 @@ export const TournamentHomeView: React.FC<{
     requestConfirm,
     notify,
   } = useApp();
+  const [announcingMatchId, setAnnouncingMatchId] = useState('');
 
   const tPlayers = useMemo(
     () => state.players.filter((p) => p.tournamentId === tournament.id && !p.withdrawn),
@@ -127,16 +132,37 @@ export const TournamentHomeView: React.FC<{
   }, [tournament.courts, tMatches]);
 
   const handleCallAthlete = async (match: MatchRecord) => {
-    try {
-      await apiFetch(`/api/matches/${match.id}`, {
+    if (announcingMatchId) return;
+    const courtName = tournament.courts.find((court) => court.id === match.courtId)?.name || 'รอจัดสนาม';
+    const text = buildTournamentAnnouncementText(match, courtName);
+    setAnnouncingMatchId(match.id);
+    // Start audio preparation inside the click gesture. This preserves playback
+    // permission on mobile while the match status is saved in parallel.
+    const audioResultPromise = playTournamentAnnouncement(text);
+    const updateResultPromise = apiFetch(`/api/matches/${match.id}`, {
         method: 'PATCH',
         body: JSON.stringify({ callAthlete: true }),
       });
-      await refreshState();
-      notify('success', `ประกาศเรียกนักกีฬาคู่ ${match.matchCode} (${match.teamAName} vs ${match.teamBName}) แล้ว`);
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'เรียกนักกีฬาไม่สำเร็จ');
+    const [updateResult, audioResult] = await Promise.allSettled([
+      updateResultPromise,
+      audioResultPromise,
+    ]);
+    if (updateResult.status === 'fulfilled') await refreshState().catch(() => undefined);
+    setAnnouncingMatchId('');
+
+    if (updateResult.status === 'fulfilled' && audioResult.status === 'fulfilled') {
+      notify('success', `ประกาศเรียกนักกีฬาคู่ ${match.matchCode} แล้ว (LiveMatch Google TTS)`);
+      return;
     }
+    if (updateResult.status === 'fulfilled') {
+      notify('warning', `บันทึกการเรียกนักกีฬาแล้ว แต่ Google TTS ใช้งานไม่ได้: ${audioResult.status === 'rejected' && audioResult.reason instanceof Error ? audioResult.reason.message : 'ไม่สามารถสร้างเสียงได้'}`);
+      return;
+    }
+    if (audioResult.status === 'fulfilled') {
+      notify('warning', `เล่นเสียงประกาศแล้ว แต่บันทึกสถานะเรียกตัวไม่สำเร็จ: ${updateResult.reason instanceof Error ? updateResult.reason.message : 'กรุณาลองใหม่'}`);
+      return;
+    }
+    notify('error', updateResult.reason instanceof Error ? updateResult.reason.message : 'เรียกนักกีฬาไม่สำเร็จ');
   };
 
   const handleUpdatePublicNextCount = async (count: number) => {
@@ -468,10 +494,11 @@ export const TournamentHomeView: React.FC<{
 
                 <button
                   onClick={() => handleCallAthlete(m)}
-                  className="min-h-[40px] px-3.5 py-2 rounded-lg bg-[#EAB308] hover:bg-[#CA8A04] text-[#142642] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  disabled={!hasPermission('scoreMatch') || Boolean(announcingMatchId)}
+                  className="min-h-[40px] px-3.5 py-2 rounded-lg bg-[#EAB308] hover:bg-[#CA8A04] text-[#142642] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <Megaphone className="w-3.5 h-3.5" />
-                  <span>ประกาศเรียกนักกีฬา</span>
+                  <Megaphone className={`w-3.5 h-3.5 ${announcingMatchId === m.id ? 'animate-pulse' : ''}`} />
+                  <span>{announcingMatchId === m.id ? 'กำลังประกาศ...' : 'ประกาศเรียกนักกีฬา'}</span>
                 </button>
               </div>
             );

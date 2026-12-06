@@ -453,6 +453,13 @@ func (a *app) handleTournamentRoutes(w http.ResponseWriter, r *http.Request) {
 		a.tournamentReports(w, r)
 		return
 	}
+	if path == "announcement-audio" && r.Method == http.MethodPost {
+		if _, ok := a.requireTournamentPrincipal(w, r, "scoreMatch"); !ok {
+			return
+		}
+		a.handleAnnouncementAudio(w, r)
+		return
+	}
 	if path == "files/stage" && r.Method == http.MethodPost {
 		p, ok := a.requireTournamentPrincipal(w, r, "")
 		if !ok {
@@ -2814,6 +2821,12 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 				}
 			}
 		}
+		callingAthletes, _ := patch["callAthlete"].(bool)
+		if callingAthletes {
+			patch["status"] = "calling"
+			patch["callCount"] = intValueForTournament(before["callCount"], 0) + 1
+			patch["lastCalledAt"] = time.Now().In(time.FixedZone("Asia/Bangkok", 7*60*60)).Format(time.RFC3339)
+		}
 		candidate := map[string]any{}
 		for key, value := range before {
 			candidate[key] = value
@@ -2848,11 +2861,14 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 		var match map[string]any
 		_ = json.Unmarshal(raw, &match)
 		match["id"], match["version"] = parts[1], version
-		_, _ = a.db.ExecContext(r.Context(), `update tournament_matches set court_id=nullif($3,''),official_id=nullif($4,'') where id=$1 and admin_id=$2`, parts[1], p.AdminID, stringValue(match["courtId"], ""), stringValue(match["umpireId"], ""))
+		_, _ = a.db.ExecContext(r.Context(), `update tournament_matches set court_id=nullif($3,''),official_id=nullif($4,''),status=coalesce(nullif($5,''),status) where id=$1 and admin_id=$2`, parts[1], p.AdminID, stringValue(match["courtId"], ""), stringValue(match["umpireId"], ""), stringValue(match["status"], ""))
 		tx, _ := a.db.BeginTx(r.Context(), nil)
 		if tx != nil {
 			_ = insertTournamentRealtimeEventTx(r.Context(), tx, p.AdminID, stringValue(match["tournamentId"], ""), parts[1], "match_update", map[string]any{"match": match})
 			_ = tx.Commit()
+		}
+		if callingAthletes {
+			a.tournamentAudit(r.Context(), p, stringValue(match["tournamentId"], ""), "CALL_ATHLETES", "match", parts[1], "", map[string]any{"callCount": match["callCount"], "courtId": match["courtId"]})
 		}
 		writeJSON(w, 200, map[string]any{"match": match})
 		return

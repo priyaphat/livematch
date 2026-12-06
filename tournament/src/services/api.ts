@@ -53,6 +53,29 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
   return data as T;
 }
 
+export async function apiFetchBlob(url: string, options: RequestInit = {}): Promise<Blob> {
+	const token = csrfToken();
+	const hasBody = options.body !== undefined && !(options.body instanceof FormData);
+	const res = await fetch(scopedUrl(url), {
+		...options,
+		cache: options.cache ?? 'no-store',
+		credentials: 'include',
+		headers: {
+			...(hasBody ? { 'Content-Type': 'application/json' } : {}),
+			Accept: 'audio/mpeg, application/json',
+			...(token ? { 'X-CSRF-Token': token } : {}),
+			...(options.headers || {}),
+		},
+	});
+	if (!res.ok) {
+		const data = await res.json().catch(() => ({})) as Record<string, unknown>;
+		throw new ApiError(typeof data.error === 'string' ? data.error : `HTTP ${res.status}`, res.status, data);
+	}
+	const blob = await res.blob();
+	if (!blob.size) throw new ApiError('ไฟล์เสียงประกาศว่างเปล่า', 502);
+	return blob;
+}
+
 export async function stageTournamentFile(url: string, file: Blob, kind: string) {
   const body = new FormData();
   body.append('file', file, `${kind}.jpg`);
