@@ -34,6 +34,7 @@ import {
   getPointDifferenceSource,
   getPublishedRoundRobinSummary,
   getStandingPointsSource,
+  isPlayerEligibleForDraw,
 } from '../../utils/tournamentDraw';
 import { EmptyStateCard, PaginationBar, QRCodeMatrix, StatusIndicator, TeamLogoBadge, buildTeamLogoMap } from '../common/UIPrimitives';
 import { formatThaiDateTime } from '../../utils/registration';
@@ -367,16 +368,23 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
   const divisionPlayers = useMemo(
     () =>
       state.players
-        .filter(
-          (p) =>
-            p.tournamentId === tournament.id &&
-            p.divisionId === activeDivision?.id &&
-            p.format === effectiveFormat &&
-            p.documentStatus === 'approved' &&
-            !p.withdrawn &&
-            !p.waitingList
-        )
+        .filter((p) => isPlayerEligibleForDraw(p, tournament.id, activeDivision?.id, effectiveFormat))
         .sort((a, b) => a.registrationCode.localeCompare(b.registrationCode)),
+    [state.players, tournament.id, activeDivision?.id, effectiveFormat]
+  );
+
+  const unpaidApprovedCount = useMemo(
+    () =>
+      state.players.filter(
+        (p) =>
+          p.tournamentId === tournament.id &&
+          p.divisionId === activeDivision?.id &&
+          p.format === effectiveFormat &&
+          p.documentStatus === 'approved' &&
+          p.paymentStatus !== 'paid' &&
+          !p.withdrawn &&
+          !p.waitingList
+      ).length,
     [state.players, tournament.id, activeDivision?.id, effectiveFormat]
   );
 
@@ -1400,6 +1408,11 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
       {/* 1. Applicants */}
       {subTab === 'applicants' && (
         <div className="space-y-3">
+          {unpaidApprovedCount > 0 && (
+            <div className="rounded-xl border border-[#F2C94C]/50 bg-[#FFF8E7] px-4 py-3 text-xs text-[#7A5300] dark:border-[#8A6500] dark:bg-[#2B210E] dark:text-[#F8D37B]">
+              มีทีมที่ผ่านการประเมินแล้วแต่ยังชำระไม่ครบ {unpaidApprovedCount} ทีม ระบบไม่นำรายชื่อเหล่านี้มาแสดงหรือสุ่มสาย
+            </div>
+          )}
           <div className="rounded-xl border border-[#E2DFD5] dark:border-[#25354C] bg-white dark:bg-[#131E2E] overflow-hidden">
             <div className="p-4 border-b border-[#E2DFD5] dark:border-[#25354C] flex flex-wrap items-center justify-between gap-2">
               <div>

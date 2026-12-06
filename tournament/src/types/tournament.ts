@@ -182,7 +182,9 @@ export interface Tournament {
   year: number;
   status: TournamentStatus;
   bannerUrl: string;
+  bannerFileId?: string;
   emblemUrl: string;
+  emblemFileId?: string;
   sponsors: string[];
   rulesText: string;
   competitionCasesText?: string;
@@ -316,6 +318,17 @@ export interface PlayerRecord {
   paymentVerifiedBy?: string;
   paymentVerifiedAt?: string;
   paymentRejectReason?: string;
+  divisionChange?: {
+    fromDivisionId: string;
+    fromDivisionName: string;
+    toDivisionId: string;
+    toDivisionName: string;
+    changedAt: string;
+    reason?: string;
+    waitingList: boolean;
+  };
+  canWithdraw?: boolean;
+  withdrawBlockedReason?: string;
 }
 
 export interface DirectorUmpire {

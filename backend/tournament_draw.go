@@ -458,7 +458,7 @@ func tournamentExpectedQualifierCount(groupTeamIDs map[string]map[string]bool, q
 }
 
 func (a *app) tournamentEligibleDrawTeams(ctx context.Context, adminID, tournamentID, divisionID, formatFilter string) ([]tournamentDrawTeam, string, error) {
-	rows, err := a.db.QueryContext(ctx, `select id,payload,format from tournament_entries where admin_id=$1 and tournament_id=$2 and division_id=$3 and ($4='' or format=$4) and document_status='approved' and withdrawn_at is null and not waiting_list order by created_at,id`, adminID, tournamentID, divisionID, formatFilter)
+	rows, err := a.db.QueryContext(ctx, `select id,payload,format from tournament_entries where admin_id=$1 and tournament_id=$2 and division_id=$3 and ($4='' or format=$4) and document_status='approved' and payment_status='paid' and withdrawn_at is null and not waiting_list order by created_at,id`, adminID, tournamentID, divisionID, formatFilter)
 	if err != nil {
 		return nil, "", err
 	}

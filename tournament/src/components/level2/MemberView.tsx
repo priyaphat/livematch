@@ -39,6 +39,7 @@ import {
   getDivisionFormat,
   getRegistrationWindowStatus,
 } from '../../utils/registration';
+import { formatUploadBytes, optimizeTournamentImageDataUrl, TOURNAMENT_IMAGE_UPLOAD_HELP } from '../../utils/imageUpload';
 import { EmptyStateCard, PaginationBar, QRCodeMatrix, StatusIndicator, TeamLogoBadge } from '../common/UIPrimitives';
 import {
   AthleteRegistrationFields,
@@ -398,39 +399,21 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
     });
   };
 
-  const handleEditImageUpload = (
+  const handleEditImageUpload = async (
     event: React.ChangeEvent<HTMLInputElement>,
     target: 'teamLogoUrl' | 'primary' | 'partner'
   ) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      notify('error', 'กรุณาเลือกไฟล์รูปภาพ (PNG, JPG, WebP)');
-      return;
+    try {
+      const optimized = await optimizeTournamentImageDataUrl(file);
+      if (target === 'teamLogoUrl') setEditPlayer((current) => current ? { ...current, teamLogoUrl: optimized.dataUrl } : current);
+      else updateEditMember(target === 'primary' ? 0 : 1, 'photoUrl', optimized.dataUrl);
+      notify('success', `ลดขนาดรูป ${formatUploadBytes(optimized.originalSizeBytes)} → ${formatUploadBytes(optimized.sizeBytes)}`);
+    } catch (error) {
+      notify('error', error instanceof Error ? error.message : 'เตรียมรูปภาพไม่สำเร็จ');
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const maxSide = target === 'teamLogoUrl' ? 256 : 320;
-        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const imageUrl = canvas.toDataURL('image/jpeg', 0.85);
-        if (target === 'teamLogoUrl') {
-          setEditPlayer((current) => current ? { ...current, teamLogoUrl: imageUrl } : current);
-        } else {
-          updateEditMember(target === 'primary' ? 0 : 1, 'photoUrl', imageUrl);
-        }
-      };
-      img.src = String(reader.result || '');
-    };
-    reader.readAsDataURL(file);
   };
 
   const divisionAvailability = useMemo(() => {
@@ -465,67 +448,33 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
   const effectiveFormat = getDivisionFormat(selectedDivision);
   const regWindow = useMemo(() => getRegistrationWindowStatus(tournament), [tournament]);
 
-  const handlePhotoUpload = (
+  const handlePhotoUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
     field: 'photoUrl' | 'partnerPhotoUrl' | 'teamLogoUrl'
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      notify('error', 'กรุณาเลือกไฟล์รูปภาพ (PNG, JPG, WebP)');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const maxSide = field === 'teamLogoUrl' ? 256 : 320;
-        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        setRegForm((prev) => ({
-          ...prev,
-          [field]: canvas.toDataURL('image/jpeg', 0.85),
-        }));
-      };
-      img.src = String(reader.result || '');
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    try {
+      const optimized = await optimizeTournamentImageDataUrl(file);
+      setRegForm((prev) => ({ ...prev, [field]: optimized.dataUrl }));
+      notify('success', `ลดขนาดรูป ${formatUploadBytes(optimized.originalSizeBytes)} → ${formatUploadBytes(optimized.sizeBytes)}`);
+    } catch (error) {
+      notify('error', error instanceof Error ? error.message : 'เตรียมรูปภาพไม่สำเร็จ');
+    }
   };
 
-  const handleUmpirePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUmpirePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      notify('error', 'กรุณาเลือกไฟล์รูปภาพ (PNG, JPG, WebP)');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const maxSide = 320;
-        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        setUmpForm((prev) => ({
-          ...prev,
-          photoUrl: canvas.toDataURL('image/jpeg', 0.85),
-        }));
-      };
-      img.src = String(reader.result || '');
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    try {
+      const optimized = await optimizeTournamentImageDataUrl(file);
+      setUmpForm((prev) => ({ ...prev, photoUrl: optimized.dataUrl }));
+      notify('success', `ลดขนาดรูป ${formatUploadBytes(optimized.originalSizeBytes)} → ${formatUploadBytes(optimized.sizeBytes)}`);
+    } catch (error) {
+      notify('error', error instanceof Error ? error.message : 'เตรียมรูปภาพไม่สำเร็จ');
+    }
   };
 
   const publicRegisterUrl =
@@ -1292,9 +1241,9 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                     </div>
                     <div className="flex flex-wrap justify-start gap-1.5 xl:justify-end">
                       <button disabled={!hasPermission('assignUmpire')} onClick={() => openEditUmpire(u)} className="min-h-9 rounded-lg border border-[#BBDCCF] px-2.5 text-xs font-semibold text-[#156143] disabled:opacity-40 dark:border-[#24533F] dark:text-[#4ADE80]">แก้ไขข้อมูล</button>
-                      <details className="group relative">
+                      <details className="group relative z-40">
                         <summary className="flex min-h-9 cursor-pointer list-none items-center rounded-lg bg-[#142642] px-3 text-xs font-semibold text-white">จัดการ ▾</summary>
-                        <div className="absolute right-0 z-30 mt-1 w-52 overflow-hidden rounded-xl border border-[#E2DFD5] bg-white p-1.5 shadow-xl dark:border-[#25354C] dark:bg-[#131E2E]">
+                        <div className="absolute bottom-full left-0 right-auto z-50 mb-1 w-52 overflow-hidden rounded-xl border border-[#E2DFD5] bg-white p-1.5 shadow-xl dark:border-[#25354C] dark:bg-[#131E2E] xl:left-auto xl:right-0">
                           <button disabled={!hasPermission('assignUmpire')} onClick={() => handleRegenerateCode(u)} className="flex min-h-9 w-full items-center rounded-lg px-2.5 text-left text-xs hover:bg-[#F7F6F2] disabled:opacity-40 dark:hover:bg-[#1B293D]"><RefreshCw className="mr-2 h-3.5 w-3.5" />สร้างรหัสใหม่</button>
                           <button disabled={!revealedCode} title={revealedCode ? 'สร้าง QR สำหรับรหัสที่เพิ่งออก' : 'กดสร้างรหัสใหม่ก่อน'} onClick={() => setQrUmpire({ ...u, loginCode12: revealedCode })} className="flex min-h-9 w-full items-center rounded-lg px-2.5 text-left text-xs hover:bg-[#F7F6F2] disabled:opacity-40 dark:hover:bg-[#1B293D]"><QrCode className="mr-2 h-3.5 w-3.5" />QR เข้าแอปกรรมการ</button>
                           <button onClick={() => { setHistoryUmpire(u); setHistoryMatchId(null); }} className="flex min-h-9 w-full items-center rounded-lg px-2.5 text-left text-xs hover:bg-[#F7F6F2] dark:hover:bg-[#1B293D]">ประวัติ ({u.history?.length || 0})</button>
@@ -1411,7 +1360,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                   <div>
                     <div className="font-semibold">โลโก้ทีม (Team Logo)</div>
                     <div className="text-[11px] text-[#525C6B] dark:text-[#9AA8BC]">
-                      อัปโหลดรูปโลโก้ทีมสำหรับแสดงในตารางและสายแข่ง (Optional)
+                      อัปโหลดรูปโลโก้ทีมสำหรับแสดงในตารางและสายแข่ง (Optional) · {TOURNAMENT_IMAGE_UPLOAD_HELP}
                     </div>
                   </div>
                 </div>
@@ -1931,6 +1880,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                       </label>
                       {editPlayer.teamLogoUrl && <a href={editPlayer.teamLogoUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center gap-1 rounded-lg border px-3 font-semibold"><ExternalLink className="h-3.5 w-3.5" />เปิดรูป</a>}
                     </div>
+                    <p className="text-[10px] text-[#667085] dark:text-[#9AA8BC]">{TOURNAMENT_IMAGE_UPLOAD_HELP}</p>
                   </div>
                 </div>
                 <label className="block font-semibold">ลิงก์วิดีโอประเมินระดับมือ
@@ -2082,6 +2032,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                   <div className="font-semibold text-[#141D2B] dark:text-[#F3F5F8]">
                     รูปถ่ายกรรมการ / Director
                   </div>
+                  <div className="text-[10px] text-[#667085] dark:text-[#9AA8BC]">{TOURNAMENT_IMAGE_UPLOAD_HELP}</div>
                   <div className="flex flex-wrap items-center gap-2">
                     <label className="min-h-[34px] px-3 rounded-lg bg-[#142642] hover:bg-[#1E355C] text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer">
                       <Upload className="w-3.5 h-3.5" />

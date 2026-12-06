@@ -1,4 +1,22 @@
-import { MatchRecord } from '../types/tournament';
+import { MatchFormatType, MatchRecord, PlayerRecord } from '../types/tournament';
+
+export function isPlayerEligibleForDraw(
+  player: Pick<PlayerRecord, 'tournamentId' | 'divisionId' | 'format' | 'documentStatus' | 'paymentStatus' | 'withdrawn' | 'waitingList'>,
+  tournamentId: string,
+  divisionId: string | undefined,
+  format: MatchFormatType
+): boolean {
+  return Boolean(
+    divisionId &&
+    player.tournamentId === tournamentId &&
+    player.divisionId === divisionId &&
+    player.format === format &&
+    player.documentStatus === 'approved' &&
+    player.paymentStatus === 'paid' &&
+    !player.withdrawn &&
+    !player.waitingList
+  );
+}
 
 export interface StandingPointsBreakdown {
   won: number;

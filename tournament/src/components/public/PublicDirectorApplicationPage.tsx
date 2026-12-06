@@ -3,6 +3,7 @@ import { Camera, CheckCircle2, Copy, FileUp, Gavel, LogIn, ShieldCheck, Trash2, 
 import { useApp } from '../../context/AppContext';
 import { apiFetch, stageTournamentFile } from '../../services/api';
 import { Tournament } from '../../types/tournament';
+import { MAX_TOURNAMENT_IMAGE_BYTES, TOURNAMENT_IMAGE_UPLOAD_HELP } from '../../utils/imageUpload';
 import { QRCodeMatrix } from '../common/UIPrimitives';
 
 type ApplicationResult = {
@@ -197,7 +198,7 @@ export const PublicDirectorApplicationPage: React.FC = () => {
             )}
             <div className="min-w-0 flex-1">
               <div className="text-sm font-bold">รูปถ่ายกรรมการ</div>
-              <p className="mt-1 text-xs leading-5 text-[#667085] dark:text-[#9AA8BC]">ใช้รูปหน้าตรงที่เห็นใบหน้าชัดเจน สำหรับตรวจสอบตัวตนและแสดงในระบบกรรมการ รองรับ JPG, PNG หรือ WebP ไม่เกิน 8 MB</p>
+              <p className="mt-1 text-xs leading-5 text-[#667085] dark:text-[#9AA8BC]">ใช้รูปหน้าตรงที่เห็นใบหน้าชัดเจน สำหรับตรวจสอบตัวตนและแสดงในระบบกรรมการ · {TOURNAMENT_IMAGE_UPLOAD_HELP}</p>
               <div className="mt-2 flex flex-wrap gap-2">
                 <label className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg bg-[#142642] px-3 text-xs font-bold text-white">
                   <Upload className="h-4 w-4" /> {photo ? 'เปลี่ยนรูปภาพ' : 'อัปโหลดรูปภาพ'}
@@ -213,8 +214,8 @@ export const PublicDirectorApplicationPage: React.FC = () => {
                         notify('error', 'รองรับเฉพาะรูป JPG, PNG และ WebP');
                         return;
                       }
-                      if (selected.size > 8 * 1024 * 1024) {
-                        notify('error', 'รูปภาพต้องมีขนาดไม่เกิน 8 MB');
+                      if (selected.size > MAX_TOURNAMENT_IMAGE_BYTES) {
+                        notify('error', 'รูปภาพต้นฉบับต้องมีขนาดไม่เกิน 5 MB');
                         return;
                       }
                       setPhoto(selected);

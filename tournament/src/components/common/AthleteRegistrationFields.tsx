@@ -1,5 +1,6 @@
 import React from 'react';
 import { Camera, Upload } from 'lucide-react';
+import { TOURNAMENT_IMAGE_UPLOAD_HELP } from '../../utils/imageUpload';
 
 export interface AthleteRegistrationValues {
   firstName: string;
@@ -99,6 +100,7 @@ export const AthleteRegistrationFields: React.FC<Props> = ({
         <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={onPhotoChange} />
       </label>
     </div>
+    <p className="text-[10px] text-[#667085] dark:text-[#9AA8BC]">{TOURNAMENT_IMAGE_UPLOAD_HELP}</p>
 
     <label className="flex items-start gap-2.5 rounded-xl border border-[#BBDCCF] bg-[#F1FAF6] p-3 dark:border-[#24533F] dark:bg-[#10291E] cursor-pointer">
       <input required type="checkbox" checked={values.pdpaConsent} onChange={(e) => onChange('pdpaConsent', e.target.checked)} className="mt-0.5" />

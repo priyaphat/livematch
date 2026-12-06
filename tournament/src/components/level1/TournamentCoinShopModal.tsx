@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import QRCode from 'qrcode';
+import { optimizeTournamentImageDataUrl, TOURNAMENT_IMAGE_UPLOAD_HELP } from '../../utils/imageUpload';
 import { apiFetch } from '../../services/api';
 
 interface CoinPackage {
@@ -79,15 +80,6 @@ const emptyPayload: CoinShopPayload = {
   orders: [],
   coinLedger: [],
 };
-
-function fileToDataUrl(file: File) {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('อ่านไฟล์สลิปไม่สำเร็จ'));
-    reader.readAsDataURL(file);
-  });
-}
 
 function orderStatusLabel(status: string) {
   if (status === 'approved') return 'อนุมัติแล้ว';
@@ -209,15 +201,11 @@ export const TournamentCoinShopModal: React.FC<{
 
   const submitOrder = async () => {
     if (!canSubmit || !selectedPackage || !slipFile) return;
-    if (slipFile.size > 1_800_000) {
-      setError('ไฟล์สลิปต้องมีขนาดไม่เกิน 1.8 MB');
-      return;
-    }
     setSubmitting(true);
     setError('');
     setMessage('กำลังส่งสลิปและตรวจสอบ กรุณารอสักครู่…');
     try {
-      const slipImage = await fileToDataUrl(slipFile);
+      const slipImage = (await optimizeTournamentImageDataUrl(slipFile)).dataUrl;
       await apiFetch('/api/coin-orders', {
         method: 'POST',
         body: JSON.stringify({ productType, packageId: selectedPackage.id, slipImage }),
@@ -320,6 +308,7 @@ export const TournamentCoinShopModal: React.FC<{
                   <Upload className="h-5 w-5 text-[#156143]" /><span>{slipFile ? 'เปลี่ยนรูปสลิป' : 'เลือกรูปสลิป'}</span>
                   <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" disabled={submitting} onChange={(event) => setSlipFile(event.target.files?.[0] || null)} />
                 </label>
+                <p className="mt-2 text-[10px] text-[#667085] dark:text-[#9AA8BC]">{TOURNAMENT_IMAGE_UPLOAD_HELP}</p>
                 {slipPreview && <img src={slipPreview} alt="สลิปที่เลือก" className="mt-3 h-28 w-full rounded-lg border border-[#E2DFD5] bg-[#F7F6F2] object-contain dark:border-[#25354C] dark:bg-[#0B121C]" />}
                 <button type="button" onClick={submitOrder} disabled={!canSubmit} className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-[#156143] px-4 font-bold text-white transition hover:bg-[#104D35] disabled:cursor-not-allowed disabled:opacity-40">{submitting && <LoaderCircle className="h-4 w-4 animate-spin" />}{submitting ? 'กำลังส่งและตรวจสอบ…' : 'ส่งสลิปตรวจสอบ'}</button>
                 {message && <p className="mt-3 rounded-lg bg-[#F7F6F2] px-3 py-2 text-sm font-semibold text-[#525C6B] dark:bg-[#0B121C] dark:text-[#9AA8BC]">{message}</p>}

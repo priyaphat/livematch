@@ -56,11 +56,118 @@ import {
 } from '../../utils/badmintonRules';
 import { buildTeamLogoMap, EmptyStateCard, StatusIndicator, TeamLogoBadge } from '../common/UIPrimitives';
 
+interface UmpireAthleteIdentity {
+  name: string;
+  photoUrl?: string;
+}
+
+const athleteInitials = (name: string) => {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return 'P';
+  return parts.slice(0, 2).map((part) => Array.from(part)[0] || '').join('').toUpperCase();
+};
+
+const UmpireAthletePortraits: React.FC<{ athletes: UmpireAthleteIdentity[] }> = ({ athletes }) => {
+  if (athletes.length === 0) return null;
+
+  return (
+    <div className="mt-1 hidden min-w-0 items-center gap-2 md:flex" aria-label="นักกีฬาในทีม">
+      <div className="flex -space-x-2 shrink-0">
+        {athletes.slice(0, 2).map((athlete, index) => (
+          athlete.photoUrl ? (
+            <img
+              key={`${athlete.name}-${index}`}
+              src={athlete.photoUrl}
+              alt={athlete.name}
+              title={athlete.name}
+              className="h-9 w-9 rounded-full border-2 border-white bg-[#F7F6F2] object-cover shadow-sm dark:border-[#131E2E] dark:bg-[#0B121C] lg:h-11 lg:w-11"
+            />
+          ) : (
+            <span
+              key={`${athlete.name}-${index}`}
+              title={athlete.name}
+              className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-white bg-[#DCE8E2] text-[10px] font-extrabold text-[#156143] shadow-sm dark:border-[#131E2E] dark:bg-[#243750] dark:text-white lg:h-11 lg:w-11 lg:text-xs"
+            >
+              {athleteInitials(athlete.name)}
+            </span>
+          )
+        ))}
+      </div>
+      <div className="hidden min-w-0 text-[10px] leading-4 text-[#667085] dark:text-[#9AA8BC] xl:block lg:text-xs">
+        {athletes.slice(0, 2).map((athlete, index) => (
+          <div key={`${athlete.name}-label-${index}`} className="truncate">{athlete.name}</div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+const UmpireAthletePhoto: React.FC<{ athlete?: UmpireAthleteIdentity }> = ({ athlete }) => {
+  if (!athlete) return null;
+  return athlete.photoUrl ? (
+    <img
+      src={athlete.photoUrl}
+      alt={athlete.name}
+      title={athlete.name}
+      className="block h-14 w-14 shrink-0 rounded-xl border-2 border-white bg-[#F7F6F2] object-cover shadow-sm dark:border-[#25354C] dark:bg-[#0B121C] lg:h-20 lg:w-20 lg:rounded-2xl"
+    />
+  ) : (
+    <span
+      title={athlete.name}
+      className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border-2 border-white bg-[#DCE8E2] text-sm font-extrabold text-[#156143] shadow-sm dark:border-[#25354C] dark:bg-[#243750] dark:text-white lg:h-20 lg:w-20 lg:rounded-2xl lg:text-lg"
+    >
+      {athleteInitials(athlete.name)}
+    </span>
+  );
+};
+
+const UmpireMobileAthleteIcon: React.FC<{ athlete?: UmpireAthleteIdentity }> = ({ athlete }) => {
+  if (!athlete) return null;
+  return athlete.photoUrl ? (
+    <img
+      src={athlete.photoUrl}
+      alt=""
+      title={athlete.name}
+      className="h-7 w-7 shrink-0 rounded-lg border border-black/10 bg-white object-cover shadow-sm dark:border-white/15"
+    />
+  ) : (
+    <span
+      title={athlete.name}
+      aria-hidden="true"
+      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-black/10 bg-[#DCE8E2] text-[8px] font-extrabold text-[#156143] shadow-sm dark:border-white/15 dark:bg-[#243750] dark:text-white"
+    >
+      {athleteInitials(athlete.name)}
+    </span>
+  );
+};
+
 export const DirectorPortal: React.FC = () => {
   const { state, theme, toggleTheme, refreshState, applyOptimisticMatch, notify } = useApp();
   const teamLogos = useMemo(() => buildTeamLogoMap(state.players), [state.players]);
   const getTeamLogo = (teamId: string, teamName: string) =>
     teamLogos[teamId] || teamLogos[teamName];
+
+  const getTeamAthletes = (teamId: string, teamName: string, fallbackNames: string[]) => {
+    const entry = state.players.find((player) => player.id === teamId || player.teamName === teamName);
+    if (entry?.members?.length) {
+      return entry.members.map((member) => ({
+        name: `${member.firstName} ${member.lastName}`.trim() || teamName,
+        photoUrl: member.photoUrl,
+      }));
+    }
+    if (entry) {
+      const athletes: UmpireAthleteIdentity[] = [{
+        name: `${entry.firstName} ${entry.lastName}`.trim() || fallbackNames[0] || teamName,
+        photoUrl: entry.photoUrl,
+      }];
+      const partnerName = `${entry.partnerFirstName || ''} ${entry.partnerLastName || ''}`.trim()
+        || entry.partnerName
+        || fallbackNames[1];
+      if (partnerName) athletes.push({ name: partnerName, photoUrl: entry.partnerPhotoUrl });
+      return athletes;
+    }
+    return fallbackNames.filter(Boolean).map((name) => ({ name }));
+  };
 
   // Pre-fill ?code=... from scanned per-umpire QR without exposing tournament data before login
   const [codeInput, setCodeInput] = useState<string>(() => {
@@ -94,6 +201,11 @@ export const DirectorPortal: React.FC = () => {
 
   // Native Fullscreen toggle
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [useExpandedCourtLayout, setUseExpandedCourtLayout] = useState(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(min-width: 768px) and (min-height: 600px)').matches
+      : false
+  );
 
   // Network & Offline Queue
   const [isOnline, setIsOnline] = useState<boolean>(
@@ -150,6 +262,14 @@ export const DirectorPortal: React.FC = () => {
       window.removeEventListener('offline', onOffline);
       document.removeEventListener('fullscreenchange', onFsChange);
     };
+  }, []);
+
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 768px) and (min-height: 600px)');
+    const updateLayout = () => setUseExpandedCourtLayout(media.matches);
+    updateLayout();
+    media.addEventListener('change', updateLayout);
+    return () => media.removeEventListener('change', updateLayout);
   }, []);
 
   useEffect(() => {
@@ -685,17 +805,30 @@ export const DirectorPortal: React.FC = () => {
       const playerRoleLabel = isServing ? 'คนเสิร์ฟ' : 'คนรับ';
       const boxOrder = courtState.courtPositions[side];
       const isLeadingSetWinner = suggestedSetWinner === side;
+      const teamId = isA ? activeMatch.teamAId : activeMatch.teamBId;
+      const teamAthletes = getTeamAthletes(teamId, name, players);
 
-      const renderServiceSlot = (box: 'right' | 'left', playerIndex: 0 | 1) => {
+      const resolveTeamAthlete = (playerName: string, playerIndex: 0 | 1) => {
+        const normalizedPlayerName = playerName.replace(/\s+/g, ' ').trim().toLocaleLowerCase();
+        return teamAthletes.find((candidate) => {
+          const candidateName = candidate.name.replace(/\s+/g, ' ').trim().toLocaleLowerCase();
+          return candidateName === normalizedPlayerName
+            || candidateName.includes(normalizedPlayerName)
+            || normalizedPlayerName.includes(candidateName);
+        }) || teamAthletes[playerIndex] || teamAthletes[0];
+      };
+
+      const renderMobileServiceSlot = (box: 'right' | 'left', playerIndex: 0 | 1) => {
         const playerName = players[playerIndex] || players[0] || name;
+        const athlete = resolveTeamAthlete(playerName, playerIndex);
         const isServerHere = isServing && courtState.serviceBox === box;
         const isReceiverHere = !isServing && courtState.serviceBox === box;
         const boxTag = box === 'right' ? 'ขวา · คู่' : 'ซ้าย · คี่';
 
         return (
           <div
-            key={box}
-            className={`rounded-xl px-2 py-1 lg:py-1.5 border transition-colors min-w-0 ${
+            key={`mobile-${box}`}
+            className={`rounded-xl px-2 py-1 border transition-colors min-w-0 ${
               isServerHere
                 ? 'bg-[#FEF3C7] dark:bg-[#3A280A] border-[#D97706] dark:border-[#FACC15]'
                 : isReceiverHere
@@ -703,27 +836,71 @@ export const DirectorPortal: React.FC = () => {
                 : 'bg-[#F7F6F2] dark:bg-[#0B121C] border-[#E2DFD5] dark:border-[#25354C]'
             }`}
           >
-            <div className="flex items-center justify-between gap-1 text-[10px] leading-tight">
-              <span className="font-mono text-[#525C6B] dark:text-[#9AA8BC] truncate">{boxTag}</span>
-              {isServerHere && (
-                <span className="font-bold text-[#92400E] dark:text-[#FACC15] shrink-0">
-                  เสิร์ฟ
-                </span>
-              )}
-              {isReceiverHere && (
-                <span className="font-bold text-[#156143] dark:text-[#4ADE80] shrink-0">
-                  รับเสิร์ฟ
-                </span>
-              )}
+            <div className="flex min-w-0 items-center gap-1.5">
+              <UmpireMobileAthleteIcon athlete={athlete} />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-1 text-[10px] leading-tight">
+                  <span className="font-mono text-[#525C6B] dark:text-[#9AA8BC] truncate">{boxTag}</span>
+                  {isServerHere && <span className="font-bold text-[#92400E] dark:text-[#FACC15] shrink-0">เสิร์ฟ</span>}
+                  {isReceiverHere && <span className="font-bold text-[#156143] dark:text-[#4ADE80] shrink-0">รับเสิร์ฟ</span>}
+                </div>
+                <div
+                  className={`mt-0.5 text-[11px] sm:text-xs truncate ${
+                    isServerHere
+                      ? 'font-bold text-[#141D2B] dark:text-[#FEF3C7]'
+                      : 'font-semibold text-[#141D2B] dark:text-[#E5E9F0]'
+                  }`}
+                >
+                  {playerName}
+                </div>
+              </div>
             </div>
-            <div
-              className={`mt-0.5 text-[11px] sm:text-xs truncate ${
-                isServerHere
-                  ? 'font-bold text-[#141D2B] dark:text-[#FEF3C7]'
-                  : 'font-semibold text-[#141D2B] dark:text-[#E5E9F0]'
-              }`}
-            >
-              {playerName}
+          </div>
+        );
+      };
+
+      const renderDesktopServiceSlot = (box: 'right' | 'left', playerIndex: 0 | 1) => {
+        const playerName = players[playerIndex] || players[0] || name;
+        const athlete = resolveTeamAthlete(playerName, playerIndex);
+        const isServerHere = isServing && courtState.serviceBox === box;
+        const isReceiverHere = !isServing && courtState.serviceBox === box;
+        const boxTag = box === 'right' ? 'ขวา · คู่' : 'ซ้าย · คี่';
+
+        return (
+          <div
+            key={box}
+            className={`min-w-0 rounded-xl border px-2 py-1 transition-colors md:flex md:min-h-[76px] md:items-center md:gap-3 md:p-2.5 lg:min-h-[104px] lg:p-3 ${
+              isServerHere
+                ? 'bg-[#FEF3C7] dark:bg-[#3A280A] border-[#D97706] dark:border-[#FACC15]'
+                : isReceiverHere
+                ? 'bg-[#ECFDF5] dark:bg-[#0D2E20] border-[#156143]/50 dark:border-[#229A6B]/60'
+                : 'bg-[#F7F6F2] dark:bg-[#0B121C] border-[#E2DFD5] dark:border-[#25354C]'
+            }`}
+          >
+            <UmpireAthletePhoto athlete={athlete} />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-1 text-[10px] leading-tight md:text-xs">
+                <span className="truncate font-mono text-[#525C6B] dark:text-[#9AA8BC]">{boxTag}</span>
+                {isServerHere && (
+                  <span className="shrink-0 font-bold text-[#92400E] dark:text-[#FACC15]">
+                    เสิร์ฟ
+                  </span>
+                )}
+                {isReceiverHere && (
+                  <span className="shrink-0 font-bold text-[#156143] dark:text-[#4ADE80]">
+                    รับเสิร์ฟ
+                  </span>
+                )}
+              </div>
+              <div
+                className={`mt-0.5 truncate text-[11px] sm:text-xs md:mt-1 md:text-base lg:text-lg ${
+                  isServerHere
+                    ? 'font-bold text-[#141D2B] dark:text-[#FEF3C7]'
+                    : 'font-semibold text-[#141D2B] dark:text-[#E5E9F0]'
+                }`}
+              >
+                {playerName}
+              </div>
             </div>
           </div>
         );
@@ -761,15 +938,16 @@ export const DirectorPortal: React.FC = () => {
               </span>
             </div>
 
+            {!useExpandedCourtLayout ? (
             <div className="flex items-center justify-between gap-1.5 min-w-0">
               <div className="flex items-center gap-1.5 min-w-0">
                 <TeamLogoBadge
                   teamName={name}
-                  logoUrl={getTeamLogo(isA ? activeMatch.teamAId : activeMatch.teamBId, name)}
+                  logoUrl={getTeamLogo(teamId, name)}
                   size="sm"
                   highlight={isServing}
                 />
-                <h2 className="text-xs sm:text-sm lg:text-base font-bold text-[#141D2B] dark:text-[#F3F5F8] truncate">
+                <h2 className="text-xs sm:text-sm font-bold text-[#141D2B] dark:text-[#F3F5F8] truncate">
                   {isDoubles ? name : singlesPresentation.playerName}
                 </h2>
               </div>
@@ -779,6 +957,29 @@ export const DirectorPortal: React.FC = () => {
                 </span>
               )}
             </div>
+            ) : (
+            <div className="flex items-start justify-between gap-1.5 min-w-0">
+              <div className="flex items-start gap-3 min-w-0">
+                <TeamLogoBadge
+                  teamName={name}
+                  logoUrl={getTeamLogo(teamId, name)}
+                  size="sm"
+                  highlight={isServing}
+                  className="h-14 w-14 rounded-xl lg:h-16 lg:w-16 lg:rounded-2xl"
+                />
+                <div className="min-w-0 flex-1">
+                  <h2 className="truncate text-base font-bold text-[#141D2B] dark:text-[#F3F5F8] lg:text-lg">
+                    {isDoubles ? name : singlesPresentation.playerName}
+                  </h2>
+                </div>
+              </div>
+              {isServing && (
+                <span className="shrink-0 whitespace-nowrap rounded-full bg-[#FEF3C7] px-2.5 py-1 text-[11px] font-bold text-[#B45309] dark:bg-[#3A280A] dark:text-[#FACC15]">
+                  เสิร์ฟ
+                </span>
+              )}
+            </div>
+            )}
           </div>
 
           {/* Responsive Core Split:
@@ -790,10 +991,17 @@ export const DirectorPortal: React.FC = () => {
             <div className="order-2 sm:order-1 sm:flex-1 lg:flex-none min-w-0 flex flex-col justify-center">
               {isDoubles ? (
                 <div className="space-y-1.5">
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-1 sm:gap-1.5">
-                    {renderServiceSlot('right', boxOrder[0])}
-                    {renderServiceSlot('left', boxOrder[1])}
-                  </div>
+                  {!useExpandedCourtLayout ? (
+                    <div className="grid grid-cols-1 gap-1 sm:gap-1.5">
+                      {renderMobileServiceSlot('right', boxOrder[0])}
+                      {renderMobileServiceSlot('left', boxOrder[1])}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+                      {renderDesktopServiceSlot('right', boxOrder[0])}
+                      {renderDesktopServiceSlot('left', boxOrder[1])}
+                    </div>
+                  )}
                   <button
                     type="button"
                     disabled={!doublesServeSetupOpen}
@@ -820,33 +1028,59 @@ export const DirectorPortal: React.FC = () => {
                   </button>
                 </div>
               ) : (
-                <div
-                  className={`rounded-xl px-3 py-2 border flex items-center justify-between gap-2 transition-colors ${
+                !useExpandedCourtLayout ? (
+                  <div
+                    className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 transition-colors ${
+                      singlesPresentation.role === 'server'
+                        ? 'bg-[#FEF3C7] dark:bg-[#3A280A] border-[#D97706] dark:border-[#FACC15]'
+                        : 'bg-[#ECFDF5] dark:bg-[#0D2E20] border-[#156143]/50 dark:border-[#229A6B]/60'
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <UmpireMobileAthleteIcon athlete={teamAthletes[0]} />
+                      <span className={`truncate text-[11px] sm:text-xs font-bold ${singlesPresentation.role === 'server' ? 'text-[#92400E] dark:text-[#FACC15]' : 'text-[#156143] dark:text-[#4ADE80]'}`}>
+                        {singlesPresentation.roleLabel}
+                      </span>
+                    </div>
+                    <span className="shrink-0 text-[11px] sm:text-xs font-mono font-semibold text-[#525C6B] dark:text-[#C5CFDC]">
+                      {singlesPresentation.boxLabel}
+                    </span>
+                  </div>
+                ) : (
+                  <div
+                  className={`flex min-h-[88px] items-center justify-start gap-4 rounded-xl border p-3 transition-colors lg:min-h-[112px] ${
                     singlesPresentation.role === 'server'
                       ? 'bg-[#FEF3C7] dark:bg-[#3A280A] border-[#D97706] dark:border-[#FACC15]'
                       : 'bg-[#ECFDF5] dark:bg-[#0D2E20] border-[#156143]/50 dark:border-[#229A6B]/60'
                   }`}
                 >
-                  <span
-                    className={`text-[11px] sm:text-xs font-bold ${
-                      singlesPresentation.role === 'server'
-                        ? 'text-[#92400E] dark:text-[#FACC15]'
-                        : 'text-[#156143] dark:text-[#4ADE80]'
-                    }`}
-                  >
-                    {singlesPresentation.roleLabel}
-                  </span>
-                  <span className="text-[11px] sm:text-xs font-mono font-semibold text-[#525C6B] dark:text-[#C5CFDC]">
-                    {singlesPresentation.boxLabel}
-                  </span>
-                </div>
+                  <UmpireAthletePhoto athlete={teamAthletes[0]} />
+                  <div className="flex min-w-0 flex-1 items-center justify-between gap-2 md:block">
+                    <span
+                      className={`block text-sm font-bold ${
+                        singlesPresentation.role === 'server'
+                          ? 'text-[#92400E] dark:text-[#FACC15]'
+                          : 'text-[#156143] dark:text-[#4ADE80]'
+                      }`}
+                    >
+                      {singlesPresentation.roleLabel}
+                    </span>
+                    <span className="mt-1 block truncate text-base font-bold text-[#141D2B] dark:text-[#F3F5F8] lg:text-lg">
+                      {singlesPresentation.playerName}
+                    </span>
+                    <span className="mt-1 block font-mono text-base font-semibold text-[#525C6B] dark:text-[#C5CFDC]">
+                      {singlesPresentation.boxLabel}
+                    </span>
+                  </div>
+                  </div>
+                )
               )}
             </div>
 
             {/* Score Readout + Primary Thumb CTA (+1 Point - NO confirm needed for rapid scoring) */}
             <div className="order-1 sm:order-2 lg:flex-1 flex flex-col items-center justify-between gap-1.5 sm:gap-2 shrink-0 sm:min-w-[116px] lg:w-full">
               <div className="flex-1 flex flex-col items-center justify-center min-h-0 py-0.5">
-                <div className="text-4xl sm:text-5xl lg:text-7xl font-extrabold font-mono tabular-nums tracking-tight text-[#141D2B] dark:text-[#F3F5F8] select-none leading-none">
+                <div className="text-4xl sm:text-5xl lg:text-8xl font-extrabold font-mono tabular-nums tracking-tight text-[#141D2B] dark:text-[#F3F5F8] select-none leading-none">
                   {score}
                 </div>
                 {isLeadingSetWinner && !activeMatch.locked && (
@@ -995,14 +1229,14 @@ export const DirectorPortal: React.FC = () => {
         </div>
 
         {/* Main Split Court Scoreboard (Always horizontal Left vs Right side-by-side) */}
-        <main className="flex-1 min-h-0 p-1.5 sm:p-2.5 lg:p-4 grid grid-cols-2 gap-1.5 sm:gap-2.5 lg:gap-4 max-w-6xl w-full mx-auto">
+        <main className="mx-auto grid min-h-0 w-full max-w-[1600px] flex-1 grid-cols-2 gap-1.5 p-1.5 sm:gap-2.5 sm:p-2.5 lg:gap-5 lg:p-4 xl:px-6">
           {renderCourtPanel(leftSide, 'ซ้าย')}
           {renderCourtPanel(rightSide, 'ขวา')}
         </main>
 
         {/* Ergonomic Bottom Thumb Dock (Horizontal single-row controls on landscape sm+, ALL non-point buttons require confirmation) */}
         <footer className="sticky bottom-0 z-20 sm:static bg-white dark:bg-[#131E2E] border-t border-[#E2DFD5] dark:border-[#25354C] px-2 sm:px-3 lg:px-4 py-1.5 sm:py-2 space-y-1.5 shrink-0">
-          <div className="max-w-6xl mx-auto space-y-1.5">
+          <div className="mx-auto max-w-[1600px] space-y-1.5">
             {/* Row 1: All Court, Serve, Interval, Card & Extra Tools (4+3 on portrait, 7-across single horizontal row on landscape sm+) */}
             <div className={`grid grid-cols-12 gap-1 sm:gap-1.5 ${activeMatch.format === 'singles' ? 'sm:grid-cols-6' : 'sm:grid-cols-7'}`}>
               <button
@@ -1751,7 +1985,7 @@ export const DirectorPortal: React.FC = () => {
       </header>
 
       {/* Main Scrollable Match Lobby */}
-      <div className="flex-1 max-w-5xl w-full mx-auto px-4 py-4 space-y-4">
+      <div className="mx-auto w-full max-w-[1600px] flex-1 space-y-4 px-4 py-4 xl:px-6">
         {/* Filter Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-1 p-1 rounded-xl bg-[#EFECE4] dark:bg-[#1B293D] overflow-x-auto max-w-full">
@@ -1789,7 +2023,7 @@ export const DirectorPortal: React.FC = () => {
             description="ลองเลือกตัวกรอง “ทั้งหมด” หรือติดต่อผู้จัดรายการ"
           />
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {assignedMatches.map((m) => {
               const tourney = state.tournaments.find((t) => t.id === m.tournamentId);
               const courtName =
@@ -1833,16 +2067,24 @@ export const DirectorPortal: React.FC = () => {
                           teamName={m.teamAName}
                           logoUrl={getTeamLogo(m.teamAId, m.teamAName)}
                           size="sm"
+                          className="md:h-12 md:w-12"
                         />
-                        <span className="text-sm font-bold truncate">{m.teamAName}</span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-bold">{m.teamAName}</div>
+                          <UmpireAthletePortraits athletes={getTeamAthletes(m.teamAId, m.teamAName, m.teamAPlayers)} />
+                        </div>
                       </div>
                       <div className="flex items-center gap-2 min-w-0">
                         <TeamLogoBadge
                           teamName={m.teamBName}
                           logoUrl={getTeamLogo(m.teamBId, m.teamBName)}
                           size="sm"
+                          className="md:h-12 md:w-12"
                         />
-                        <span className="text-sm font-bold truncate">{m.teamBName}</span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-bold">{m.teamBName}</div>
+                          <UmpireAthletePortraits athletes={getTeamAthletes(m.teamBId, m.teamBName, m.teamBPlayers)} />
+                        </div>
                       </div>
                     </div>
                     {activeSet && (

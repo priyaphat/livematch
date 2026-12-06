@@ -23,6 +23,7 @@ import {
 import { PlacementAwareKnockoutBrackets } from '../common/KnockoutBracketCanvas';
 import { EmptyStateCard, QRCodeMatrix, StatusIndicator, TeamLogoBadge, buildTeamLogoMap } from '../common/UIPrimitives';
 import { formatThaiDateTime } from '../../utils/registration';
+import { TOURNAMENT_IMAGE_UPLOAD_HELP } from '../../utils/imageUpload';
 
 interface PublicPlayerStatusPayload {
   tournament: {
@@ -73,6 +74,17 @@ interface PublicPlayerStatusPayload {
     waitingList: boolean;
     waitingPosition?: number;
     withdrawn: boolean;
+    canWithdraw?: boolean;
+    withdrawBlockedReason?: string;
+    divisionChange?: {
+      fromDivisionId: string;
+      fromDivisionName: string;
+      toDivisionId: string;
+      toDivisionName: string;
+      changedAt: string;
+      reason?: string;
+      waitingList: boolean;
+    };
     seed?: number;
     groupName?: string;
     registeredAt: string;
@@ -93,6 +105,7 @@ export const PublicPlayerStatusPage: React.FC = () => {
     setPublicLookupCode,
     setPortalMode,
     notify,
+    requestConfirm,
   } = useApp();
 
   const [codeInput, setCodeInput] = useState(publicLookupCode || '');
@@ -176,6 +189,32 @@ export const PublicPlayerStatusPage: React.FC = () => {
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'อัปโหลดสลิปไม่สำเร็จ');
     }
+  };
+
+  const requestWithdraw = () => {
+    if (!data?.player.canWithdraw) return;
+    requestConfirm({
+      title: 'ยืนยันถอนใบสมัคร?',
+      description: `ต้องการถอนใบสมัครของทีม ${data.player.teamName} ใช่หรือไม่ ข้อมูลจะยังถูกเก็บเป็นประวัติ แต่จะคืนโควต้าและไม่นำทีมเข้าสายการแข่งขัน`,
+      confirmLabel: 'ใช่, ถอนใบสมัคร',
+      cancelLabel: 'ไม่ถอน',
+      destructive: true,
+      onConfirm: async () => {
+        try {
+          await apiFetch('/api/public/player-status/withdraw', {
+            method: 'POST',
+            body: JSON.stringify({
+              code: codeInput.trim() || data.player.registrationCode,
+              verification: verificationInput.trim(),
+            }),
+          });
+          await performLookup(codeInput.trim() || data.player.registrationCode);
+          notify('success', 'ถอนใบสมัครเรียบร้อยแล้ว');
+        } catch (err) {
+          notify('error', err instanceof Error ? err.message : 'ถอนใบสมัครไม่สำเร็จ');
+        }
+      },
+    });
   };
 
   const division = data?.tournament.divisions.find((d) => d.id === data.player.divisionId);
@@ -282,6 +321,21 @@ export const PublicPlayerStatusPage: React.FC = () => {
 
         {data && (
           <>
+            {data.player.divisionChange && (
+              <div className="rounded-2xl border border-[#F2C94C] bg-[#FFF8E7] p-4 text-sm text-[#6B4A00] dark:border-[#8A6500] dark:bg-[#2B210E] dark:text-[#F8D37B]">
+                <div className="flex items-start gap-3">
+                  <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+                  <div>
+                    <div className="font-bold">ผู้จัดเปลี่ยนระดับมือของทีม</div>
+                    <div className="mt-1">
+                      {data.player.divisionChange.fromDivisionName} → <strong>{data.player.divisionChange.toDivisionName}</strong>
+                      {data.player.divisionChange.waitingList ? ' · ระดับใหม่เต็ม จึงอยู่ใน Waiting List' : ''}
+                    </div>
+                    {data.player.divisionChange.reason && <div className="mt-1 text-xs">เหตุผล: {data.player.divisionChange.reason}</div>}
+                  </div>
+                </div>
+              </div>
+            )}
             {/* Team Profile & Status Grid */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
               {/* Team Identity */}
@@ -465,6 +519,7 @@ export const PublicPlayerStatusPage: React.FC = () => {
                     data.player.documentStatus === 'approved' &&
                     !data.player.waitingList &&
                     data.player.paymentStatus !== 'paid' && (
+                    <>
                     <label className="mt-2 w-full min-h-[38px] px-3 rounded-lg border border-dashed border-[#156143] text-[#156143] dark:text-[#4ADE80] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer">
                       <Upload className="w-3.5 h-3.5" />
                       <span>อัปโหลดสลิปโอนเงินใหม่</span>
@@ -475,6 +530,8 @@ export const PublicPlayerStatusPage: React.FC = () => {
                         onChange={handleReuploadSlip}
                       />
                     </label>
+                    <p className="mt-1 text-[10px] text-[#667085] dark:text-[#9AA8BC]">{TOURNAMENT_IMAGE_UPLOAD_HELP}</p>
+                    </>
                   )}
                 </div>
 
@@ -489,6 +546,21 @@ export const PublicPlayerStatusPage: React.FC = () => {
                     }
                   />
                 </div>
+
+                {!data.player.withdrawn && data.player.canWithdraw && (
+                  <button
+                    type="button"
+                    onClick={requestWithdraw}
+                    className="min-h-10 w-full rounded-xl border border-[#FCA5A5] px-3 font-bold text-[#B91C1C] hover:bg-[#FEF2F2] dark:border-[#7F1D1D] dark:text-[#F87171] dark:hover:bg-[#361215]"
+                  >
+                    ถอนใบสมัคร
+                  </button>
+                )}
+                {!data.player.withdrawn && !data.player.canWithdraw && data.player.withdrawBlockedReason && (
+                  <div className="rounded-lg border border-[#E2DFD5] p-2.5 text-[11px] text-[#667085] dark:border-[#25354C] dark:text-[#9AA8BC]">
+                    ไม่สามารถถอนผ่านระบบได้: {data.player.withdrawBlockedReason}
+                  </div>
+                )}
               </div>
             </div>
 

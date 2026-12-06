@@ -176,6 +176,7 @@ func (a *app) migrateTournament(ctx context.Context) error {
 			reason text not null default '', details jsonb not null default '{}'::jsonb, created_at timestamptz not null default now()
 		);
 		create index if not exists idx_tournament_audit on tournament_audit_logs(admin_id,tournament_id,created_at desc);
+		alter table tournament_audit_logs add column if not exists client_ip inet;
 		update tournament_officials set payload=payload-'loginCode12'-'loginCode' where payload ? 'loginCode12' or payload ? 'loginCode';
 
 		insert into system_settings(key,value) values('tournamentFreeParticipants','20') on conflict(key) do nothing;

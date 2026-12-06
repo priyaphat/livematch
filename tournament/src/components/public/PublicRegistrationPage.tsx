@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarClock,
   Camera,
@@ -14,13 +14,14 @@ import {
   Video,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { apiFetch } from '../../services/api';
+import { ApiError, apiFetch } from '../../services/api';
 import { PlayerRecord, Tournament } from '../../types/tournament';
 import {
   formatThaiDateTimeRange,
   getDivisionFormat,
   getRegistrationWindowStatus,
 } from '../../utils/registration';
+import { formatUploadBytes, optimizeTournamentImageDataUrl, TOURNAMENT_IMAGE_UPLOAD_HELP } from '../../utils/imageUpload';
 import { EmptyStateCard, QRCodeMatrix } from '../common/UIPrimitives';
 import { AthleteRegistrationFields } from '../common/AthleteRegistrationFields';
 
@@ -45,6 +46,7 @@ export const PublicRegistrationPage: React.FC = () => {
       setPublicLoading(false);
       return;
     }
+    setPublicTournament(null);
     setPublicLoading(true);
     void apiFetch<{ tournaments: PublicRegistrationTournament[] }>(`/api/public-tournament/state?token=${encodeURIComponent(linkToken)}`)
       .then((response) => setPublicTournament(response.tournaments[0] || null))
@@ -53,13 +55,13 @@ export const PublicRegistrationPage: React.FC = () => {
   }, [linkToken, notify]);
 
   const tournament = useMemo<PublicRegistrationTournament | null>(
-    () =>
-      publicTournament ||
-      state.tournaments.find((t) => t.id === selectedTournamentId) ||
-      state.tournaments.find((t) => t.publicViewConfig.enabled) ||
-      state.tournaments[0] ||
-      null,
-    [publicTournament, state.tournaments, selectedTournamentId]
+    () => linkToken
+      ? publicTournament
+      : state.tournaments.find((t) => t.id === selectedTournamentId) ||
+        state.tournaments.find((t) => t.publicViewConfig.enabled) ||
+        state.tournaments[0] ||
+        null,
+    [linkToken, publicTournament, state.tournaments, selectedTournamentId]
   );
 
   const enabledDivisions = useMemo(
@@ -90,6 +92,7 @@ export const PublicRegistrationPage: React.FC = () => {
 
   const [step, setStep] = useState<'form' | 'done'>('form');
   const [submitting, setSubmitting] = useState(false);
+  const submitLockRef = useRef(false);
 
   const [form, setForm] = useState({
     teamName: '',
@@ -151,34 +154,21 @@ export const PublicRegistrationPage: React.FC = () => {
 
   const regWindow = getRegistrationWindowStatus(tournament);
 
-  const compressImageUpload = (
+  const compressImageUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
-    maxSide: number,
+    _maxSide: number,
     onDone: (dataUrl: string) => void
   ) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      notify('error', 'กรุณาเลือกไฟล์รูปภาพ (PNG, JPG, WebP)');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        onDone(canvas.toDataURL('image/jpeg', 0.86));
-      };
-      img.src = String(reader.result || '');
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file) return;
+    try {
+      const optimized = await optimizeTournamentImageDataUrl(file);
+      onDone(optimized.dataUrl);
+      notify('success', `ลดขนาดรูป ${formatUploadBytes(optimized.originalSizeBytes)} → ${formatUploadBytes(optimized.sizeBytes)} · ${optimized.width}×${optimized.height}px`);
+    } catch (error) {
+      notify('error', error instanceof Error ? error.message : 'เตรียมรูปภาพไม่สำเร็จ');
+    }
   };
 
   const isVideoUrlValid =
@@ -193,6 +183,11 @@ export const PublicRegistrationPage: React.FC = () => {
     })();
 
   const handleSubmit = async () => {
+    if (submitLockRef.current || publicLoading) return;
+    if (!selectedDivision || !enabledDivisions.some((division) => division.id === selectedDivision.id)) {
+      notify('error', 'ข้อมูลระดับมือยังโหลดไม่สมบูรณ์ กรุณารอสักครู่แล้วเลือกใหม่');
+      return;
+    }
     if (selectedAvailability?.full && !tournament?.registrationConfig.enableWaitingList) {
       notify('error', 'ระดับมือและประเภทนี้มีผู้สมัครครบแล้ว กรุณาติดต่อผู้จัดรายการ');
       return;
@@ -216,6 +211,7 @@ export const PublicRegistrationPage: React.FC = () => {
           `${form.firstName}${form.partnerFirstName ? ` / ${form.partnerFirstName}` : ''}`
         : form.teamName.trim() || `${form.firstName} ${form.lastName}`.trim();
 
+    submitLockRef.current = true;
     setSubmitting(true);
     try {
       const created = await apiFetch<PlayerRecord>(`/api/public-tournament/register?token=${encodeURIComponent(tournament.publicToken || selectedTournamentId || '')}`, {
@@ -285,8 +281,17 @@ export const PublicRegistrationPage: React.FC = () => {
       setStep('done');
       notify('success', 'ส่งใบสมัครสำเร็จ กรุณารออนุมัติก่อนชำระเงิน');
     } catch (err) {
+      if (err instanceof ApiError && err.data.code === 'invalid_division' && linkToken) {
+        try {
+          const response = await apiFetch<{ tournaments: PublicRegistrationTournament[] }>(`/api/public-tournament/state?token=${encodeURIComponent(linkToken)}`);
+          setPublicTournament(response.tournaments[0] || null);
+        } catch {
+          // Preserve the original registration error; the next page load can retry state retrieval.
+        }
+      }
       notify('error', err instanceof Error ? err.message : 'ส่งใบสมัครไม่สำเร็จ');
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
@@ -462,6 +467,7 @@ export const PublicRegistrationPage: React.FC = () => {
                     />
                   </label>
                 </div>
+                <p className="mt-1.5 text-[10px] text-[#667085] dark:text-[#9AA8BC]">{TOURNAMENT_IMAGE_UPLOAD_HELP}</p>
               </div>
             </div>
 
@@ -697,6 +703,7 @@ export const PublicRegistrationPage: React.FC = () => {
               onClick={handleSubmit}
               disabled={
                 submitting ||
+                publicLoading ||
                 !selectedDivision ||
                 !form.firstName.trim() ||
                 !form.lastName.trim() ||

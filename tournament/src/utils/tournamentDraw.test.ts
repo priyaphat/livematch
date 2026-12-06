@@ -5,7 +5,34 @@ import {
   getPointDifferenceSource,
   getPublishedRoundRobinSummary,
   getStandingPointsSource,
+  isPlayerEligibleForDraw,
 } from './tournamentDraw';
+
+describe('isPlayerEligibleForDraw', () => {
+  const base = {
+    tournamentId: 't-1',
+    divisionId: 'd-1',
+    format: 'doubles' as const,
+    documentStatus: 'approved' as const,
+    paymentStatus: 'paid' as const,
+    withdrawn: false,
+    waitingList: false,
+  };
+
+  it('accepts only an approved and fully paid active team in the selected division', () => {
+    expect(isPlayerEligibleForDraw(base, 't-1', 'd-1', 'doubles')).toBe(true);
+  });
+
+  it.each([
+    ['unpaid', { paymentStatus: 'unpaid' as const }],
+    ['partial', { paymentStatus: 'partial' as const }],
+    ['waiting list', { waitingList: true }],
+    ['withdrawn', { withdrawn: true }],
+    ['pending assessment', { documentStatus: 'pending' as const }],
+  ])('rejects %s teams', (_label, patch) => {
+    expect(isPlayerEligibleForDraw({ ...base, ...patch }, 't-1', 'd-1', 'doubles')).toBe(false);
+  });
+});
 
 const match = (teamAId: string, teamBId: string): MatchRecord => ({
   id: `${teamAId}-${teamBId}`,

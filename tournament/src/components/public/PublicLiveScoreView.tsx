@@ -49,6 +49,59 @@ interface PublicTeamSummary {
   }>;
 }
 
+type PublicPlayerSummary = PublicTeamSummary['players'][number];
+
+const publicPlayerName = (player: PublicPlayerSummary) =>
+  `${player.firstName} ${player.lastName}`.trim();
+
+const playerInitials = (name: string) => {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return 'P';
+  return parts.slice(0, 2).map((part) => Array.from(part)[0] || '').join('').toUpperCase();
+};
+
+const VenuePlayerPortraits: React.FC<{
+  players: PublicPlayerSummary[];
+  fallbackNames: string[];
+}> = ({ players, fallbackNames }) => {
+  const people = players.length > 0
+    ? players.map((player) => ({ name: publicPlayerName(player), photoUrl: player.photoUrl }))
+    : fallbackNames.filter(Boolean).map((name) => ({ name, photoUrl: undefined }));
+
+  if (people.length === 0) return null;
+
+  return (
+    <div className="hidden min-w-0 items-center md:flex" aria-label="รายชื่อนักกีฬา">
+      <div className="flex -space-x-2 lg:-space-x-2.5">
+        {people.slice(0, 2).map((person, index) => (
+          person.photoUrl ? (
+            <img
+              key={`${person.name}-${index}`}
+              src={person.photoUrl}
+              alt={person.name}
+              title={person.name}
+              className="h-9 w-9 rounded-full border-2 border-[#0D1826] bg-white object-cover shadow-md lg:h-11 lg:w-11"
+            />
+          ) : (
+            <span
+              key={`${person.name}-${index}`}
+              title={person.name}
+              className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-[#0D1826] bg-[#243750] text-[10px] font-extrabold text-white shadow-md lg:h-11 lg:w-11 lg:text-xs"
+            >
+              {playerInitials(person.name)}
+            </span>
+          )
+        ))}
+      </div>
+      <div className="ml-2 min-w-0 text-[10px] leading-4 text-white/55 lg:text-xs">
+        {people.slice(0, 2).map((person, index) => (
+          <div key={`${person.name}-label-${index}`} className="truncate">{person.name}</div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
 type PublicScoreTab = 'detail' | 'center' | 'live' | 'bracket' | 'venue' | 'players' | 'rules';
 
 interface PublicStateResponse {
@@ -267,6 +320,9 @@ export const PublicLiveScoreView: React.FC = () => {
 
   const getTeamLogo = (teamId: string, teamName: string) =>
     teamLogos[teamId] || teamLogos[teamName];
+
+  const getTeamPlayers = (teamId: string, teamName: string) =>
+    publicTeams.find((team) => team.id === teamId || team.teamName === teamName)?.players || [];
 
   const filteredMatches = useMemo(() => {
     return allMatches.filter((m) => {
@@ -989,7 +1045,7 @@ export const PublicLiveScoreView: React.FC = () => {
 
         {/* KIOSK 4: VENUE DISPLAY (TV / Big Screen — Zero checkboxes, smooth auto-rotate) */}
         {tab === 'venue' && (
-          <div className="relative z-10 flex min-h-0 w-full max-w-[1440px] flex-1 flex-col gap-3 overflow-hidden p-3 sm:p-4 lg:p-5 mx-auto">
+          <div className="relative z-10 mx-auto flex min-h-0 w-full max-w-[1920px] flex-1 flex-col gap-3 overflow-hidden p-3 sm:p-4 lg:p-5">
             {/* Subtle top 8-second cycle sweep bar */}
             <div className="space-y-2">
               <div className="h-[2px] w-full bg-white/10 overflow-hidden rounded-full">
@@ -1011,7 +1067,7 @@ export const PublicLiveScoreView: React.FC = () => {
             {tvSlide === 'courts' ? (
               <div
                 key="slide-courts"
-                className="lm-slide-crossfade grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-hidden sm:grid-cols-2 lg:gap-4"
+                className="lm-slide-crossfade grid min-h-0 flex-1 auto-rows-fr grid-cols-1 gap-3 overflow-hidden sm:grid-cols-2 lg:gap-4"
               >
                 {visibleTvCourts.map((c, idx) => {
                   const m = allMatches.find(
@@ -1028,23 +1084,23 @@ export const PublicLiveScoreView: React.FC = () => {
                     <div
                       key={c.id}
                       style={{ animationDelay: `${idx * 55}ms` }}
-                      className="lm-card-enter min-h-0 rounded-2xl bg-[#0D1826]/95 border border-white/10 p-3 sm:p-4 flex flex-col justify-between gap-2"
+                      className="lm-card-enter flex min-h-0 flex-col gap-2 overflow-hidden rounded-2xl border border-white/10 bg-[#0D1826]/95 p-3 sm:p-4 lg:p-5"
                     >
-                      <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-3">
-                        <span className="text-lg sm:text-xl font-bold text-[#FACC15]">
+                      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 pb-2.5 lg:pb-3">
+                        <span className="text-lg font-bold text-[#FACC15] sm:text-xl lg:text-2xl">
                           {c.name}
                         </span>
-                        <span className="text-xs font-mono text-white/70">
+                        <span className="text-xs font-mono text-white/70 lg:text-sm">
                           {m ? `${m.matchCode} · เซต ${m.currentSet}` : 'สนามว่าง'}
                         </span>
                       </div>
 
                       {m ? (
-                        <div className="space-y-3">
-                          <div className="flex items-center justify-between gap-4">
-                            <div className="min-w-0 flex items-center gap-2.5">
+                        <div className="flex min-h-0 flex-1 flex-col justify-center gap-2.5 md:gap-3 lg:gap-4">
+                          <div className={`flex min-h-0 items-center justify-between gap-3 rounded-xl px-2 py-2 transition-colors md:px-3 lg:px-4 lg:py-3 ${m.servingTeam === 'A' ? 'bg-[#EAB308]/[0.07]' : 'bg-white/[0.025]'}`}>
+                            <div className="flex min-w-0 flex-1 items-center gap-2.5 md:gap-3">
                               <span
-                                className={`w-1.5 h-6 rounded-full ${
+                                className={`h-8 w-1.5 shrink-0 rounded-full lg:h-10 ${
                                   m.servingTeam === 'A' ? 'bg-[#EAB308]' : 'bg-transparent'
                                 }`}
                               />
@@ -1053,23 +1109,28 @@ export const PublicLiveScoreView: React.FC = () => {
                                 logoUrl={getTeamLogo(m.teamAId, m.teamAName)}
                                 size="md"
                                 highlight={m.servingTeam === 'A'}
+                                className="md:h-14 md:w-14 lg:h-16 lg:w-16 lg:rounded-2xl"
                               />
-                              <span className="text-lg sm:text-xl font-bold text-white truncate">
-                                {m.teamAName}
-                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-lg font-bold text-white sm:text-xl lg:text-2xl">{m.teamAName}</div>
+                                <VenuePlayerPortraits
+                                  players={getTeamPlayers(m.teamAId, m.teamAName)}
+                                  fallbackNames={m.teamAPlayers}
+                                />
+                              </div>
                             </div>
                             <span
                               key={`tv-a-${m.id}-${activeSet?.scoreA ?? 0}`}
-                              className="lm-score-pop text-4xl sm:text-5xl font-extrabold font-mono tabular-nums text-[#4ADE80] shrink-0"
+                              className="lm-score-pop shrink-0 font-mono text-4xl font-extrabold tabular-nums text-[#4ADE80] sm:text-5xl lg:text-6xl"
                             >
                               {activeSet?.scoreA ?? 0}
                             </span>
                           </div>
 
-                          <div className="flex items-center justify-between gap-4">
-                            <div className="min-w-0 flex items-center gap-2.5">
+                          <div className={`flex min-h-0 items-center justify-between gap-3 rounded-xl px-2 py-2 transition-colors md:px-3 lg:px-4 lg:py-3 ${m.servingTeam === 'B' ? 'bg-[#EAB308]/[0.07]' : 'bg-white/[0.025]'}`}>
+                            <div className="flex min-w-0 flex-1 items-center gap-2.5 md:gap-3">
                               <span
-                                className={`w-1.5 h-6 rounded-full ${
+                                className={`h-8 w-1.5 shrink-0 rounded-full lg:h-10 ${
                                   m.servingTeam === 'B' ? 'bg-[#EAB308]' : 'bg-transparent'
                                 }`}
                               />
@@ -1078,36 +1139,43 @@ export const PublicLiveScoreView: React.FC = () => {
                                 logoUrl={getTeamLogo(m.teamBId, m.teamBName)}
                                 size="md"
                                 highlight={m.servingTeam === 'B'}
+                                className="md:h-14 md:w-14 lg:h-16 lg:w-16 lg:rounded-2xl"
                               />
-                              <span className="text-lg sm:text-xl font-bold text-white truncate">
-                                {m.teamBName}
-                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-lg font-bold text-white sm:text-xl lg:text-2xl">{m.teamBName}</div>
+                                <VenuePlayerPortraits
+                                  players={getTeamPlayers(m.teamBId, m.teamBName)}
+                                  fallbackNames={m.teamBPlayers}
+                                />
+                              </div>
                             </div>
                             <span
                               key={`tv-b-${m.id}-${activeSet?.scoreB ?? 0}`}
-                              className="lm-score-pop text-4xl sm:text-5xl font-extrabold font-mono tabular-nums text-white shrink-0"
+                              className="lm-score-pop shrink-0 font-mono text-4xl font-extrabold tabular-nums text-white sm:text-5xl lg:text-6xl"
                             >
                               {activeSet?.scoreB ?? 0}
                             </span>
                           </div>
                         </div>
                       ) : nextForCourt ? (
-                        <div className="py-3 space-y-2 text-center">
-                          <div className="text-xs text-[#FACC15] font-semibold">คู่ถัดไปในสนามนี้</div>
-                          <div className="flex items-center justify-center gap-2">
+                        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 text-center md:gap-3">
+                          <div className="text-xs font-semibold text-[#FACC15] lg:text-sm">คู่ถัดไปในสนามนี้</div>
+                          <div className="flex items-center justify-center gap-2 md:gap-4">
                             <TeamLogoBadge
                               teamName={nextForCourt.teamAName}
                               logoUrl={getTeamLogo(nextForCourt.teamAId, nextForCourt.teamAName)}
                               size="sm"
+                              className="md:h-14 md:w-14 lg:h-16 lg:w-16"
                             />
                             <span className="text-xs text-white/45">VS</span>
                             <TeamLogoBadge
                               teamName={nextForCourt.teamBName}
                               logoUrl={getTeamLogo(nextForCourt.teamBId, nextForCourt.teamBName)}
                               size="sm"
+                              className="md:h-14 md:w-14 lg:h-16 lg:w-16"
                             />
                           </div>
-                          <div className="text-base font-bold text-white">
+                          <div className="text-base font-bold text-white md:text-lg lg:text-xl">
                             {nextForCourt.teamAName} vs {nextForCourt.teamBName}
                           </div>
                           <div className="text-xs font-mono text-white/55">
@@ -1115,8 +1183,9 @@ export const PublicLiveScoreView: React.FC = () => {
                           </div>
                         </div>
                       ) : (
-                        <div className="py-6 text-center text-sm text-white/45">
-                          เตรียมความพร้อมคู่ถัดไป
+                        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 text-center text-sm text-white/45">
+                          <Activity className="h-8 w-8 text-white/20 lg:h-10 lg:w-10" />
+                          <span className="lg:text-base">เตรียมความพร้อมคู่ถัดไป</span>
                         </div>
                       )}
                     </div>
@@ -1617,53 +1686,58 @@ export const PublicLiveScoreView: React.FC = () => {
                 return (
                   <div
                     key={c.id}
-                    className="rounded-2xl bg-[#142642] text-white p-5 border border-[#25354C] space-y-4"
+                    className="flex flex-col gap-4 rounded-2xl border border-[#25354C] bg-[#142642] p-5 text-white md:min-h-[260px]"
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex shrink-0 items-center justify-between border-b border-white/10 pb-3">
                       <span className="text-lg font-bold text-[#FACC15]">{c.name}</span>
                       <span className="text-xs font-mono opacity-80">
                         {m ? `${m.matchCode} · เซต ${m.currentSet}` : 'สนามว่าง'}
                       </span>
                     </div>
                     {m ? (
-                      <div className="space-y-2.5">
-                        <div className="flex items-center justify-between gap-3 text-lg font-bold">
-                          <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex min-h-0 flex-1 flex-col justify-center gap-3">
+                        <div className={`flex items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-lg font-bold ${m.servingTeam === 'A' ? 'bg-[#EAB308]/10' : 'bg-white/[0.03]'}`}>
+                          <div className="flex min-w-0 flex-1 items-center gap-3">
                             <TeamLogoBadge
                               teamName={m.teamAName}
                               logoUrl={getTeamLogo(m.teamAId, m.teamAName)}
                               size="md"
                               highlight={m.servingTeam === 'A'}
+                              className="md:h-14 md:w-14 lg:h-16 lg:w-16"
                             />
-                            <span className="truncate">
-                              {m.servingTeam === 'A' ? '▶ ' : ''}
-                              {m.teamAName}
-                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate">{m.servingTeam === 'A' ? '▶ ' : ''}{m.teamAName}</div>
+                              <VenuePlayerPortraits players={getTeamPlayers(m.teamAId, m.teamAName)} fallbackNames={m.teamAPlayers} />
+                            </div>
                           </div>
-                          <span className="text-4xl font-mono tabular-nums text-[#4ADE80]">
+                          <span className="shrink-0 font-mono text-4xl tabular-nums text-[#4ADE80] md:text-5xl">
                             {activeSet?.scoreA ?? 0}
                           </span>
                         </div>
-                        <div className="flex items-center justify-between gap-3 text-lg font-bold">
-                          <div className="flex items-center gap-2.5 min-w-0">
+                        <div className={`flex items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-lg font-bold ${m.servingTeam === 'B' ? 'bg-[#EAB308]/10' : 'bg-white/[0.03]'}`}>
+                          <div className="flex min-w-0 flex-1 items-center gap-3">
                             <TeamLogoBadge
                               teamName={m.teamBName}
                               logoUrl={getTeamLogo(m.teamBId, m.teamBName)}
                               size="md"
                               highlight={m.servingTeam === 'B'}
+                              className="md:h-14 md:w-14 lg:h-16 lg:w-16"
                             />
-                            <span className="truncate">
-                              {m.servingTeam === 'B' ? '▶ ' : ''}
-                              {m.teamBName}
-                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate">{m.servingTeam === 'B' ? '▶ ' : ''}{m.teamBName}</div>
+                              <VenuePlayerPortraits players={getTeamPlayers(m.teamBId, m.teamBName)} fallbackNames={m.teamBPlayers} />
+                            </div>
                           </div>
-                          <span className="text-4xl font-mono tabular-nums">
+                          <span className="shrink-0 font-mono text-4xl tabular-nums md:text-5xl">
                             {activeSet?.scoreB ?? 0}
                           </span>
                         </div>
                       </div>
                     ) : (
-                      <div className="py-6 text-center text-sm opacity-60">เตรียมความพร้อมคู่ถัดไป</div>
+                      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 text-center text-sm opacity-60">
+                        <Activity className="h-8 w-8 opacity-40" />
+                        <span>เตรียมความพร้อมคู่ถัดไป</span>
+                      </div>
                     )}
                   </div>
                 );

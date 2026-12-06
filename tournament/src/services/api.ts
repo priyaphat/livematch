@@ -1,4 +1,5 @@
 import { UserRole } from '../types/tournament';
+import { optimizeTournamentImage } from '../utils/imageUpload';
 
 // Kept for compatibility with older components. Identity and permissions are
 // intentionally resolved from the HttpOnly server session, never these values.
@@ -77,10 +78,15 @@ export async function apiFetchBlob(url: string, options: RequestInit = {}): Prom
 }
 
 export async function stageTournamentFile(url: string, file: Blob, kind: string) {
+  const optimized = file instanceof File && file.type.startsWith('image/')
+    ? await optimizeTournamentImage(file)
+    : null;
+  const upload = optimized?.file || file;
   const body = new FormData();
-  body.append('file', file, `${kind}.jpg`);
+  body.append('file', upload, upload instanceof File ? upload.name : `${kind}.bin`);
   body.append('kind', kind);
-  return apiFetch<{ fileId: string; sha256: string; sizeBytes: number }>(url, { method: 'POST', body });
+  const staged = await apiFetch<{ fileId: string; sha256: string; sizeBytes: number }>(url, { method: 'POST', body });
+  return { ...staged, originalSizeBytes: optimized?.originalSizeBytes ?? file.size, width: optimized?.width, height: optimized?.height };
 }
 
 export function dataUrlToBlob(dataUrl: string) {

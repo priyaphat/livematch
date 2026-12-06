@@ -40,6 +40,7 @@ import {
 } from '../../utils/registration';
 import { StatusIndicator } from '../common/UIPrimitives';
 import { GlobalSettingsView } from '../level1/GlobalSettingsView';
+import { formatUploadBytes, MAX_TOURNAMENT_IMAGE_BYTES, TOURNAMENT_IMAGE_UPLOAD_HELP } from '../../utils/imageUpload';
 
 const TIE_BREAK_LABELS: Record<TieBreakCriterion, string> = {
   matches_won: 'จำนวนแมตช์ที่ชนะ',
@@ -60,7 +61,11 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
   const [draft, setDraft] = useState<Tournament>(() => structuredClone(tournament));
   const [saving, setSaving] = useState(false);
   const [uploadingPoster, setUploadingPoster] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [uploadingBanner, setUploadingBanner] = useState(false);
   const [posterPreviewUrl, setPosterPreviewUrl] = useState('');
+  const [logoPreviewUrl, setLogoPreviewUrl] = useState('');
+  const [bannerPreviewUrl, setBannerPreviewUrl] = useState('');
 
   const changeSection = (nextSection: number) => {
     setSection(nextSection);
@@ -73,11 +78,21 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
   useEffect(() => {
     setDraft(structuredClone(tournament));
     setPosterPreviewUrl('');
+    setLogoPreviewUrl('');
+    setBannerPreviewUrl('');
   }, [tournament]);
 
   useEffect(() => () => {
     if (posterPreviewUrl.startsWith('blob:')) URL.revokeObjectURL(posterPreviewUrl);
   }, [posterPreviewUrl]);
+
+  useEffect(() => () => {
+    if (logoPreviewUrl.startsWith('blob:')) URL.revokeObjectURL(logoPreviewUrl);
+  }, [logoPreviewUrl]);
+
+  useEffect(() => () => {
+    if (bannerPreviewUrl.startsWith('blob:')) URL.revokeObjectURL(bannerPreviewUrl);
+  }, [bannerPreviewUrl]);
 
   const handlePosterUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -87,8 +102,8 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
       notify('error', 'โปสเตอร์รองรับเฉพาะ JPEG, PNG และ WebP');
       return;
     }
-    if (file.size > 8 * 1024 * 1024) {
-      notify('error', 'ไฟล์โปสเตอร์ต้องมีขนาดไม่เกิน 8 MB');
+    if (file.size > MAX_TOURNAMENT_IMAGE_BYTES) {
+      notify('error', 'ไฟล์โปสเตอร์ต้นฉบับต้องมีขนาดไม่เกิน 5 MB');
       return;
     }
     setUploadingPoster(true);
@@ -111,7 +126,7 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
           posterUrl: '',
         },
       }));
-      notify('success', 'อัปโหลดโปสเตอร์แล้ว กรุณากดบันทึกการตั้งค่า');
+      notify('success', `อัปโหลดโปสเตอร์แล้ว ${formatUploadBytes(staged.originalSizeBytes)} → ${formatUploadBytes(staged.sizeBytes)} กรุณากดบันทึกการตั้งค่า`);
     } catch (error) {
       notify('error', error instanceof Error ? error.message : 'อัปโหลดโปสเตอร์ไม่สำเร็จ');
     } finally {
@@ -119,38 +134,64 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
     }
   };
 
-  // Resize uploaded logo/banner cleanly on client canvas so state & JSON stay lightweight
-  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      notify('error', 'กรุณาเลือกไฟล์รูปภาพ (PNG, JPG, WebP, SVG)');
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      notify('error', 'โลโก้รองรับเฉพาะ JPEG, PNG และ WebP');
       return;
     }
+    if (file.size > MAX_TOURNAMENT_IMAGE_BYTES) {
+      notify('error', 'ไฟล์โลโก้ต้นฉบับต้องมีขนาดไม่เกิน 5 MB');
+      return;
+    }
+    setUploadingLogo(true);
+    try {
+      const staged = await stageTournamentFile(`/api/files/stage?tournamentId=${encodeURIComponent(tournament.id)}`, file, 'tournament_logo');
+      const preview = URL.createObjectURL(file);
+      setLogoPreviewUrl((previous) => {
+        if (previous.startsWith('blob:')) URL.revokeObjectURL(previous);
+        return preview;
+      });
+      const next = { ...draft, emblemFileId: staged.fileId, emblemUrl: preview };
+      setDraft(next);
+      await saveDraft(next, `อัปโหลดโลโก้แล้ว ${formatUploadBytes(staged.originalSizeBytes)} → ${formatUploadBytes(staged.sizeBytes)}`);
+    } catch (error) {
+      notify('error', error instanceof Error ? error.message : 'อัปโหลดโลโก้ไม่สำเร็จ');
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = async () => {
-        const maxSide = 384;
-        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL('image/png');
-        const next = { ...draft, emblemUrl: dataUrl };
-        setDraft(next);
-        await saveDraft(next, 'อัปโหลดโลโก้รายการแข่งขันเรียบร้อย');
-      };
-      img.src = String(reader.result || '');
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
+  const handleBannerUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      notify('error', 'ภาพพื้นหลังรองรับเฉพาะ JPEG, PNG และ WebP');
+      return;
+    }
+    if (file.size > MAX_TOURNAMENT_IMAGE_BYTES) {
+      notify('error', 'ไฟล์ภาพพื้นหลังต้นฉบับต้องมีขนาดไม่เกิน 5 MB');
+      return;
+    }
+    setUploadingBanner(true);
+    try {
+      const staged = await stageTournamentFile(`/api/files/stage?tournamentId=${encodeURIComponent(tournament.id)}`, file, 'tournament_banner');
+      const preview = URL.createObjectURL(file);
+      setBannerPreviewUrl((previous) => {
+        if (previous.startsWith('blob:')) URL.revokeObjectURL(previous);
+        return preview;
+      });
+      const next = { ...draft, bannerFileId: staged.fileId, bannerUrl: preview };
+      setDraft(next);
+      await saveDraft(next, `อัปโหลดภาพพื้นหลังแล้ว ${formatUploadBytes(staged.originalSizeBytes)} → ${formatUploadBytes(staged.sizeBytes)}`);
+    } catch (error) {
+      notify('error', error instanceof Error ? error.message : 'อัปโหลดภาพพื้นหลังไม่สำเร็จ');
+    } finally {
+      setUploadingBanner(false);
+    }
   };
 
   // Add Division inline state (strictly separated Singles vs Doubles, finite quota only)
@@ -202,6 +243,15 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
 
   const saveDraft = async (next: Tournament = draft, msg = 'บันทึกการตั้งค่ารายการเรียบร้อย') => {
     if (!canEdit) return;
+    const invalidFeeDivision = next.divisions.find((division) =>
+      division.enabled && division.formats.some((format) =>
+        (format === 'singles' ? division.entryFeeSingles : division.entryFeeDoubles) <= 0
+      )
+    );
+    if (invalidFeeDivision) {
+      notify('error', `ระดับมือ "${invalidFeeDivision.nameTh}" ที่เปิดใช้งานต้องมีค่าลงทะเบียนมากกว่า 0 บาท`);
+      return;
+    }
     const nextMax = next.maxParticipants ?? 20;
     const nextAllocated = getTournamentAllocatedParticipants(next.divisions);
     if (nextAllocated > nextMax) {
@@ -280,6 +330,11 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
       return;
     }
     const isDoubles = newDivFormat === 'doubles';
+    const safeFee = Number(newDivFee) || 0;
+    if (safeFee <= 0) {
+      notify('error', 'ค่าลงทะเบียนต้องมากกว่า 0 บาท');
+      return;
+    }
     const safeQuota = Math.max(1, Math.floor(Number(newDivQuota) || 1));
     const addedPeople = isDoubles ? safeQuota * 2 : safeQuota;
     if (allocatedPeople + addedPeople > maxParticipantsCap) {
@@ -305,8 +360,8 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
       minTeamsToOpen: 4,
       maxEventsPerPlayer: 2,
       preventDuplicatePartner: true,
-      entryFeeDoubles: isDoubles ? Math.max(0, Number(newDivFee) || 0) : 0,
-      entryFeeSingles: !isDoubles ? Math.max(0, Number(newDivFee) || 0) : 0,
+      entryFeeDoubles: isDoubles ? safeFee : 0,
+      entryFeeSingles: !isDoubles ? safeFee : 0,
     };
     const next = { ...draft, divisions: [...draft.divisions, newDiv] };
     setDraft(next);
@@ -464,9 +519,9 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
             {/* Tournament Logo Upload Card */}
             <div className="p-4 rounded-xl bg-[#F7F6F2] dark:bg-[#0B121C] border border-[#E2DFD5] dark:border-[#25354C] flex flex-col sm:flex-row sm:items-center gap-4">
               <div className="relative w-20 h-20 rounded-xl overflow-hidden border border-[#E2DFD5] dark:border-[#25354C] bg-white dark:bg-[#131E2E] flex items-center justify-center shrink-0">
-                {draft.emblemUrl ? (
+                {(logoPreviewUrl || draft.emblemUrl) ? (
                   <img
-                    src={draft.emblemUrl}
+                    src={logoPreviewUrl || draft.emblemUrl}
                     alt="โลโก้รายการแข่งขัน"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
@@ -482,18 +537,20 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
                     โลโก้รายการแข่งขัน (Logo / Emblem)
                   </div>
                   <p className="text-[11px] text-[#525C6B] dark:text-[#9AA8BC]">
-                    แสดงบน Topbar, หน้า Dashboard และหน้า Public Live Score (รองรับ PNG, JPG, WebP)
+                    แสดงบนการ์ดรับสมัคร, Topbar, Dashboard และ Public Live Score · ขนาดแนะนำ 512×512 px (1:1) · PNG/WebP พื้นหลังโปร่งใสเหมาะที่สุด
                   </p>
+                  <p className="mt-1 text-[11px] font-medium text-[#156143] dark:text-[#4ADE80]">{TOURNAMENT_IMAGE_UPLOAD_HELP}</p>
                 </div>
 
                 {canEdit && (
                   <div className="flex flex-wrap items-center gap-2">
                     <label className="min-h-[38px] px-3.5 rounded-lg bg-[#156143] hover:bg-[#104D35] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
                       <Upload className="w-3.5 h-3.5" />
-                      <span>อัปโหลดโลโก้ใหม่</span>
+                      <span>{uploadingLogo ? 'กำลังอัปโหลด...' : 'อัปโหลดโลโก้ใหม่'}</span>
                       <input
                         type="file"
-                        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                        accept="image/png,image/jpeg,image/webp"
+                        disabled={uploadingLogo}
                         onChange={handleLogoUpload}
                         className="sr-only"
                       />
@@ -502,7 +559,8 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
                       type="button"
                       onClick={async () => {
                         const defaultLogo = '/src/assets/images/phrae_tournament_emblem_1795282541424.jpg';
-                        const next = { ...draft, emblemUrl: defaultLogo };
+                        const next = { ...draft, emblemUrl: defaultLogo, emblemFileId: '' };
+                        setLogoPreviewUrl('');
                         setDraft(next);
                         await saveDraft(next, 'คืนค่าโลโก้เริ่มต้นเรียบร้อย');
                       }}
@@ -510,6 +568,44 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       <span>ใช้โลโก้เริ่มต้น</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Tournament registration-card background */}
+            <div className="space-y-3 rounded-xl border border-[#E2DFD5] bg-[#F7F6F2] p-4 dark:border-[#25354C] dark:bg-[#0B121C]">
+              <div className="relative aspect-[4/1] min-h-[120px] overflow-hidden rounded-xl border border-[#E2DFD5] bg-[#142642] dark:border-[#25354C]">
+                {(bannerPreviewUrl || draft.bannerUrl) ? (
+                  <img src={bannerPreviewUrl || draft.bannerUrl} alt="ภาพพื้นหลังการ์ดรับสมัคร" className="h-full w-full object-cover" />
+                ) : (
+                  <div className="flex h-full items-center justify-center text-white/60"><ImageIcon className="h-8 w-8" /></div>
+                )}
+                <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/15 to-transparent" />
+                <div className="absolute bottom-3 left-4 text-xs font-bold text-white">ตัวอย่างภาพพื้นหลังการ์ดรับสมัครออนไลน์</div>
+              </div>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div>
+                  <div className="text-sm font-bold">ภาพปก / พื้นหลังรายการ (Banner)</div>
+                  <p className="mt-1 text-[11px] text-[#525C6B] dark:text-[#9AA8BC]">ใช้กับพื้นหลังการ์ดรับสมัครในภาพ · ขนาดแนะนำ 1600×400 px (4:1) · วางข้อความหรือจุดสำคัญไว้กึ่งกลางเพราะมือถืออาจมีการครอบภาพ</p>
+                  <p className="mt-1 text-[11px] font-medium text-[#156143] dark:text-[#4ADE80]">{TOURNAMENT_IMAGE_UPLOAD_HELP}</p>
+                </div>
+                {canEdit && (
+                  <div className="flex shrink-0 flex-wrap gap-2">
+                    <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#142642] px-3.5 text-xs font-semibold text-white hover:bg-[#1E355C]">
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>{uploadingBanner ? 'กำลังอัปโหลด...' : 'เปลี่ยนภาพพื้นหลัง'}</span>
+                      <input type="file" accept="image/png,image/jpeg,image/webp" disabled={uploadingBanner} onChange={handleBannerUpload} className="sr-only" />
+                    </label>
+                    <button type="button" onClick={async () => {
+                      const defaultBanner = '/src/assets/images/phrae_badminton_banner_1795282541602.jpg';
+                      const next = { ...draft, bannerUrl: defaultBanner, bannerFileId: '' };
+                      setBannerPreviewUrl('');
+                      setDraft(next);
+                      await saveDraft(next, 'คืนค่าภาพพื้นหลังเริ่มต้นเรียบร้อย');
+                    }} className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#E2DFD5] bg-white px-3 text-xs font-medium dark:border-[#25354C] dark:bg-[#131E2E]">
+                      <RotateCcw className="h-3.5 w-3.5" />ใช้ภาพเริ่มต้น
                     </button>
                   </div>
                 )}
@@ -1597,7 +1693,7 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
                   </label>
                   {(posterPreviewUrl || draft.publicViewConfig.posterFileId || draft.publicViewConfig.posterUrl) && <button type="button" onClick={() => { setPosterPreviewUrl(''); setDraft({ ...draft, publicViewConfig: { ...draft.publicViewConfig, posterFileId: '', posterUrl: '' } }); }} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-[#FECACA] px-3 text-xs font-semibold text-[#B91C1C]"><Trash2 className="h-4 w-4" />ลบโปสเตอร์</button>}
                 </div>}
-                <p className="text-[11px] text-[#667085]">รองรับ JPEG, PNG, WebP สูงสุด 8 MB และจะแสดงในแท็บแรกของ Public Live Score</p>
+                <p className="text-[11px] text-[#667085]">{TOURNAMENT_IMAGE_UPLOAD_HELP} · โปสเตอร์จะแสดงในแท็บแรกของ Public Live Score</p>
               </div>
             </div>
             <div className="space-y-2">

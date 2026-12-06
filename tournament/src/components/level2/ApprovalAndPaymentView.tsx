@@ -29,6 +29,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import { apiFetch, stageTournamentFile } from '../../services/api';
 import { DirectorUmpire, PlayerRecord, Tournament, VerifyStatus } from '../../types/tournament';
+import { formatUploadBytes, optimizeTournamentImageDataUrl, TOURNAMENT_IMAGE_UPLOAD_HELP } from '../../utils/imageUpload';
 import { EmptyStateCard, PaginationBar, StatusIndicator, TeamLogoBadge } from '../common/UIPrimitives';
 
 type SubTab = 'players' | 'directors' | 'payments';
@@ -53,6 +54,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
   const [playerSearch, setPlayerSearch] = useState('');
   const [selectedPlayerIds, setSelectedPlayerIds] = useState<string[]>([]);
   const [detailPlayer, setDetailPlayer] = useState<PlayerRecord | null>(null);
+  const [assessmentDivisionId, setAssessmentDivisionId] = useState('');
 
   // Director Approval filters
   const [directorStatusFilter, setDirectorStatusFilter] = useState<StatusFilter>('pending');
@@ -83,6 +85,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
   const [directorPageSize, setDirectorPageSize] = useState(8);
   const [paymentPage, setPaymentPage] = useState(1);
   const [paymentPageSize, setPaymentPageSize] = useState(8);
+  const [paymentRefreshTick, setPaymentRefreshTick] = useState(0);
   const [listedPlayers, setListedPlayers] = useState<PlayerRecord[]>([]);
   const [listedPlayerTotal, setListedPlayerTotal] = useState(0);
   const [listedDirectors, setListedDirectors] = useState<DirectorUmpire[]>([]);
@@ -111,6 +114,31 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
   const onlinePlayers = useMemo(
     () => tPlayers.filter((p) => p.registrationSource === 'online'),
     [tPlayers]
+  );
+
+  const assessmentDivisions = useMemo(() => {
+    if (!detailPlayer) return [];
+    return tournament.divisions
+      .filter((division) => division.enabled && division.formats.includes(detailPlayer.format))
+      .map((division) => {
+        const registered = tPlayers.filter(
+          (player) =>
+            player.id !== detailPlayer.id &&
+            player.divisionId === division.id &&
+            player.format === detailPlayer.format &&
+            player.documentStatus !== 'rejected' &&
+            !player.withdrawn &&
+            !player.waitingList
+        ).length;
+        const quota = detailPlayer.format === 'singles' ? division.quotaSingles : division.quotaDoubles;
+        const full = quota !== 'unlimited' && registered >= quota;
+        const fee = detailPlayer.format === 'singles' ? division.entryFeeSingles : division.entryFeeDoubles;
+        return { division, registered, quota, full, fee };
+      });
+  }, [detailPlayer, tournament.divisions, tPlayers]);
+
+  const selectedAssessmentDivision = assessmentDivisions.find(
+    ({ division }) => division.id === assessmentDivisionId
   );
 
   const tUmpires = useMemo(
@@ -181,7 +209,25 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
     const params = new URLSearchParams({ kind: 'payments', tournamentId: tournament.id, page: String(paymentPage), pageSize: String(paymentPageSize), search: paymentSearch, payment: paymentFilter });
     void apiFetch<{items: PlayerRecord[]; counts: Record<string, number>; pagination: {page: number; total: number}}>(`/api/registrations?${params}`, { signal: controller.signal }).then((data) => { setListedPayments(data.items); setListedPaymentTotal(data.pagination.total); setPaymentCounts(data.counts || {}); if (data.pagination.page !== paymentPage) setPaymentPage(data.pagination.page); }).catch((error) => { if (!(error instanceof DOMException && error.name === 'AbortError')) notify('error', error instanceof Error ? error.message : 'โหลดรายการชำระเงินไม่สำเร็จ'); });
     return () => controller.abort();
-  }, [tournament.id, paymentPage, paymentPageSize, paymentSearch, paymentFilter, state.players, notify]);
+  }, [tournament.id, paymentPage, paymentPageSize, paymentSearch, paymentFilter, paymentRefreshTick, state.players, notify]);
+
+  useEffect(() => {
+    if (subTab !== 'payments') return undefined;
+    const reloadPayments = () => {
+      if (document.visibilityState === 'visible') {
+        setPaymentRefreshTick((value) => value + 1);
+      }
+    };
+    reloadPayments();
+    const intervalId = window.setInterval(reloadPayments, 15_000);
+    window.addEventListener('focus', reloadPayments);
+    document.addEventListener('visibilitychange', reloadPayments);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', reloadPayments);
+      document.removeEventListener('visibilitychange', reloadPayments);
+    };
+  }, [subTab, tournament.id]);
 
   const paginatedPlayers = listedPlayers;
   const paginatedDirectors = listedDirectors;
@@ -191,19 +237,22 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
   const handleReviewPlayer = async (
     player: PlayerRecord,
     decision: 'approved' | 'rejected',
-    reason?: string
+    reason?: string,
+    divisionId?: string
   ) => {
     setSubmitting(true);
     try {
-      await apiFetch(`/api/players/${player.id}/review-approval`, {
+      const result = await apiFetch<{ waitingList?: boolean; divisionId?: string }>(`/api/players/${player.id}/review-approval`, {
         method: 'POST',
-        body: JSON.stringify({ decision, reason }),
+        body: JSON.stringify({ decision, reason, divisionId }),
       });
       await refreshState();
       notify(
         decision === 'approved' ? 'success' : 'warning',
         decision === 'approved'
-          ? `อนุมัติผู้เล่น ${player.teamName} (${player.registrationCode}) แล้ว`
+          ? result.waitingList
+            ? `อนุมัติ ${player.teamName} แล้ว และย้ายเข้า Waiting List เพราะโควต้าเต็ม`
+            : `อนุมัติผู้เล่น ${player.teamName} (${player.registrationCode}) แล้ว`
           : `ปฏิเสธใบสมัคร ${player.registrationCode} แล้ว`
       );
     } catch (err) {
@@ -217,12 +266,14 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
     if (selectedPlayerIds.length === 0) return;
     setSubmitting(true);
     try {
-      await apiFetch('/api/players/bulk', {
+      const response = await apiFetch<{ results: Array<{ id: string; success: boolean; error?: string }> }>('/api/players/bulk', {
         method: 'POST',
         body: JSON.stringify({ ids: selectedPlayerIds, action: 'approve' }),
       });
       await refreshState();
-      notify('success', `ให้ผ่านการตรวจข้อมูลและประเมินมือ ${selectedPlayerIds.length} รายการแล้ว`);
+      const succeeded = response.results.filter((result) => result.success).length;
+      const failed = response.results.length - succeeded;
+      notify(failed > 0 ? 'warning' : 'success', `ผ่านการประเมิน ${succeeded} รายการ${failed > 0 ? ` · ไม่สำเร็จ ${failed} รายการ` : ''}`);
       setSelectedPlayerIds([]);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'อนุมัติไม่สำเร็จ');
@@ -290,34 +341,17 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
     }
   };
 
-  const handleDirectorPhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleDirectorPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      notify('error', 'กรุณาเลือกไฟล์รูปภาพ (PNG, JPG, WebP)');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const maxSide = 320;
-        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        setDirForm((prev) => ({
-          ...prev,
-          photoUrl: canvas.toDataURL('image/jpeg', 0.85),
-        }));
-      };
-      img.src = String(reader.result || '');
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file) return;
+    try {
+      const optimized = await optimizeTournamentImageDataUrl(file);
+      setDirForm((prev) => ({ ...prev, photoUrl: optimized.dataUrl }));
+      notify('success', `ลดขนาดรูป ${formatUploadBytes(optimized.originalSizeBytes)} → ${formatUploadBytes(optimized.sizeBytes)}`);
+    } catch (error) {
+      notify('error', error instanceof Error ? error.message : 'เตรียมรูปภาพไม่สำเร็จ');
+    }
   };
 
   const handleReviewPayment = async (
@@ -803,7 +837,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                     <div className="flex flex-wrap items-center gap-2 shrink-0 pl-6 lg:pl-0">
                       <button
                         type="button"
-                        onClick={() => setDetailPlayer(p)}
+                        onClick={() => { setDetailPlayer(p); setAssessmentDivisionId(p.divisionId); }}
                         className="min-h-[38px] px-3 rounded-lg border border-[#B9D8CB] text-[#156143] dark:border-[#24533F] dark:text-[#86E0B4] hover:bg-[#F1FAF6] dark:hover:bg-[#10291E] text-xs font-semibold inline-flex items-center gap-1.5"
                       >
                         <Eye className="w-3.5 h-3.5" />
@@ -1250,7 +1284,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                                   {p.registrationCode}
                                 </span>
                                 <span className="px-2 py-0.5 rounded bg-[#EFF6FF] text-[#1D4ED8] dark:bg-[#162742] dark:text-[#93C5FD] text-[11px] font-semibold">
-                                  สมัครออนไลน์
+                                  {p.registrationSource === 'online' ? 'สมัครออนไลน์' : 'เจ้าหน้าที่แนบสลิป'}
                                 </span>
                                 <span className="px-2 py-0.5 rounded bg-[#EFECE4] dark:bg-[#1B293D] text-[11px] font-semibold">
                                   {p.format === 'singles' ? 'เดี่ยว 1 คน' : 'คู่ 2 คน'}
@@ -1366,6 +1400,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                               </span>
                             )}
                           </div>
+                          <p className="text-[10px] text-[#667085] dark:text-[#9AA8BC]">{TOURNAMENT_IMAGE_UPLOAD_HELP}</p>
                         </div>
 
                         {/* Verification Actions */}
@@ -1481,6 +1516,29 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                       <div><span className="text-[#667085]">สโมสร:</span><strong className="ml-1">{detailPlayer.club || '-'}</strong></div>
                     </section>
 
+                    <section className="rounded-xl border border-[#B9D8CB] bg-[#F1FAF6] p-4 dark:border-[#24533F] dark:bg-[#10291E]">
+                      <label htmlFor="assessment-division" className="font-bold">ระดับมือหลังประเมิน</label>
+                      <p className="mt-1 text-[11px] text-[#52606D] dark:text-[#9AA8BC]">เลือกได้เฉพาะประเภท{detailPlayer.format === 'doubles' ? 'คู่' : 'เดี่ยว'} ระดับที่เต็มจะอนุมัติเป็น Waiting List</p>
+                      <select
+                        id="assessment-division"
+                        value={assessmentDivisionId || detailPlayer.divisionId}
+                        onChange={(event) => setAssessmentDivisionId(event.target.value)}
+                        className="mt-3 min-h-11 w-full rounded-lg border border-[#B9D8CB] bg-white px-3 font-semibold dark:border-[#24533F] dark:bg-[#131E2E]"
+                      >
+                        {assessmentDivisions.map(({ division: option, registered, quota, full, fee }) => (
+                          <option key={option.id} value={option.id} disabled={fee <= 0}>
+                            {option.nameTh} · {registered}/{quota === 'unlimited' ? 'ไม่จำกัด' : quota} ทีม{full ? ' · เต็ม → Waiting List' : ''}{fee <= 0 ? ' · ยังไม่ได้กำหนดค่าสมัคร' : ` · ฿${fee.toLocaleString()}`}
+                          </option>
+                        ))}
+                      </select>
+                      {selectedAssessmentDivision?.full && (
+                        <div className="mt-3 flex items-start gap-2 rounded-lg border border-[#F2C94C]/60 bg-[#FFF8E7] p-3 font-semibold text-[#7A5300] dark:border-[#8A6500] dark:bg-[#2B210E] dark:text-[#F8D37B]">
+                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                          ระดับนี้เต็มแล้ว เมื่อกดผ่านการประเมิน ระบบจะย้ายทีมเข้า Waiting List อัตโนมัติ
+                        </div>
+                      )}
+                    </section>
+
                     <div className="grid gap-4 lg:grid-cols-2">
                       {members.map((member, index) => (
                         <section key={`${member.role}-${index}`} className="rounded-xl border border-[#E2DFD5] p-4 dark:border-[#25354C]">
@@ -1525,7 +1583,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
             <div className="flex flex-wrap justify-end gap-2 border-t border-[#E2DFD5] bg-[#F7F6F2] p-4 dark:border-[#25354C] dark:bg-[#0B121C]">
               <button type="button" onClick={() => setDetailPlayer(null)} className="min-h-10 rounded-lg border border-[#E2DFD5] bg-white px-4 font-semibold dark:border-[#25354C] dark:bg-[#131E2E]">ปิด</button>
               {hasPermission('approveRegistration') && detailPlayer.documentStatus !== 'rejected' && <button type="button" disabled={submitting} onClick={() => { setRejectReason(''); setRejectTarget({ kind: 'player', player: detailPlayer }); setDetailPlayer(null); }} className="min-h-10 rounded-lg border border-[#FECACA] px-4 font-semibold text-[#B91C1C] dark:border-[#7F1D1D] dark:text-[#F87171]">ไม่ผ่านการประเมิน</button>}
-              {hasPermission('approveRegistration') && detailPlayer.documentStatus !== 'approved' && <button type="button" disabled={submitting} onClick={async () => { await handleReviewPlayer(detailPlayer, 'approved'); setDetailPlayer(null); }} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#156143] px-4 font-bold text-white"><Check className="h-4 w-4" />ผ่านการประเมินมือ</button>}
+              {hasPermission('approveRegistration') && detailPlayer.documentStatus !== 'approved' && <button type="button" disabled={submitting || !assessmentDivisionId || (selectedAssessmentDivision?.fee || 0) <= 0} onClick={async () => { await handleReviewPlayer(detailPlayer, 'approved', undefined, assessmentDivisionId); setDetailPlayer(null); }} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#156143] px-4 font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"><Check className="h-4 w-4" />ผ่านการประเมินมือ</button>}
             </div>
           </div>
         </div>
@@ -1699,6 +1757,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                   </button>
                 )}
               </div>
+              <p className="basis-full text-[10px] text-[#667085] dark:text-[#9AA8BC]">{TOURNAMENT_IMAGE_UPLOAD_HELP}</p>
             </div>
 
             <div className="grid grid-cols-2 gap-2">
