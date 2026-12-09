@@ -2253,7 +2253,7 @@ func (a *app) tournamentEntryRoutes(w http.ResponseWriter, r *http.Request, path
 
 func (a *app) createTournamentEntry(w http.ResponseWriter, r *http.Request, p tournamentPrincipal, source string) {
 	var b map[string]any
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&b) != nil {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 10<<20)).Decode(&b) != nil {
 		writeJSON(w, 400, map[string]string{"error": "invalid json"})
 		return
 	}
