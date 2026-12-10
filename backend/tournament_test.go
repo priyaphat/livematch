@@ -377,14 +377,14 @@ func TestTournamentMatchWinnerUsesBestOfSets(t *testing.T) {
 	}
 }
 
-func TestTournamentTwoSetDrawOnlyAllowedInGroupStage(t *testing.T) {
+func TestTournamentTwoSetDrawAllowedInEveryStage(t *testing.T) {
 	group := map[string]any{"stage": "group"}
 	if !tournamentMatchAllowsDraw(group) {
 		t.Fatal("group-stage match must allow a draw")
 	}
 	knockout := map[string]any{"stage": "QF"}
-	if tournamentMatchAllowsDraw(knockout) {
-		t.Fatal("knockout match must not allow a draw")
+	if !tournamentMatchAllowsDraw(knockout) {
+		t.Fatal("knockout match must allow an explicit draw decision")
 	}
 }
 
@@ -398,10 +398,29 @@ func TestTournamentTwoSetKnockoutCreatesDecidingSet(t *testing.T) {
 		},
 		"timeline": []any{},
 	}
-	applyTournamentScoreEvent(state, "end_set", nil, "Director")
+	applyTournamentScoreEvent(state, "end_set", map[string]any{"tieDecision": "deciding_set"}, "Director")
 	sets := state["sets"].([]any)
 	if len(sets) != 3 || intValueForTournament(state["currentSet"], 0) != 3 || state["status"] != "live" {
 		t.Fatalf("1-1 knockout result must create deciding set 3: %+v", state)
+	}
+}
+
+func TestTournamentTwoSetKnockoutCanFinishDraw(t *testing.T) {
+	state := map[string]any{
+		"stage": "QF", "status": "live", "currentSet": 2,
+		"scoringRules": map[string]any{"bestOfSets": 2, "pointsPerSet": 21, "winByTwo": true, "maxCapPoint": 30},
+		"sets": []any{
+			map[string]any{"setNumber": 1, "scoreA": 21, "scoreB": 12, "winner": "A", "completed": true},
+			map[string]any{"setNumber": 2, "scoreA": 15, "scoreB": 21},
+		},
+		"timeline": []any{},
+	}
+	applyTournamentScoreEvent(state, "end_set", map[string]any{"tieDecision": "draw"}, "Director")
+	if state["status"] != "finished" || state["winner"] != "draw" || state["locked"] != true {
+		t.Fatalf("explicit draw must finish and lock the match: %+v", state)
+	}
+	if len(state["sets"].([]any)) != 2 {
+		t.Fatalf("draw must not create a third set: %+v", state["sets"])
 	}
 }
 
@@ -842,5 +861,68 @@ func TestPublicTournamentEntryStatus(t *testing.T) {
 		if got := publicTournamentEntryStatus(tc.document, tc.payment, tc.waiting, tc.slip); got != tc.want {
 			t.Fatalf("status(%q,%q,%v,%q)=%q want %q", tc.document, tc.payment, tc.waiting, tc.slip, got, tc.want)
 		}
+	}
+}
+
+func TestTournamentManualFirstRoundTwelveTeamsUsesFourByes(t *testing.T) {
+	teams := make([]tournamentDrawTeam, 12)
+	for i := range teams {
+		teams[i] = tournamentDrawTeam{ID: fmt.Sprintf("team-%02d", i+1), Name: fmt.Sprintf("ทีม %d", i+1), Format: "doubles", Payload: map[string]any{"id": fmt.Sprintf("team-%02d", i+1)}}
+	}
+	manual := make([]any, 8)
+	for i := 0; i < 8; i++ {
+		item := map[string]any{"slot": i + 1, "teamAId": teams[i].ID, "teamBId": nil}
+		if i < 4 {
+			item["teamBId"] = teams[i+8].ID
+		}
+		manual[i] = item
+	}
+	snapshot, err := buildTournamentDrawSnapshotValidated("t1", "d1", "single_elimination", "seed", teams, map[string]any{"pairingMode": "manual", "manualFirstRound": manual}, map[string]any{})
+	if err != nil {
+		t.Fatalf("manual draw failed: %v", err)
+	}
+	matches := snapshot["matches"].([]any)
+	byes := 0
+	for _, raw := range matches[:8] {
+		if raw.(map[string]any)["isBye"] == true {
+			byes++
+		}
+	}
+	if byes != 4 {
+		t.Fatalf("expected 4 first-round byes, got %d", byes)
+	}
+}
+
+func TestTournamentManualFirstRoundRejectsDuplicateTeam(t *testing.T) {
+	teams := []tournamentDrawTeam{{ID: "a", Name: "A"}, {ID: "b", Name: "B"}, {ID: "c", Name: "C"}}
+	_, err := validateTournamentManualFirstRound(teams, []any{
+		map[string]any{"teamAId": "a", "teamBId": "b"},
+		map[string]any{"teamAId": "a", "teamBId": "c"},
+	})
+	if err == nil {
+		t.Fatal("expected duplicate team validation error")
+	}
+}
+
+func TestTournamentTwoSetTieDecisionCreatesDecidingSet(t *testing.T) {
+	match := map[string]any{
+		"format": "doubles", "stage": "group", "status": "live", "currentSet": 2,
+		"scoringRules": map[string]any{"bestOfSets": 2},
+		"sets":         []any{map[string]any{"setNumber": 1, "scoreA": 21, "scoreB": 10, "winner": "A"}, map[string]any{"setNumber": 2, "scoreA": 12, "scoreB": 21}},
+		"teamAPlayers": []any{"A1", "A2"}, "teamBPlayers": []any{"B1", "B2"},
+	}
+	applyTournamentScoreEvent(match, "end_set", map[string]any{"tieDecision": "deciding_set"}, "กรรมการ")
+	sets := match["sets"].([]any)
+	if len(sets) != 3 || intValueForTournament(match["currentSet"], 0) != 3 {
+		t.Fatalf("expected deciding set, got %#v", match["sets"])
+	}
+}
+
+func TestTournamentMatchParticipantResolution(t *testing.T) {
+	if tournamentMatchParticipantsResolved(map[string]any{"teamAId": "a", "teamAName": "A", "teamBId": "", "teamBName": "รอผู้ชนะ"}) {
+		t.Fatal("unresolved match must not be assignable")
+	}
+	if !tournamentMatchParticipantsResolved(map[string]any{"teamAId": "a", "teamAName": "A", "teamBId": "b", "teamBName": "B"}) {
+		t.Fatal("resolved match should be assignable")
 	}
 }

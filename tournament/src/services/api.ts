@@ -33,16 +33,27 @@ function scopedUrl(url: string) {
   return `/api/tournament/${url.slice('/api/'.length)}`;
 }
 
-export async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
+const inFlightMutations = new Map<string, Promise<unknown>>();
+
+export function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const resolvedUrl = scopedUrl(url);
+  const method = String(options.method || 'GET').toUpperCase();
+  const mutationKey = method === 'GET' || method === 'HEAD'
+    ? ''
+    : `${method}:${resolvedUrl}:${typeof options.body === 'string' ? options.body : options.body instanceof FormData ? 'multipart' : ''}`;
+  if (mutationKey && inFlightMutations.has(mutationKey)) return inFlightMutations.get(mutationKey) as Promise<T>;
+  const operation = (async () => {
 	const token = csrfToken();
 	const hasBody = options.body !== undefined && !(options.body instanceof FormData);
-	const res = await fetch(scopedUrl(url), {
+	const idempotencyKey = mutationKey ? crypto.randomUUID() : '';
+	const res = await fetch(resolvedUrl, {
     ...options,
 		cache: options.cache ?? 'no-store',
 		credentials: 'include',
     headers: {
 			...(hasBody ? { 'Content-Type': 'application/json' } : {}),
 			...(token ? { 'X-CSRF-Token': token } : {}),
+      ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
       ...(options.headers || {}),
     },
   });
@@ -52,6 +63,15 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
     throw new ApiError(data.error || `HTTP ${res.status}`, res.status, data);
   }
   return data as T;
+  })();
+  if (mutationKey) {
+    inFlightMutations.set(mutationKey, operation);
+    void operation.then(
+      () => inFlightMutations.delete(mutationKey),
+      () => inFlightMutations.delete(mutationKey),
+    );
+  }
+  return operation;
 }
 
 export async function apiFetchBlob(url: string, options: RequestInit = {}): Promise<Blob> {

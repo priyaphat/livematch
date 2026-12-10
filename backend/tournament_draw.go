@@ -59,7 +59,11 @@ func (a *app) tournamentDrawPreview(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "ต้องมีผู้สมัครที่ผ่านเงื่อนไขอย่างน้อย 2 ทีม", "code": "insufficient_entrants"})
 		return
 	}
-	snapshot := buildTournamentDrawSnapshot(tournamentID, divisionID, drawSystem, seed, teams, body, settings)
+	snapshot, buildErr := buildTournamentDrawSnapshotValidated(tournamentID, divisionID, drawSystem, seed, teams, body, settings)
+	if buildErr != nil {
+		writeJSON(w, 409, map[string]string{"error": buildErr.Error(), "code": "manual_draw_invalid"})
+		return
+	}
 	previewID := "draw-preview-" + randHex(10)
 	raw, _ := json.Marshal(snapshot)
 	if _, err = a.db.ExecContext(r.Context(), `insert into tournament_draw_previews(id,tournament_id,admin_id,division_id,draw_system,random_seed,entrants_fingerprint,snapshot,created_by,expires_at) values($1,$2,$3,$4,$5,$6,$7,$8,$9,now()+interval '30 minutes')`, previewID, tournamentID, p.AdminID, divisionID, drawSystem, seed, fingerprint, raw, p.ActorID); err != nil {
@@ -179,13 +183,13 @@ func (a *app) tournamentDrawPublishPreview(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	_, _ = tx.ExecContext(r.Context(), `delete from tournament_draw_previews where id=$1`, previewID)
-	_ = insertTournamentRealtimeEventTx(r.Context(), tx, p.AdminID, tournamentID, "", "draw_published", map[string]any{"tournamentId": tournamentID, "divisionId": divisionID, "version": version})
+	_ = insertTournamentRealtimeEventTx(r.Context(), tx, p.AdminID, tournamentID, "", "draw_published", map[string]any{"tournamentId": tournamentID, "divisionId": divisionID, "version": version, "matches": matches})
 	if err = tx.Commit(); err != nil {
 		writeJSON(w, 500, map[string]string{"error": "Publish สายไม่สำเร็จ"})
 		return
 	}
 	a.tournamentAudit(r.Context(), p, tournamentID, "PUBLISH_DRAW", "draw", divisionID, "", map[string]any{"version": version, "seed": seed, "previewId": previewID})
-	writeJSON(w, 201, map[string]any{"version": version, "seed": seed, "status": "published", "matchCount": len(matches)})
+	writeJSON(w, 201, map[string]any{"version": version, "seed": seed, "status": "published", "matchCount": len(matches), "matches": matches, "divisionId": divisionID, "format": drawFormat})
 }
 
 func (a *app) tournamentDrawAdvanceKnockout(w http.ResponseWriter, r *http.Request) {
@@ -434,12 +438,32 @@ func (a *app) tournamentDrawAdvanceKnockout(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	if err = insertTournamentRealtimeEventTx(r.Context(), tx, p.AdminID, body.TournamentID, "", "draw_published", map[string]any{"tournamentId": body.TournamentID, "divisionId": body.DivisionID, "version": version, "stageType": "knockout"}); err != nil || tx.Commit() != nil {
+	hydratedMatches := make([]map[string]any, 0, len(matches))
+	matchRows, queryErr := tx.QueryContext(r.Context(), `select id,payload,version from tournament_matches where admin_id=$1 and tournament_id=$2 and division_id=$3 and ($4='' or payload->>'format'=$4) and stage<>'group' order by match_code,id`, p.AdminID, body.TournamentID, body.DivisionID, body.Format)
+	if queryErr != nil {
+		writeJSON(w, 500, map[string]string{"error": "โหลดสาย Knockout หลังสร้างไม่สำเร็จ"})
+		return
+	}
+	for matchRows.Next() {
+		var matchID string
+		var matchRaw []byte
+		var matchVersion int64
+		if matchRows.Scan(&matchID, &matchRaw, &matchVersion) != nil {
+			continue
+		}
+		item := map[string]any{}
+		_ = json.Unmarshal(matchRaw, &item)
+		item["id"], item["version"] = matchID, matchVersion
+		item["participantsResolved"] = tournamentMatchParticipantsResolved(item)
+		hydratedMatches = append(hydratedMatches, item)
+	}
+	matchRows.Close()
+	if err = insertTournamentRealtimeEventTx(r.Context(), tx, p.AdminID, body.TournamentID, "", "draw_published", map[string]any{"tournamentId": body.TournamentID, "divisionId": body.DivisionID, "version": version, "stageType": "knockout", "matches": hydratedMatches}); err != nil || tx.Commit() != nil {
 		writeJSON(w, 500, map[string]string{"error": "สร้างสาย Knockout ไม่สำเร็จ"})
 		return
 	}
 	a.tournamentAudit(r.Context(), p, body.TournamentID, "ADVANCE_KNOCKOUT", "draw", body.DivisionID, "", map[string]any{"version": version, "seed": seed, "mode": body.Mode, "thirdPlacePlayoff": body.ThirdPlacePlayoff, "qualifiers": requested})
-	writeJSON(w, 201, map[string]any{"version": version, "seed": seed, "mode": body.Mode, "thirdPlacePlayoff": body.ThirdPlacePlayoff, "matchCount": len(matches)})
+	writeJSON(w, 201, map[string]any{"version": version, "seed": seed, "mode": body.Mode, "thirdPlacePlayoff": body.ThirdPlacePlayoff, "matchCount": len(matches), "matches": hydratedMatches})
 }
 
 func tournamentExpectedQualifierCount(groupTeamIDs map[string]map[string]bool, qualifiersPerGroup int) int {
@@ -498,6 +522,11 @@ func (a *app) tournamentEligibleDrawTeams(ctx context.Context, adminID, tourname
 }
 
 func buildTournamentDrawSnapshot(tournamentID, divisionID, system, seed string, teams []tournamentDrawTeam, options, settings map[string]any) map[string]any {
+	snapshot, _ := buildTournamentDrawSnapshotValidated(tournamentID, divisionID, system, seed, teams, options, settings)
+	return snapshot
+}
+
+func buildTournamentDrawSnapshotValidated(tournamentID, divisionID, system, seed string, teams []tournamentDrawTeam, options, settings map[string]any) (map[string]any, error) {
 	sum := sha256.Sum256([]byte(seed))
 	rng := mathrand.New(mathrand.NewSource(int64(binary.LittleEndian.Uint64(sum[:8]))))
 	ordered := append([]tournamentDrawTeam(nil), teams...)
@@ -536,6 +565,24 @@ func buildTournamentDrawSnapshot(tournamentID, divisionID, system, seed string, 
 			}
 		}
 	} else {
+		pairingMode := strings.ToLower(strings.TrimSpace(stringValue(options["pairingMode"], "random")))
+		if pairingMode != "manual" {
+			pairingMode = "random"
+		}
+		var manualSlots []tournamentDrawTeam
+		if pairingMode == "manual" {
+			var err error
+			manualSlots, err = validateTournamentManualFirstRound(ordered, options["manualFirstRound"])
+			if err != nil {
+				return nil, err
+			}
+			ordered = ordered[:0]
+			for _, team := range manualSlots {
+				if team.ID != "" {
+					ordered = append(ordered, team)
+				}
+			}
+		}
 		groupPayload = append(groupPayload, map[string]any{"groupName": "สายหลัก", "teams": func() []any {
 			result := []any{}
 			for _, team := range ordered {
@@ -543,13 +590,59 @@ func buildTournamentDrawSnapshot(tournamentID, divisionID, system, seed string, 
 			}
 			return result
 		}()})
-		matches = buildEliminationMatches(tournamentID, divisionID, ordered, system == "double_elimination")
+		matches = buildEliminationMatchesWithSlots(tournamentID, divisionID, ordered, system == "double_elimination", manualSlots)
 	}
 	drawFormat := ""
 	if len(ordered) > 0 {
 		drawFormat = ordered[0].Format
 	}
-	return map[string]any{"tournamentId": tournamentID, "divisionId": divisionID, "format": drawFormat, "drawSystem": system, "seed": seed, "groups": groupPayload, "groupAssignments": assignments, "matches": matches, "warnings": []any{}}
+	return map[string]any{"tournamentId": tournamentID, "divisionId": divisionID, "format": drawFormat, "drawSystem": system, "seed": seed, "pairingMode": stringValue(options["pairingMode"], "random"), "groups": groupPayload, "groupAssignments": assignments, "matches": matches, "warnings": []any{}}, nil
+}
+
+func validateTournamentManualFirstRound(teams []tournamentDrawTeam, raw any) ([]tournamentDrawTeam, error) {
+	byID := map[string]tournamentDrawTeam{}
+	for _, team := range teams {
+		byID[team.ID] = team
+	}
+	size := 2
+	for size < len(teams) {
+		size *= 2
+	}
+	items, ok := raw.([]any)
+	if !ok || len(items) != size/2 {
+		return nil, fmt.Errorf("ต้องจัดรอบแรกให้ครบ %d คู่", size/2)
+	}
+	slots := make([]tournamentDrawTeam, size)
+	used := map[string]bool{}
+	for index, value := range items {
+		item, _ := value.(map[string]any)
+		aID := strings.TrimSpace(stringValue(item["teamAId"], ""))
+		bID := strings.TrimSpace(stringValue(item["teamBId"], ""))
+		if aID == "" && bID == "" {
+			return nil, fmt.Errorf("คู่ที่ %d เป็น BYE พบ BYE", index+1)
+		}
+		for offset, id := range []string{aID, bID} {
+			if id == "" {
+				continue
+			}
+			team, exists := byID[id]
+			if !exists {
+				return nil, fmt.Errorf("ทีมในคู่ที่ %d ไม่อยู่ในรายชื่อที่มีสิทธิ์", index+1)
+			}
+			if used[id] {
+				return nil, fmt.Errorf("ทีม %s ถูกวางซ้ำ", team.Name)
+			}
+			used[id] = true
+			slots[index*2+offset] = team
+		}
+	}
+	if len(used) != len(teams) {
+		return nil, fmt.Errorf("ยังวางทีมไม่ครบ พบ %d จาก %d ทีม", len(used), len(teams))
+	}
+	if size-len(used) != size-len(teams) {
+		return nil, fmt.Errorf("จำนวน BYE ไม่ถูกต้อง")
+	}
+	return slots, nil
 }
 
 func tournamentDrawMatch(tournamentID, divisionID, code, stage, group string, a, b tournamentDrawTeam) map[string]any {
@@ -569,6 +662,10 @@ func drawStableMatchID(tournamentID, divisionID, code string) string {
 }
 
 func buildEliminationMatches(tournamentID, divisionID string, teams []tournamentDrawTeam, double bool) []any {
+	return buildEliminationMatchesWithSlots(tournamentID, divisionID, teams, double, nil)
+}
+
+func buildEliminationMatchesWithSlots(tournamentID, divisionID string, teams []tournamentDrawTeam, double bool, requestedSlots []tournamentDrawTeam) []any {
 	drawFormat := "doubles"
 	for _, team := range teams {
 		if team.Format == "singles" {
@@ -593,9 +690,13 @@ func buildEliminationMatches(tournamentID, divisionID string, teams []tournament
 		seedOrder = next
 	}
 	seedSlots := make([]tournamentDrawTeam, size)
-	for slot, seed := range seedOrder {
-		if seed <= len(teams) {
-			seedSlots[slot] = teams[seed-1]
+	if len(requestedSlots) == size {
+		copy(seedSlots, requestedSlots)
+	} else {
+		for slot, seed := range seedOrder {
+			if seed <= len(teams) {
+				seedSlots[slot] = teams[seed-1]
+			}
 		}
 	}
 	rounds := 0

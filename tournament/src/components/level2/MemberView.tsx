@@ -107,7 +107,7 @@ const certificationLevelFromRecord = (umpire: DirectorUmpire) => {
 };
 
 export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament }) => {
-  const { state, refreshState, hasPermission, notify, requestConfirm } = useApp();
+  const { state, upsertPlayer, patchPlayer, upsertUmpire, patchUmpire, hasPermission, notify, requestConfirm } = useApp();
   const enabledDivisions = useMemo(
     () => tournament.divisions.filter((division) => division.enabled),
     [tournament.divisions]
@@ -286,7 +286,9 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
         method: 'POST',
         body: JSON.stringify({ ids: selectedIds, action }),
       });
-      await refreshState();
+      selectedIds.forEach((id) => patchPlayer(id, action === 'approve'
+        ? { documentStatus: 'approved' }
+        : { checkedIn: true, checkInTime: new Date().toISOString() }));
       setSelectedIds([]);
       notify(
         'success',
@@ -302,11 +304,12 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
   const handleUpdatePlayer = async (id: string, patch: Partial<PlayerRecord>, msg: string) => {
     try {
       const withdrawing = patch.withdrawn === true;
-      await apiFetch(`/api/players/${id}`, {
+      const result = await apiFetch<{ entity?: PlayerRecord }>(`/api/players/${id}`, {
         method: withdrawing ? 'DELETE' : 'PATCH',
         body: withdrawing ? undefined : JSON.stringify(patch),
       });
-      await refreshState();
+      if (result.entity) upsertPlayer(result.entity);
+      else patchPlayer(id, withdrawing ? { withdrawn: true } : patch);
       notify('success', msg);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'อัปเดตไม่สำเร็จ');
@@ -315,8 +318,9 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
 
   const handlePromoteWaitingPlayer = async (player: PlayerRecord) => {
     try {
-      await apiFetch(`/api/players/${player.id}/promote-waiting`, { method: 'POST' });
-      await refreshState();
+      const result = await apiFetch<{ entity?: PlayerRecord }>(`/api/players/${player.id}/promote-waiting`, { method: 'POST' });
+      if (result.entity) upsertPlayer(result.entity);
+      else patchPlayer(player.id, { waitingList: false, waitingPosition: undefined });
       notify('success', `เลื่อน ${player.teamName} เป็นผู้สมัครปกติแล้ว`);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'เลื่อนสถานะ Waiting List ไม่สำเร็จ');
@@ -611,7 +615,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
       if (created.id && created.verificationCode) {
         setRevealedPlayerStatusCodes((previous) => ({ ...previous, [created.id]: created.verificationCode || '' }));
       }
-      await refreshState();
+      upsertPlayer(created);
       setRegForm((prev) => ({
         ...prev,
         teamName: '',
@@ -683,14 +687,14 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
             ...normalizedUmpForm,
           }),
         });
-        await refreshState();
+        upsertUmpire({ ...editingUmpire, ...normalizedUmpForm } as DirectorUmpire);
         setEditingUmpire(null);
         setUmpForm(createInitialUmpForm());
         setShowUmpireModal(false);
         notify('success', `แก้ไขข้อมูลกรรมการ ${editingUmpire.firstName} ${editingUmpire.lastName} แล้ว`);
         return;
       }
-      const created = await apiFetch<{ id: string; loginCode: string }>('/api/umpires', {
+      const created = await apiFetch<DirectorUmpire & { loginCode: string }>('/api/umpires', {
         method: 'POST',
         body: JSON.stringify({
           id: `ump-${Date.now()}`,
@@ -707,7 +711,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
           history: [],
         }),
       });
-      await refreshState();
+      upsertUmpire(created);
       if (created.id && created.loginCode) {
         setRevealedDirectorCodes((previous) => ({ ...previous, [created.id]: created.loginCode }));
       }
@@ -760,7 +764,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
       confirmLabel: 'สร้างรหัสใหม่',
       onConfirm: async () => {
         const result = await apiFetch<{ loginCode: string }>(`/api/umpires/${u.id}/regenerate-code`, { method: 'POST' });
-        await refreshState();
+        patchUmpire(u.id, { loginCodeLast4: result.loginCode.slice(-4), active: true });
         setRevealedDirectorCodes((previous) => ({ ...previous, [u.id]: result.loginCode }));
         notify('success', `ออกรหัสใหม่ให้ ${u.firstName}: ${result.loginCode} (แสดงเฉพาะครั้งนี้)`);
       },
@@ -771,7 +775,6 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
     try {
       const result = await apiFetch<{ verificationCode: string }>(`/api/players/${player.id}/regenerate-verification-code`, { method: 'POST' });
       setRevealedPlayerStatusCodes((previous) => ({ ...previous, [player.id]: result.verificationCode }));
-      await refreshState();
       notify('success', `สร้างรหัสเข้าดูสถานะใหม่ให้ ${player.teamName} แล้ว`);
     } catch (error) {
       notify('error', error instanceof Error ? error.message : 'สร้างรหัสเข้าดูสถานะไม่สำเร็จ');
@@ -1247,7 +1250,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                           <button disabled={!hasPermission('assignUmpire')} onClick={() => handleRegenerateCode(u)} className="flex min-h-9 w-full items-center rounded-lg px-2.5 text-left text-xs hover:bg-[#F7F6F2] disabled:opacity-40 dark:hover:bg-[#1B293D]"><RefreshCw className="mr-2 h-3.5 w-3.5" />สร้างรหัสใหม่</button>
                           <button disabled={!revealedCode} title={revealedCode ? 'สร้าง QR สำหรับรหัสที่เพิ่งออก' : 'กดสร้างรหัสใหม่ก่อน'} onClick={() => setQrUmpire({ ...u, loginCode12: revealedCode })} className="flex min-h-9 w-full items-center rounded-lg px-2.5 text-left text-xs hover:bg-[#F7F6F2] disabled:opacity-40 dark:hover:bg-[#1B293D]"><QrCode className="mr-2 h-3.5 w-3.5" />QR เข้าแอปกรรมการ</button>
                           <button onClick={() => { setHistoryUmpire(u); setHistoryMatchId(null); }} className="flex min-h-9 w-full items-center rounded-lg px-2.5 text-left text-xs hover:bg-[#F7F6F2] dark:hover:bg-[#1B293D]">ประวัติ ({u.history?.length || 0})</button>
-                          <button disabled={!hasPermission('assignUmpire')} onClick={async () => { await apiFetch(`/api/umpires/${u.id}`, { method: 'PATCH', body: JSON.stringify({ active: !u.active }) }); await refreshState(); notify('info', `${u.firstName}: ${!u.active ? 'เปิดใช้งาน' : 'Revoke รหัสแล้ว'}`); }} className="flex min-h-9 w-full items-center rounded-lg px-2.5 text-left text-xs text-[#B91C1C] hover:bg-[#FEF2F2] disabled:opacity-40 dark:text-[#F87171] dark:hover:bg-[#361215]">{u.active ? 'ยกเลิกรหัสเข้าใช้' : 'เปิดใช้งานกรรมการ'}</button>
+                          <button disabled={!hasPermission('assignUmpire')} onClick={async () => { await apiFetch(`/api/umpires/${u.id}`, { method: 'PATCH', body: JSON.stringify({ active: !u.active }) }); patchUmpire(u.id, { active: !u.active }); notify('info', `${u.firstName}: ${!u.active ? 'เปิดใช้งาน' : 'Revoke รหัสแล้ว'}`); }} className="flex min-h-9 w-full items-center rounded-lg px-2.5 text-left text-xs text-[#B91C1C] hover:bg-[#FEF2F2] disabled:opacity-40 dark:text-[#F87171] dark:hover:bg-[#361215]">{u.active ? 'ยกเลิกรหัสเข้าใช้' : 'เปิดใช้งานกรรมการ'}</button>
                         </div>
                       </details>
                     </div>

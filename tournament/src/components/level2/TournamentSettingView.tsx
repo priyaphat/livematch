@@ -52,7 +52,7 @@ const TIE_BREAK_LABELS: Record<TieBreakCriterion, string> = {
 };
 
 export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ tournament }) => {
-  const { state, refreshState, hasPermission, notify, requestConfirm } = useApp();
+  const { state, upsertTournament, patchTournament, setCoinBalance, hasPermission, notify, requestConfirm } = useApp();
   const [section, setSection] = useState<number>(() => {
     if (typeof window === 'undefined') return 1;
     const value = Number(new URLSearchParams(window.location.search).get('settingSection'));
@@ -273,11 +273,12 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
     }
     setSaving(true);
     try {
-      await apiFetch(`/api/tournaments/${tournament.id}`, {
+      const updated = await apiFetch<Tournament>(`/api/tournaments/${tournament.id}`, {
         method: 'PATCH',
         body: JSON.stringify({ ...next, _auditReason: `แก้ไขตั้งค่าหมวดที่ ${section}` }),
       });
-      await refreshState();
+      upsertTournament(updated);
+      setDraft(structuredClone(updated));
       notify('success', msg);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'บันทึกไม่สำเร็จ');
@@ -310,7 +311,8 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
         ...prev,
         maxParticipants: res.maxParticipants,
       }));
-      await refreshState();
+      patchTournament(tournament.id, { maxParticipants: res.maxParticipants, version: res.version });
+      setCoinBalance(res.coinBalance);
       notify(
         'success',
         expandCostCoins > 0
@@ -394,7 +396,9 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
             ...current,
             divisions: current.divisions.filter((item) => item.id !== division.id),
           }));
-          await refreshState();
+          patchTournament(tournament.id, {
+            divisions: tournament.divisions.filter((item) => item.id !== division.id),
+          });
           notify('success', `ลบระดับมือ "${division.nameTh}" แล้ว`);
         } catch (error) {
           notify('error', error instanceof Error ? error.message : 'ลบระดับมือไม่สำเร็จ');

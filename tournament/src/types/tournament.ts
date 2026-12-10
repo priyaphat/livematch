@@ -445,6 +445,11 @@ export interface MatchTimelineEvent {
   scoreSnapshot: string;
   actor: string;
   detail?: string;
+  rallyWinner?: 'A' | 'B';
+  courtStateBefore?: Record<string, unknown>;
+  courtStateAfter?: Record<string, unknown>;
+  server?: { team: 'A' | 'B'; playerIndex: 0 | 1 };
+  receiver?: { team: 'A' | 'B'; playerIndex: 0 | 1 };
   undoSnapshot?: {
     status: MatchStatus;
     scoreA: number;
@@ -489,6 +494,7 @@ export interface MatchRecord {
   teamBClub: string;
   teamBPlayers: string[];
   isBye?: boolean;
+  participantsResolved?: boolean;
   umpireId?: string;
   umpireName?: string;
   status: MatchStatus;

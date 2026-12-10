@@ -91,7 +91,8 @@ const emptyDashboard: TournamentDashboardPayload = {
 export const TournamentListView: React.FC = () => {
   const {
     state,
-    refreshState,
+    upsertTournament,
+    removeTournament,
     hasPermission,
     setSelectedTournamentId,
     notify,
@@ -202,7 +203,7 @@ export const TournamentListView: React.FC = () => {
           method: 'POST',
           body: JSON.stringify({ reason }),
         });
-        await refreshState();
+        removeTournament(t.id);
         setDashboardReload((value) => value + 1);
         notify('success', `ย้าย "${t.name}" ไปคลังแล้ว`);
       },
@@ -221,7 +222,7 @@ export const TournamentListView: React.FC = () => {
           method: 'DELETE',
           body: JSON.stringify({ reason }),
         });
-        await refreshState();
+        removeTournament(t.id);
         setDashboardReload((value) => value + 1);
         notify('success', `ลบรายการ "${t.name}" แล้ว`);
       },
@@ -291,11 +292,11 @@ export const TournamentListView: React.FC = () => {
         bracketLocked: false,
         bracketVersion: 1,
       };
-      await apiFetch('/api/tournaments', {
+      const saved = await apiFetch<Tournament>('/api/tournaments', {
         method: 'POST',
         body: JSON.stringify(created),
       });
-      await refreshState();
+      upsertTournament(saved);
       setDashboardReload((value) => value + 1);
       setShowCreateModal(false);
       setNewName('');

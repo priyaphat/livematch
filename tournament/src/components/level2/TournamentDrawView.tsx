@@ -40,6 +40,7 @@ import { EmptyStateCard, PaginationBar, QRCodeMatrix, StatusIndicator, TeamLogoB
 import { formatThaiDateTime } from '../../utils/registration';
 import { getMatchOutcomeByRules, getSetWinnerByRules } from '../../utils/badmintonRules';
 import { buildScoreSheetRallies } from '../../utils/scoreSheet';
+import { hasResolvedMatchParticipants } from '../../utils/tournamentMatch';
 
 type DrawSubTab =
   | 'applicants'
@@ -258,13 +259,7 @@ function generateKnockoutMatchesFromTeams(
 }
 
 export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tournament }) => {
-  const { state, refreshState, applyOptimisticMatch, hasPermission, notify, requestConfirm } = useApp();
-
-  useEffect(() => {
-    // Draw counts must always come from the current server snapshot. A missed
-    // SSE event or a restored PWA tab must not keep an older partial bracket.
-    void refreshState();
-  }, [tournament.id, refreshState]);
+  const { state, refreshState, applyOptimisticMatch, replaceTournamentMatches, hasPermission, notify, requestConfirm } = useApp();
 
   const enabledDivisions = useMemo(
     () => tournament.divisions.filter((d) => d.enabled),
@@ -298,6 +293,8 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
   const [teamsPerGroup, setTeamsPerGroup] = useState(tournament.teamsPerGroup || 4);
   const [qualifiersPerGroup, setQualifiersPerGroup] = useState(tournament.qualifiersPerGroup || 2);
   const [separateClub, setSeparateClub] = useState(tournament.separateSameClub);
+  const [pairingMode, setPairingMode] = useState<'random' | 'manual'>('random');
+  const [manualFirstRound, setManualFirstRound] = useState<Array<{ slot: number; teamAId: string | null; teamBId: string | null }>>([]);
 
   useEffect(() => {
     setDrawSystem(tournament.drawSystem);
@@ -371,6 +368,43 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
         .filter((p) => isPlayerEligibleForDraw(p, tournament.id, activeDivision?.id, effectiveFormat))
         .sort((a, b) => a.registrationCode.localeCompare(b.registrationCode)),
     [state.players, tournament.id, activeDivision?.id, effectiveFormat]
+  );
+
+  const manualBracketSize = useMemo(() => {
+    let size = 2;
+    while (size < divisionPlayers.length) size *= 2;
+    return size;
+  }, [divisionPlayers.length]);
+
+  useEffect(() => {
+    if (!isKnockoutOnly || pairingMode !== 'manual') return;
+    const matchCount = manualBracketSize / 2;
+    const next = Array.from({ length: matchCount }, (_, index) => ({
+      slot: index + 1,
+      teamAId: divisionPlayers[index]?.id || null,
+      teamBId: divisionPlayers[index + matchCount]?.id || null,
+    }));
+    setManualFirstRound(next);
+    setPreviewGroups(null);
+    setServerPreviewId(null);
+  }, [activeDivision?.id, effectiveFormat, isKnockoutOnly, manualBracketSize, pairingMode, divisionPlayers]);
+
+  const manualPlacedIds = useMemo(
+    () => manualFirstRound.flatMap((item) => [item.teamAId, item.teamBId]).filter((id): id is string => Boolean(id)),
+    [manualFirstRound]
+  );
+  const manualDuplicateIds = useMemo(() => {
+    const seen = new Set<string>();
+    return new Set(manualPlacedIds.filter((id) => (seen.has(id) ? true : (seen.add(id), false))));
+  }, [manualPlacedIds]);
+  const manualUnplacedTeams = useMemo(
+    () => divisionPlayers.filter((team) => !manualPlacedIds.includes(team.id)),
+    [divisionPlayers, manualPlacedIds]
+  );
+  const manualInvalid = pairingMode === 'manual' && (
+    manualPlacedIds.length !== divisionPlayers.length ||
+    manualDuplicateIds.size > 0 ||
+    manualFirstRound.some((item) => !item.teamAId && !item.teamBId)
   );
 
   const unpaidApprovedCount = useMemo(
@@ -449,16 +483,6 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
     [divisionPlayers]
   );
   const expectedPublishedRoundRobinMatches = publishedRoundRobinSummary.expectedMatches;
-
-  useEffect(() => {
-    if (
-      (drawSystem === 'group_then_knockout' || drawSystem === 'round_robin') &&
-      groupMatches.length > 0 &&
-      groupMatches.length !== expectedPublishedRoundRobinMatches
-    ) {
-      void refreshState();
-    }
-  }, [drawSystem, groupMatches.length, expectedPublishedRoundRobinMatches, refreshState]);
 
   // Compute Group Standings with Tie-Break rules
   const groupStandings = useMemo(() => {
@@ -680,7 +704,6 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
     let content = '';
     if (kind === 'score_sheets') {
       title = `ใบบันทึกคะแนน · ${divisionName}`;
-      const pointHeadings = Array.from({ length: 31 }, (_, point) => `<th>${point}</th>`).join('');
       content = divisionMatches.map((match) => {
         const setByNumber = new Map(match.sets.map((set) => [set.setNumber, set]));
         const scoreRallies = buildScoreSheetRallies(match.timeline || [], match.format);
@@ -700,37 +723,36 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
           const setCompleted = set?.winner === 'A' || set?.winner === 'B';
           const setLabel = setNo === 3 ? 'เซต 3 (ตัดสิน)' : `เซต ${setNo}`;
           const setRallies = scoreRallies.filter((rally) => rally.setNumber === setNo);
-          const pointCells = (team: 'A' | 'B') => Array.from({ length: 31 }, (_, ownScore) => {
-            if (ownScore === 0) {
-              return `<td class="point-cell start-cell"><span>เริ่ม</span></td>`;
-            }
-            const rally = setRallies.find((item) =>
-              item.winner === team && (team === 'A' ? item.scoreA : item.scoreB) === ownScore
-            );
-            if (!rally) return '<td class="point-cell"></td>';
-            const opponentScore = team === 'A' ? rally.scoreB : rally.scoreA;
-            return `<td class="point-cell scored-point">
-              <b>${opponentScore}</b>
-              <span>#${rally.sequence} · ${team} ได้</span>
-              <small>S ${playerCode(rally.serverTeam, rally.serverPlayerIndex)} › R ${playerCode(rally.receiverTeam, rally.receiverPlayerIndex)}</small>
-              <em>${rally.serviceSide}</em>
-            </td>`;
-          }).join('');
+          const rallyHeadings = Array.from({ length: 31 }, (_, index) => `<th>#${index + 1}</th>`).join('');
           const firstRally = setRallies[0];
-          const initialRole = (team: 'A' | 'B') => {
+          const initialRole = (team: 'A' | 'B', playerIndex: 0 | 1) => {
             if (!firstRally) return '';
-            if (firstRally.serverTeam === team) return `S ${playerCode(team, firstRally.serverPlayerIndex)}`;
-            return `R ${playerCode(team, firstRally.receiverPlayerIndex)}`;
+            if (firstRally.serverTeam === team && firstRally.serverPlayerIndex === playerIndex) return 'S 0';
+            if (firstRally.receiverTeam === team && firstRally.receiverPlayerIndex === playerIndex) return 'R 0';
+            return '';
+          };
+          const rallyCells = (team: 'A' | 'B', playerIndex: 0 | 1) => Array.from({ length: 31 }, (_, index) => {
+            const rally = setRallies[index];
+            if (!rally) return '<td class="rally-cell"></td>';
+            const activeIndex = rally.serverTeam === team ? rally.serverPlayerIndex : rally.receiverPlayerIndex;
+            if (activeIndex !== playerIndex) return '<td class="rally-cell"></td>';
+            const score = team === 'A' ? rally.scoreA : rally.scoreB;
+            return `<td class="rally-cell ${rally.winner === team ? 'rally-winner' : ''}"><b>${score}</b><small>${rally.serverTeam === team ? 'S' : 'R'}</small></td>`;
+          }).join('');
+          const playerRows = (team: 'A' | 'B') => {
+            const playerCount = match.format === 'singles' ? 1 : 2;
+            return Array.from({ length: playerCount }, (_, index) => {
+              const playerIndex = index as 0 | 1;
+              const name = (team === 'A' ? match.teamAPlayers : match.teamBPlayers)[playerIndex] || `${team}${playerIndex + 1}`;
+              return `<tr class="${team === 'B' ? 'team-b-row' : ''}"><th class="player-code">${playerCode(team, playerIndex)}</th><td class="player-name">${escapeHtml(name)}</td><td class="role-box">${initialRole(team, playerIndex)}</td>${rallyCells(team, playerIndex)}<td class="final-score">${setCompleted ? (team === 'A' ? set?.scoreA : set?.scoreB) : ''}</td></tr>`;
+            }).join('');
           };
           return `<table class="score-grid" aria-label="${setLabel}">
             <thead>
-              <tr><th class="set-label" rowspan="2">${setLabel}</th><th class="team-col" rowspan="2">ทีม</th><th class="role-col" rowspan="2">S/R</th><th class="point-title" colspan="31">ลำดับแต้ม (ทำเครื่องหมายทุกครั้งที่ได้แต้ม)</th><th class="final-col" rowspan="2">ผล</th></tr>
-              <tr class="point-headings">${pointHeadings}</tr>
+              <tr><th class="set-label" rowspan="2">${setLabel}</th><th class="player-col" rowspan="2">นักกีฬา</th><th class="role-col" rowspan="2">S/R · 0</th><th class="point-title" colspan="31">ลำดับ Rally และคะแนนหลังจบลูก</th><th class="final-col" rowspan="2">ผล</th></tr>
+              <tr class="point-headings">${rallyHeadings}</tr>
             </thead>
-            <tbody>
-              <tr><th class="team-letter">A</th><td class="role-box">${initialRole('A')}</td>${pointCells('A')}<td class="final-score">${setCompleted ? set.scoreA : ''}</td></tr>
-              <tr class="team-b-row"><th class="team-letter">B</th><td class="role-box">${initialRole('B')}</td>${pointCells('B')}<td class="final-score">${setCompleted ? set.scoreB : ''}</td></tr>
-            </tbody>
+            <tbody>${playerRows('A')}${playerRows('B')}</tbody>
           </table>`;
         };
         return `
@@ -783,14 +805,15 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
     const documentHeader = kind === 'score_sheets' ? '' : `<header class="document-header"><div><h1>${escapeHtml(tournament.name)}</h1><p>${escapeHtml(title)}</p></div><div>พิมพ์เมื่อ ${escapeHtml(generatedAt)}<br>เวลา Asia/Bangkok</div></header>`;
     const html = `<!doctype html><html lang="th"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>
       @page{size:${pageSize};margin:8mm}*{box-sizing:border-box}body{font-family:Arial,'Sarabun',sans-serif;color:#111;margin:0;font-size:12px}.document-header{border-bottom:2px solid #156143;padding-bottom:8px;margin-bottom:14px;display:flex;justify-content:space-between;gap:16px}h1{font-size:20px;margin:0}h2{font-size:15px;margin:4px 0}p{margin:4px 0}table{width:100%;border-collapse:collapse;margin:8px 0 16px}th,td{border:1px solid #777;padding:7px;text-align:left}th{background:#eef7f2}.stage{break-inside:avoid;margin-bottom:18px}.bracket-match{display:grid;grid-template-columns:70px 1fr 100px 1fr;border:1px solid #777;margin:5px 0;padding:8px;gap:8px;align-items:center}.bracket-match b{text-align:center}
-      .score-sheet{break-after:page;page-break-after:always;min-height:190mm;padding:2mm}.score-sheet:last-child{break-after:auto;page-break-after:auto}.sheet-heading{display:flex;align-items:flex-start;justify-content:space-between;border-bottom:2px solid #111;padding-bottom:5px}.sheet-heading h1{font-size:18px}.eyebrow{font-size:10px;font-weight:700;letter-spacing:.08em}.sheet-code{display:flex;align-items:center;gap:8px;border:2px solid #111;padding:5px 10px}.sheet-code strong{font-size:15px}.score-meta{display:grid;grid-template-columns:1.5fr 1fr 1.35fr .8fr;border:1px solid #222;border-top:0}.score-meta>div{padding:5px 7px;border-right:1px solid #777}.score-meta>div:last-child{border-right:0}.score-meta span,.official-box span,.sign-box span{display:block;font-size:8px;color:#444;margin-bottom:2px}.score-meta b{font-size:10px}.match-summary{display:grid;grid-template-columns:1.25fr .8fr 1.25fr 1fr;gap:6px;margin-top:7px;align-items:stretch}.team-box,.official-box{border:1.5px solid #222;padding:6px;min-height:75px}.team-box{position:relative;text-align:center}.team-tag{position:absolute;top:0;left:0;background:#111;color:#fff;padding:3px 8px;font-weight:700}.team-box h2{font-size:14px;margin:0 0 4px;padding-left:35px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.player-list{font-size:9px;line-height:1.5;border-top:1px solid #aaa;padding-top:3px}.blank-line{border-bottom:1px dotted #999}.official-box{display:grid;grid-template-columns:1fr 1fr;gap:4px 8px}.official-box b{font-size:9px}.set-summary{margin:0;font-size:9px}.set-summary th,.set-summary td{padding:2px 4px;text-align:center;height:15px}.set-summary tfoot th,.set-summary tfoot td{font-size:8px}.score-legend{margin-top:6px;border:1px solid #999;background:#f6f6f6;padding:3px 6px;font-size:6.5px}.score-legend strong{color:#a33}.score-grids{margin-top:4px}.score-grid{table-layout:fixed;margin:0 0 5px;font-size:7px}.score-grid th,.score-grid td{padding:0;text-align:center;border:1px solid #555}.score-grid .set-label{width:52px;font-size:8px;background:#e7eee9}.score-grid .team-col{width:27px}.score-grid .role-col{width:29px}.score-grid .final-col{width:28px;background:#e7eee9}.score-grid .point-title{height:13px;font-size:7px;letter-spacing:.03em}.score-grid .point-headings th{height:11px;font-size:6px;font-weight:400;background:#fafafa}.score-grid tbody th,.score-grid tbody td{height:30px}.score-grid .team-letter{font-size:10px;background:#fff}.score-grid .role-box{background:#fff;font-size:6px;font-weight:700}.score-grid .point-cell{background:#fff;overflow:hidden;line-height:1}.score-grid .team-b-row .point-cell,.score-grid .team-b-row .role-box{background:#e4e4e4}.score-grid .point-cell span,.score-grid .point-cell small,.score-grid .point-cell em{display:block;white-space:nowrap;font-size:4.5px;font-style:normal}.score-grid .point-cell b{display:block;font-size:7px}.score-grid .scored-point{box-shadow:inset 0 0 0 1px #111}.score-grid .start-cell span{font-size:5px;color:#666}.score-grid .final-score{font-size:12px;font-weight:700;background:#fff}.sheet-footer{display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:8px;margin-top:6px}.notes,.sign-box{border:1px solid #555;min-height:28px;padding:4px 6px}.notes b{font-size:8px}.notes span{display:block;border-bottom:1px dotted #777;margin-top:8px}.sign-box{text-align:center}.sign-box b{display:block;font-size:9px;margin-top:7px}@media print{button{display:none}.score-sheet{break-inside:avoid}}
+      .score-sheet{break-after:page;page-break-after:always;min-height:190mm;padding:2mm}.score-sheet:last-child{break-after:auto;page-break-after:auto}.sheet-heading{display:flex;align-items:flex-start;justify-content:space-between;border-bottom:2px solid #111;padding-bottom:5px}.sheet-heading h1{font-size:18px}.eyebrow{font-size:10px;font-weight:700;letter-spacing:.08em}.sheet-code{display:flex;align-items:center;gap:8px;border:2px solid #111;padding:5px 10px}.sheet-code strong{font-size:15px}.score-meta{display:grid;grid-template-columns:1.5fr 1fr 1.35fr .8fr;border:1px solid #222;border-top:0}.score-meta>div{padding:5px 7px;border-right:1px solid #777}.score-meta>div:last-child{border-right:0}.score-meta span,.official-box span,.sign-box span{display:block;font-size:8px;color:#444;margin-bottom:2px}.score-meta b{font-size:10px}.match-summary{display:grid;grid-template-columns:1.25fr .8fr 1.25fr 1fr;gap:6px;margin-top:7px;align-items:stretch}.team-box,.official-box{border:1.5px solid #222;padding:6px;min-height:75px}.team-box{position:relative;text-align:center}.team-tag{position:absolute;top:0;left:0;background:#111;color:#fff;padding:3px 8px;font-weight:700}.team-box h2{font-size:14px;margin:0 0 4px;padding-left:35px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.player-list{font-size:9px;line-height:1.5;border-top:1px solid #aaa;padding-top:3px}.blank-line{border-bottom:1px dotted #999}.official-box{display:grid;grid-template-columns:1fr 1fr;gap:4px 8px}.official-box b{font-size:9px}.set-summary{margin:0;font-size:9px}.set-summary th,.set-summary td{padding:2px 4px;text-align:center;height:15px}.set-summary tfoot th,.set-summary tfoot td{font-size:8px}.score-legend{margin-top:6px;border:1px solid #999;background:#f6f6f6;padding:3px 6px;font-size:6.5px}.score-legend strong{color:#a33}.score-grids{margin-top:4px}.score-grid{table-layout:fixed;margin:0 0 5px;font-size:7px;break-inside:avoid}.score-grid th,.score-grid td{padding:0;text-align:center;border:1px solid #555}.score-grid .set-label{width:42px;font-size:8px;background:#e7eee9}.score-grid .player-col{width:78px}.score-grid .role-col{width:30px}.score-grid .final-col{width:25px;background:#e7eee9}.score-grid .point-title{height:13px;font-size:7px;letter-spacing:.03em}.score-grid .point-headings th{height:11px;font-size:5px;font-weight:400;background:#fafafa}.score-grid tbody th,.score-grid tbody td{height:19px}.score-grid .player-code{width:28px;font-size:9px;background:#fff}.score-grid .player-name{width:78px;padding:0 3px;text-align:left;font-size:6px;white-space:nowrap;overflow:hidden}.score-grid .role-box{background:#fff;font-size:7px;font-weight:800}.score-grid .rally-cell{background:#fff;overflow:hidden;line-height:1;position:relative}.score-grid .team-b-row .rally-cell,.score-grid .team-b-row .role-box,.score-grid .team-b-row .player-code,.score-grid .team-b-row .player-name{background:#dfe3e6}.score-grid .rally-cell b{font-size:7px}.score-grid .rally-cell small{position:absolute;right:1px;bottom:0;font-size:4px}.score-grid .rally-winner{box-shadow:inset 0 0 0 1px #111}.score-grid .final-score{font-size:11px;font-weight:700;background:#fff}.sheet-footer{display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:8px;margin-top:6px}.notes,.sign-box{border:1px solid #555;min-height:28px;padding:4px 6px}.notes b{font-size:8px}.notes span{display:block;border-bottom:1px dotted #777;margin-top:8px}.sign-box{text-align:center}.sign-box b{display:block;font-size:9px;margin-top:7px}@media print{button{display:none}.score-sheet{break-inside:avoid}}
     </style></head><body>${documentHeader}${content}<script>window.addEventListener('load',()=>window.print())<\/script></body></html>`;
     const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
     const printWindow = window.open(url, '_blank');
     if (!printWindow) {
-      URL.revokeObjectURL(url);
-      notify('error', 'เบราว์เซอร์บล็อกหน้าต่างพิมพ์ กรุณาอนุญาต Pop-up แล้วลองใหม่');
-      return;
+	  // Kiosk/PWA browsers commonly block new tabs. Keep printing usable by
+	  // navigating the current tab to the same generated document; Back returns
+	  // to the preserved Tournament route and selected step.
+	  window.location.assign(url);
     }
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   };
@@ -858,6 +881,8 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
           teamsPerGroup,
           qualifiersPerGroup,
           separateClub,
+          pairingMode: isKnockoutOnly ? pairingMode : 'random',
+          manualFirstRound: isKnockoutOnly && pairingMode === 'manual' ? manualFirstRound : undefined,
         }),
       });
       setPreviewGroups(preview.groups);
@@ -889,11 +914,11 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
           `บันทึกเป็น Revision v${tournament.bracketVersion + 1}`,
         ],
         onConfirm: async () => {
-          await apiFetch('/api/draw/publish', {
+          const result = await apiFetch<{ matches: MatchRecord[]; divisionId: string; format: string }>('/api/draw/publish', {
             method: 'POST',
             body: JSON.stringify({ previewId: serverPreviewId, lockAfterPublish: tournament.bracketLocked }),
           });
-          await refreshState();
+          replaceTournamentMatches(tournament.id, result.divisionId, result.format, result.matches || []);
           setPreviewGroups(null);
           setServerPreviewId(null);
           setSubTab(isKnockoutOnly ? 'knockout' : 'rr_matches');
@@ -937,7 +962,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
 
   const handleRandomUmpires = async (targetList: MatchRecord[] = divisionMatches) => {
     const eligibleMatches = targetList.filter(
-      (m) => (m.status === 'scheduled' || m.status === 'calling') && !m.umpireId && !m.isBye
+      (m) => (m.status === 'scheduled' || m.status === 'calling') && !m.umpireId && hasResolvedMatchParticipants(m)
     );
     if (eligibleMatches.length === 0) {
       notify('info', 'ทุกคู่ที่รอแข่งขันมีกรรมการแล้ว');
@@ -954,17 +979,17 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
       const validUmpire = candidates[idx % Math.max(1, candidates.length)];
       if (validUmpire) {
         try {
-          await apiFetch(`/api/matches/${m.id}`, {
+          const response = await apiFetch<{ match: MatchRecord }>(`/api/matches/${m.id}`, {
             method: 'PATCH',
             body: JSON.stringify({ umpireId: validUmpire.id }),
           });
+          applyOptimisticMatch(response.match);
           assigned += 1;
         } catch {
           // skip conflict
         }
       }
     }
-    await refreshState();
     notify('success', `สุ่มมอบหมายกรรมการอัตโนมัติ ${assigned} คู่ (ข้ามคู่ที่สังกัดสโมสรเดียวกัน)`);
   };
 
@@ -1004,7 +1029,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
     }
     setCreatingKnockout(true);
     try {
-      const result = await apiFetch<{ matchCount: number; mode: string }>('/api/draw/advance-knockout', {
+      const result = await apiFetch<{ matchCount: number; mode: string; matches: MatchRecord[] }>('/api/draw/advance-knockout', {
         method: 'POST',
         body: JSON.stringify({
           tournamentId: tournament.id,
@@ -1018,7 +1043,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
           thirdPlacePlayoff: knockoutMode === 'combined' && includeThirdPlacePlayoff,
         }),
       });
-      await refreshState();
+      result.matches.forEach(applyOptimisticMatch);
       setKnockoutModeOpen(false);
       setSubTab('knockout');
       notify(
@@ -1059,7 +1084,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
       const computedWinner =
         getMatchOutcomeByRules(sets, tournament.scoringRules, selectedMatch.stage) || overrideWinner;
 
-      await apiFetch(`/api/matches/${selectedMatch.id}/quick-score`, {
+      const result = await apiFetch<{ match: MatchRecord }>(`/api/matches/${selectedMatch.id}/quick-score`, {
         method: 'POST',
         body: JSON.stringify({
           sets,
@@ -1069,7 +1094,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
           umpireId: modalUmpireId,
         }),
       });
-      await refreshState();
+      applyOptimisticMatch(result.match);
       setSelectedMatch(null);
       notify(
         'success',
@@ -1095,7 +1120,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
         scoreB: s.b,
         winner: getSetWinnerByRules(s.a, s.b, tournament.scoringRules) || undefined,
       }));
-      await apiFetch(`/api/matches/${selectedMatch.id}/override`, {
+      const result = await apiFetch<{ match: MatchRecord }>(`/api/matches/${selectedMatch.id}/override`, {
         method: 'POST',
         body: JSON.stringify({
           sets,
@@ -1105,7 +1130,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
           reason: overrideReason.trim(),
         }),
       });
-      await refreshState();
+      applyOptimisticMatch(result.match);
       setSelectedMatch(null);
       notify('success', `บันทึกการแก้ไขผล ${selectedMatch.matchCode} พร้อม Audit Log แล้ว`);
     } catch (err) {
@@ -1640,9 +1665,84 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
               </label>
             </div>
 
+            {isKnockoutOnly && (
+              <div className="space-y-3 rounded-xl border border-[#D7D3C8] bg-[#FAF9F5] p-4 dark:border-[#25354C] dark:bg-[#0B121C]">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h4 className="text-sm font-bold">วิธีจัดคู่รอบแรก</h4>
+                    <p className="text-xs text-[#525C6B] dark:text-[#9AA8BC]">เลือกสุ่มอัตโนมัติ หรือกำหนดคู่และทีมที่ได้ BYE เอง</p>
+                  </div>
+                  <div className="inline-flex rounded-lg border border-[#D7D3C8] bg-white p-1 dark:border-[#25354C] dark:bg-[#131E2E]">
+                    {(['random', 'manual'] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setPairingMode(mode)}
+                        className={`min-h-9 rounded-md px-3 text-xs font-bold ${pairingMode === mode ? 'bg-[#142642] text-white' : 'text-[#525C6B] dark:text-[#CBD5E1]'}`}
+                      >
+                        {mode === 'random' ? 'สุ่มอัตโนมัติ' : 'จัดสายเอง'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {pairingMode === 'manual' && (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap gap-2 text-xs">
+                      <StatusIndicator tone={manualInvalid ? 'warning' : 'success'} label={`วางแล้ว ${manualPlacedIds.length}/${divisionPlayers.length} ทีม`} compact />
+                      <StatusIndicator tone="neutral" label={`BYE ${manualBracketSize - divisionPlayers.length} ตำแหน่ง`} compact />
+                      {manualDuplicateIds.size > 0 && <StatusIndicator tone="danger" label={`ทีมซ้ำ ${manualDuplicateIds.size}`} compact />}
+                    </div>
+                    {manualUnplacedTeams.length > 0 && (
+                      <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs dark:border-amber-700 dark:bg-amber-950/30">
+                        <strong>ทีมที่ยังไม่ได้วาง ({manualUnplacedTeams.length}):</strong>{' '}
+                        {manualUnplacedTeams.map((team) => team.teamName).join(', ')}
+                      </div>
+                    )}
+                    <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                      {manualFirstRound.map((pair, pairIndex) => {
+                        const selectSlot = (side: 'A' | 'B', value: string) => {
+                          setManualFirstRound((current) => current.map((item, index) => index === pairIndex
+                            ? { ...item, [side === 'A' ? 'teamAId' : 'teamBId']: value || null }
+                            : item));
+                          setPreviewGroups(null);
+                          setServerPreviewId(null);
+                        };
+                        const optionList = (currentId: string | null) => divisionPlayers.filter((team) => team.id === currentId || !manualPlacedIds.includes(team.id));
+                        return (
+                          <div key={pair.slot} className="rounded-xl border border-[#D7D3C8] bg-white p-3 dark:border-[#25354C] dark:bg-[#131E2E]">
+                            <div className="mb-2 text-xs font-bold text-[#156143] dark:text-[#4ADE80]">คู่รอบแรก #{pair.slot}</div>
+                            <div className="space-y-2">
+                              {(['A', 'B'] as const).map((side) => {
+                                const currentId = side === 'A' ? pair.teamAId : pair.teamBId;
+                                return (
+                                  <label key={side} className="grid grid-cols-[26px_1fr] items-center gap-2 text-xs">
+                                    <span className="font-mono font-bold">{side}</span>
+                                    <select
+                                      value={currentId || ''}
+                                      onChange={(event) => selectSlot(side, event.target.value)}
+                                      className="min-h-10 w-full rounded-lg border border-[#D7D3C8] bg-[#F7F6F2] px-2.5 dark:border-[#25354C] dark:bg-[#0B121C]"
+                                    >
+                                      <option value="">BYE</option>
+                                      {optionList(currentId).map((team) => <option key={team.id} value={team.id}>{team.teamName} · {team.club}</option>)}
+                                    </select>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                            {!pair.teamAId && !pair.teamBId && <p className="mt-2 text-[11px] font-semibold text-[#B91C1C]">BYE พบ BYE ไม่ได้</p>}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="flex flex-wrap gap-2 pt-2">
               <button
-                disabled={previewLoading || !canDrawBracket || divisionPlayers.length < 2}
+                disabled={previewLoading || !canDrawBracket || divisionPlayers.length < 2 || manualInvalid}
                 onClick={buildRandomGroups}
                 title={
                   !canDrawBracket
@@ -1654,7 +1754,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
                 className="min-h-[44px] px-4 py-2 rounded-lg bg-[#142642] hover:bg-[#1E355C] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-40"
               >
                 <Shuffle className="w-4 h-4" />
-                <span>{previewLoading ? 'กำลังสร้าง Preview...' : 'สุ่มสายและดูผล (Random Preview)'}</span>
+                <span>{previewLoading ? 'กำลังสร้าง Preview...' : pairingMode === 'manual' && isKnockoutOnly ? 'ตรวจสอบและดูสายที่จัดเอง' : 'สุ่มสายและดูผล (Random Preview)'}</span>
               </button>
 
               {previewGroups && (
@@ -2072,7 +2172,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
                           <div className="flex items-center gap-1.5">
                             <MapPin className="w-4 h-4 text-[#525C6B] dark:text-[#9AA8BC] hidden sm:block shrink-0" />
                             <select
-                              disabled={isFinished || Boolean(m.isBye)}
+                              disabled={isFinished || !hasResolvedMatchParticipants(m)}
                               value={m.courtId || ''}
                               onChange={(e) => handleAssignCourt(m.id, e.target.value)}
                               aria-label={`เลือกสนามคู่ ${m.matchCode}`}
@@ -2090,7 +2190,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
                           <div className="flex items-center gap-1.5">
                             <UserCheck className="w-4 h-4 text-[#525C6B] dark:text-[#9AA8BC] hidden sm:block shrink-0" />
                             <select
-                              disabled={!hasPermission('assignUmpire') || isFinished || Boolean(m.isBye)}
+                              disabled={!hasPermission('assignUmpire') || isFinished || !hasResolvedMatchParticipants(m)}
                               value={m.umpireId || ''}
                               onChange={(e) => handleAssignUmpire(m.id, e.target.value)}
                               aria-label={`เลือกกรรมการคู่ ${m.matchCode}`}
@@ -2525,7 +2625,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
                     <div className="flex items-center gap-1.5">
                       <MapPin className="w-4 h-4 text-[#525C6B] dark:text-[#9AA8BC] hidden sm:block shrink-0" />
                       <select
-                        disabled={isCompletedMatch(m) || Boolean(m.isBye)}
+                        disabled={isCompletedMatch(m) || !hasResolvedMatchParticipants(m)}
                         value={m.courtId || ''}
                         onChange={(e) => handleAssignCourt(m.id, e.target.value)}
                         aria-label={`เลือกสนามคู่ ${m.matchCode}`}
@@ -2543,13 +2643,13 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
                     <div className="flex items-center gap-1.5">
                       <UserCheck className="w-4 h-4 text-[#525C6B] dark:text-[#9AA8BC] hidden sm:block shrink-0" />
                       <select
-                        disabled={!hasPermission('assignUmpire') || isCompletedMatch(m) || Boolean(m.isBye)}
+                        disabled={!hasPermission('assignUmpire') || isCompletedMatch(m) || !hasResolvedMatchParticipants(m)}
                         value={m.umpireId || ''}
                         onChange={(e) => handleAssignUmpire(m.id, e.target.value)}
                         aria-label={`เลือกกรรมการคู่ ${m.matchCode}`}
                         className="w-full sm:w-56 min-h-[40px] px-3 rounded-lg border border-[#E2DFD5] dark:border-[#25354C] bg-[#F7F6F2] dark:bg-[#0B121C] text-xs disabled:opacity-50 truncate"
                       >
-                        <option value="">-- เลือกกรรมการ --</option>
+                        <option value="">{hasResolvedMatchParticipants(m) ? '-- เลือกกรรมการ --' : '-- รอผู้ชนะรอบก่อนหน้า --'}</option>
                         {tournamentUmpires.map((u) => {
                           const ownClub =
                             u.clubAffiliation === m.teamAClub || u.clubAffiliation === m.teamBClub;
@@ -2870,9 +2970,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
                 ))}
                 {canEditModalScores &&
                   overrideScores.length <
-                    (tournament.scoringRules.bestOfSets === 2 && selectedMatch.stage !== 'group'
-                      ? 3
-                      : tournament.scoringRules.bestOfSets || 3) && (
+                    (tournament.scoringRules.bestOfSets || 3) && (
                   <button
                     type="button"
                     onClick={() => setOverrideScores([...overrideScores, { a: 0, b: 0 }])}
@@ -2900,9 +2998,9 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
                       <option value="B">{selectedMatch.teamBName}</option>
                     </select>
                   )}
-                  {tournament.scoringRules.bestOfSets === 2 && selectedMatch.stage === 'group' && (
+                  {tournament.scoringRules.bestOfSets === 2 && (
                     <p className="mt-1 text-[11px] text-[#525C6B] dark:text-[#9AA8BC]">
-                      หากแบ่งกันชนะทีมละ 1 เซต ระบบจะบันทึกเป็นผลเสมออัตโนมัติ
+                      หากแบ่งกันชนะทีมละ 1 เซต สามารถบันทึกผลเสมอหรือเพิ่มเซตตัดสินได้
                     </p>
                   )}
                 </div>

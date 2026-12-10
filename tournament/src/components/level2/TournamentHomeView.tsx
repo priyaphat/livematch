@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   ExternalLink,
@@ -18,7 +18,7 @@ import {
   buildTournamentAnnouncementText,
   playTournamentAnnouncement,
 } from '../../utils/tournamentAnnouncement';
-import { EmergencyPauseBanner, StatusIndicator } from '../common/UIPrimitives';
+import { EmergencyPauseBanner, PaginationBar, StatusIndicator } from '../common/UIPrimitives';
 import { Level2Tab } from './TournamentShell';
 
 export const TournamentHomeView: React.FC<{
@@ -27,7 +27,7 @@ export const TournamentHomeView: React.FC<{
 }> = ({ tournament, onNavigate }) => {
   const {
     state,
-    refreshState,
+    upsertTournament,
     hasPermission,
     setPortalMode,
     setPublicInitialTab,
@@ -36,6 +36,11 @@ export const TournamentHomeView: React.FC<{
     notify,
   } = useApp();
   const [announcingMatchId, setAnnouncingMatchId] = useState('');
+  const [nextDivisionId, setNextDivisionId] = useState('');
+  const [nextPage, setNextPage] = useState(1);
+  const [nextPageSize, setNextPageSize] = useState(10);
+  const [nextQueue, setNextQueue] = useState<{ items: MatchRecord[]; total: number; page: number }>({ items: [], total: 0, page: 1 });
+  const [nextQueueLoading, setNextQueueLoading] = useState(false);
 
   const tPlayers = useMemo(
     () => state.players.filter((p) => p.tournamentId === tournament.id && !p.withdrawn),
@@ -52,10 +57,24 @@ export const TournamentHomeView: React.FC<{
     [tMatches]
   );
 
-  const nextMatches = useMemo(
-    () => tMatches.filter((m) => m.status === 'scheduled' || m.status === 'calling'),
-    [tMatches]
-  );
+  useEffect(() => {
+    const controller = new AbortController();
+    const params = new URLSearchParams({ tournamentId: tournament.id, page: String(nextPage), pageSize: String(nextPageSize) });
+    if (nextDivisionId) params.set('divisionId', nextDivisionId);
+    setNextQueueLoading(true);
+    apiFetch<{ items: MatchRecord[]; total: number; page: number }>(`/api/matches/next?${params}`, { signal: controller.signal })
+      .then((data) => {
+        setNextQueue(data);
+        if (data.page !== nextPage) setNextPage(data.page);
+      })
+      .catch((error) => {
+        if (!(error instanceof DOMException && error.name === 'AbortError')) notify('error', error instanceof Error ? error.message : 'โหลดคิวถัดไปไม่สำเร็จ');
+      })
+      .finally(() => setNextQueueLoading(false));
+    return () => controller.abort();
+  }, [nextDivisionId, nextPage, nextPageSize, notify, tournament.id]);
+
+  const nextMatches = nextQueue.items;
 
   const stats = useMemo(() => {
     const approved = tPlayers.filter((p) => p.documentStatus === 'approved').length;
@@ -139,7 +158,7 @@ export const TournamentHomeView: React.FC<{
     // Start audio preparation inside the click gesture. This preserves playback
     // permission on mobile while the match status is saved in parallel.
     const audioResultPromise = playTournamentAnnouncement(text);
-    const updateResultPromise = apiFetch(`/api/matches/${match.id}`, {
+    const updateResultPromise = apiFetch<{ match: MatchRecord }>(`/api/matches/${match.id}`, {
         method: 'PATCH',
         body: JSON.stringify({ callAthlete: true }),
       });
@@ -147,7 +166,9 @@ export const TournamentHomeView: React.FC<{
       updateResultPromise,
       audioResultPromise,
     ]);
-    if (updateResult.status === 'fulfilled') await refreshState().catch(() => undefined);
+    if (updateResult.status === 'fulfilled') {
+      setNextQueue((current) => ({ ...current, items: current.items.map((item) => item.id === match.id ? updateResult.value.match : item) }));
+    }
     setAnnouncingMatchId('');
 
     if (updateResult.status === 'fulfilled' && audioResult.status === 'fulfilled') {
@@ -165,22 +186,6 @@ export const TournamentHomeView: React.FC<{
     notify('error', updateResult.reason instanceof Error ? updateResult.reason.message : 'เรียกนักกีฬาไม่สำเร็จ');
   };
 
-  const handleUpdatePublicNextCount = async (count: number) => {
-    try {
-      await apiFetch(`/api/tournaments/${tournament.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          publicViewConfig: { ...tournament.publicViewConfig, nextMatchesCount: count },
-          _auditReason: `ปรับจำนวนคู่ถัดไปใน Public View เป็น ${count} คู่`,
-        }),
-      });
-      await refreshState();
-      notify('success', `Public View จะแสดงคู่ถัดไปล่วงหน้า ${count} คู่`);
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'บันทึกไม่สำเร็จ');
-    }
-  };
-
   const handleToggleEmergencyPause = () => {
     if (tournament.emergencyPaused) {
       requestConfirm({
@@ -188,7 +193,7 @@ export const TournamentHomeView: React.FC<{
         description: 'ยกเลิกประกาศพักฉุกเฉินและเปิดสนามแข่งขันต่อตามปกติ',
         confirmLabel: 'กลับมาแข่งต่อ',
         onConfirm: async () => {
-          await apiFetch(`/api/tournaments/${tournament.id}`, {
+          const updated = await apiFetch<Tournament>(`/api/tournaments/${tournament.id}`, {
             method: 'PATCH',
             body: JSON.stringify({
               emergencyPaused: false,
@@ -196,7 +201,7 @@ export const TournamentHomeView: React.FC<{
               _auditReason: 'กลับมาแข่งขันต่อหลังพักฉุกเฉิน',
             }),
           });
-          await refreshState();
+          upsertTournament(updated);
           notify('success', 'กลับมาแข่งขันต่อแล้ว');
         },
       });
@@ -209,7 +214,7 @@ export const TournamentHomeView: React.FC<{
         requireReason: true,
         reasonPlaceholder: 'เช่น ฝนตกหนักหลังคารั่วบริเวณสนาม 3-4 / ไฟสนามขัดข้อง',
         onConfirm: async (reason) => {
-          await apiFetch(`/api/tournaments/${tournament.id}`, {
+          const updated = await apiFetch<Tournament>(`/api/tournaments/${tournament.id}`, {
             method: 'PATCH',
             body: JSON.stringify({
               emergencyPaused: true,
@@ -218,7 +223,7 @@ export const TournamentHomeView: React.FC<{
               _auditReason: reason,
             }),
           });
-          await refreshState();
+          upsertTournament(updated);
           notify('warning', 'ประกาศพักการแข่งขันชั่วคราวแล้ว');
         },
       });
@@ -440,29 +445,25 @@ export const TournamentHomeView: React.FC<{
           <div>
             <h2 className="text-base font-bold">คู่ถัดไป (Next Up Queue)</h2>
             <p className="text-xs text-[#525C6B] dark:text-[#9AA8BC]">
-              ประกาศเรียกนักกีฬาเข้าสนามและกำหนดจำนวนคู่ที่แสดงบน Public View
+              ประกาศเรียกนักกีฬาเข้าสนาม ค้นหาตามระดับมือ และแบ่งหน้าเมื่อมีหลายคู่
             </p>
-          </div>
-          <div className="flex items-center gap-2 text-xs">
-            <label htmlFor="public-next-count">แสดงใน Public View ล่วงหน้า:</label>
-            <select
-              id="public-next-count"
-              value={tournament.publicViewConfig.nextMatchesCount}
-              disabled={!hasPermission('editSettings')}
-              onChange={(e) => handleUpdatePublicNextCount(Number(e.target.value))}
-              className="min-h-[38px] px-2.5 rounded-lg border border-[#E2DFD5] dark:border-[#25354C] bg-[#F7F6F2] dark:bg-[#0B121C] font-semibold"
-            >
-              {[2, 3, 4, 6, 8].map((n) => (
-                <option key={n} value={n}>
-                  {n} คู่
-                </option>
-              ))}
-            </select>
           </div>
         </div>
 
+        <div className="max-w-md">
+          <label className="text-xs font-medium">
+            ระดับมือ
+            <select value={nextDivisionId} onChange={(event) => { setNextDivisionId(event.target.value); setNextPage(1); }} className="mt-1 min-h-10 w-full rounded-lg border border-[#E2DFD5] bg-[#F7F6F2] px-3 dark:border-[#25354C] dark:bg-[#0B121C]">
+              <option value="">ทุกระดับมือ</option>
+              {tournament.divisions.filter((division) => division.enabled).map((division) => <option key={division.id} value={division.id}>{division.nameTh}</option>)}
+            </select>
+          </label>
+        </div>
+
         <div className="divide-y divide-[#E2DFD5] dark:divide-[#25354C]">
-          {nextMatches.slice(0, 6).map((m) => {
+          {nextQueueLoading && <div className="py-6 text-center text-xs text-[#667085]">กำลังโหลดคิวถัดไป…</div>}
+          {!nextQueueLoading && nextMatches.length === 0 && <div className="py-6 text-center text-xs text-[#667085]">ไม่มีคู่ที่พร้อมประกาศตามตัวกรองนี้</div>}
+          {nextMatches.map((m) => {
             const courtName = tournament.courts.find((c) => c.id === m.courtId)?.name || 'รอจัดสนาม';
             const divName = tournament.divisions.find((d) => d.id === m.divisionId)?.nameTh || '';
             return (
@@ -504,6 +505,7 @@ export const TournamentHomeView: React.FC<{
             );
           })}
         </div>
+        <PaginationBar page={nextPage} pageSize={nextPageSize} totalItems={nextQueue.total} onPageChange={setNextPage} onPageSizeChange={(size) => { setNextPageSize(size); setNextPage(1); }} pageSizeOptions={[10, 20, 50]} />
       </section>
 
       {/* 6 Operational Charts */}
@@ -618,7 +620,7 @@ export const TournamentHomeView: React.FC<{
             <div className="text-xs space-y-1">
               <div>จบแล้ว: {stats.finished} คู่</div>
               <div>กำลังแข่ง: {stats.live} คู่</div>
-              <div>รอแข่งขัน: {nextMatches.length} คู่</div>
+              <div>รอแข่งขัน: {nextQueue.total} คู่</div>
             </div>
           </div>
         </div>

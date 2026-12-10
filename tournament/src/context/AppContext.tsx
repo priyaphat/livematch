@@ -1,12 +1,15 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { createInitialSystemState } from '../data/mockData';
-import { apiFetch, setApiActor } from '../services/api';
+import { ApiError, apiFetch, setApiActor } from '../services/api';
 import {
+  DirectorUmpire,
   Language,
   MatchRecord,
   PermissionKey,
+  PlayerRecord,
   SystemStatePayload,
   ThemeMode,
+  Tournament,
   UserRole,
 } from '../types/tournament';
 
@@ -40,6 +43,7 @@ interface AppContextValue {
   state: SystemStatePayload;
   loading: boolean;
   error: string | null;
+  authStatus: 'checking' | 'authenticated' | 'reconnecting' | 'unauthenticated';
   sseConnected: boolean;
   theme: ThemeMode;
   toggleTheme: () => void;
@@ -69,6 +73,15 @@ interface AppContextValue {
   requestConfirm: (opts: ConfirmOptions) => void;
   closeConfirm: () => void;
   applyOptimisticMatch: (match: MatchRecord) => void;
+  replaceTournamentMatches: (tournamentId: string, divisionId: string, format: string, matches: MatchRecord[]) => void;
+  upsertTournament: (tournament: Tournament) => void;
+  patchTournament: (id: string, patch: Partial<Tournament>) => void;
+  removeTournament: (id: string) => void;
+  upsertPlayer: (player: PlayerRecord) => void;
+  patchPlayer: (id: string, patch: Partial<PlayerRecord>) => void;
+  upsertUmpire: (umpire: DirectorUmpire) => void;
+  patchUmpire: (id: string, patch: Partial<DirectorUmpire>) => void;
+  setCoinBalance: (balance: number) => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -77,6 +90,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [state, setState] = useState<SystemStatePayload>(() => createInitialSystemState());
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [authStatus, setAuthStatus] = useState<'checking' | 'authenticated' | 'reconnecting' | 'unauthenticated'>('checking');
   const [sseConnected, setSseConnected] = useState<boolean>(false);
 
   const [theme, setTheme] = useState<ThemeMode>(() => {
@@ -174,6 +188,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [confirmState, setConfirmState] = useState<ConfirmOptions | null>(null);
 
   const bcRef = useRef<BroadcastChannel | null>(null);
+  const refreshPromiseRef = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -197,21 +212,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const refreshState = useCallback(async () => {
-    try {
-      setError(null);
-      if (portalMode === 'public_live' || portalMode === 'public_register' || portalMode === 'public_director' || portalMode === 'public_status') {
+    if (refreshPromiseRef.current) return refreshPromiseRef.current;
+    const operation = (async () => {
+      try {
+        setError(null);
+        if (portalMode === 'public_live' || portalMode === 'public_register' || portalMode === 'public_director' || portalMode === 'public_status') {
+          setLoading(false);
+          return;
+        }
+        if (portalMode === 'tournament_system') {
+          try {
+            await apiFetch('/api/auth/tournament/me');
+          } catch (firstError) {
+            if (!(firstError instanceof ApiError) || firstError.status !== 401) throw firstError;
+            await new Promise((resolve) => window.setTimeout(resolve, 250));
+            try {
+              await apiFetch('/api/auth/tournament/me');
+            } catch (secondError) {
+              if (secondError instanceof ApiError && secondError.status === 401) {
+                setAuthStatus('unauthenticated');
+              }
+              throw secondError;
+            }
+          }
+        }
+        const data = await apiFetch<SystemStatePayload>(portalMode === 'director_portal' ? '/api/director/bootstrap' : '/api/state');
+        setState(data);
+        setApiActor(data.activeUserRole, data.activeUserName);
+        setAuthStatus('authenticated');
+      } catch (err) {
+        const definitiveLogout = err instanceof ApiError && err.status === 401;
+        if (!definitiveLogout) setAuthStatus('reconnecting');
+        setError(err instanceof Error ? err.message : 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์');
+      } finally {
         setLoading(false);
-        return;
       }
-      const data = await apiFetch<SystemStatePayload>(
-        portalMode === 'director_portal' ? '/api/director/bootstrap' : '/api/state'
-      );
-      setState(data);
-      setApiActor(data.activeUserRole, data.activeUserName);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์');
+    })();
+    refreshPromiseRef.current = operation;
+    try {
+      await operation;
     } finally {
-      setLoading(false);
+      refreshPromiseRef.current = null;
     }
   }, [portalMode]);
 
@@ -265,11 +306,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // ignore
       }
     });
-    evtSource.addEventListener('draw_published', () => {
-      void refreshState();
+    const patchEntityEvent = (collection: 'players' | 'umpires' | 'tournaments') => (e: Event) => {
+      try {
+        const payload = JSON.parse((e as MessageEvent).data) as { entity?: PlayerRecord | DirectorUmpire | Tournament };
+        const entity = payload.entity;
+        if (!entity?.id) return;
+        setState((prev) => {
+          const current = prev[collection] as Array<{ id: string }>;
+          const next = current.some((item) => item.id === entity.id)
+            ? current.map((item) => item.id === entity.id ? entity : item)
+            : [entity, ...current];
+          return { ...prev, [collection]: next } as SystemStatePayload;
+        });
+      } catch {
+        // ignore malformed frame
+      }
+    };
+    evtSource.addEventListener('entry_update', patchEntityEvent('players'));
+    evtSource.addEventListener('payment_update', patchEntityEvent('players'));
+    evtSource.addEventListener('official_update', patchEntityEvent('umpires'));
+    evtSource.addEventListener('tournament_update', patchEntityEvent('tournaments'));
+    evtSource.addEventListener('summary_update', (e) => {
+      try {
+        const payload = JSON.parse((e as MessageEvent).data) as { coinBalance?: number };
+        if (typeof payload.coinBalance === 'number') {
+          setState((prev) => ({ ...prev, coinBalance: payload.coinBalance! }));
+        }
+      } catch {
+        // ignore malformed frame
+      }
     });
-    evtSource.addEventListener('draw_lock_changed', () => {
-      void refreshState();
+    evtSource.addEventListener('draw_published', (e) => {
+      try {
+        const payload = JSON.parse((e as MessageEvent).data) as { matches?: MatchRecord[] };
+        if (!payload.matches?.length) return;
+        setState((prev) => {
+          const incoming = new Map(payload.matches!.map((match) => [match.id, match]));
+          const existing = prev.matches.map((match) => incoming.get(match.id) || match);
+          const known = new Set(existing.map((match) => match.id));
+          return { ...prev, matches: [...existing, ...payload.matches!.filter((match) => !known.has(match.id))] };
+        });
+      } catch {
+        // ignore malformed frame; explicit manual reload remains available
+      }
+    });
+    evtSource.addEventListener('draw_lock_changed', (e) => {
+      try {
+        const payload = JSON.parse((e as MessageEvent).data) as { divisionId?: string; locked?: boolean };
+        if (!payload.divisionId || typeof payload.locked !== 'boolean') return;
+        setState((prev) => ({
+          ...prev,
+          matches: prev.matches.map((match) => match.divisionId === payload.divisionId && !['live', 'finished', 'walkover', 'retired'].includes(match.status)
+            ? { ...match, locked: payload.locked! }
+            : match),
+        }));
+      } catch {
+        // ignore malformed frame
+      }
     });
     evtSource.onerror = () => {
       setSseConnected(false);
@@ -314,9 +407,84 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const applyOptimisticMatch = useCallback((match: MatchRecord) => {
     setState((prev) => ({
       ...prev,
-      matches: prev.matches.map((m) => (m.id === match.id ? match : m)),
+      matches: prev.matches.some((m) => m.id === match.id)
+        ? prev.matches.map((m) => (m.id === match.id ? match : m))
+        : [...prev.matches, match],
     }));
     bcRef.current?.postMessage({ type: 'match_update', match });
+  }, []);
+
+  const replaceTournamentMatches = useCallback((tournamentId: string, divisionId: string, format: string, matches: MatchRecord[]) => {
+    setState((prev) => ({
+      ...prev,
+      matches: [
+        ...prev.matches.filter((match) => !(match.tournamentId === tournamentId && match.divisionId === divisionId && (!format || match.format === format))),
+        ...matches,
+      ],
+    }));
+  }, []);
+
+  const upsertTournament = useCallback((tournament: Tournament) => {
+    setState((prev) => ({
+      ...prev,
+      tournaments: prev.tournaments.some((item) => item.id === tournament.id)
+        ? prev.tournaments.map((item) => (item.id === tournament.id ? tournament : item))
+        : [tournament, ...prev.tournaments],
+    }));
+  }, []);
+
+  const patchTournament = useCallback((id: string, patch: Partial<Tournament>) => {
+    setState((prev) => ({
+      ...prev,
+      tournaments: prev.tournaments.map((item) => item.id === id ? { ...item, ...patch } : item),
+    }));
+  }, []);
+
+  const removeTournament = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      tournaments: prev.tournaments.filter((item) => item.id !== id),
+      players: prev.players.filter((item) => item.tournamentId !== id),
+      umpires: prev.umpires.filter((item) => item.tournamentId !== id),
+      matches: prev.matches.filter((item) => item.tournamentId !== id),
+      drawRevisions: prev.drawRevisions.filter((item) => item.tournamentId !== id),
+    }));
+  }, []);
+
+  const upsertPlayer = useCallback((player: PlayerRecord) => {
+    setState((prev) => ({
+      ...prev,
+      players: prev.players.some((item) => item.id === player.id)
+        ? prev.players.map((item) => item.id === player.id ? player : item)
+        : [player, ...prev.players],
+    }));
+  }, []);
+
+  const patchPlayer = useCallback((id: string, patch: Partial<PlayerRecord>) => {
+    setState((prev) => ({
+      ...prev,
+      players: prev.players.map((item) => item.id === id ? { ...item, ...patch } : item),
+    }));
+  }, []);
+
+  const upsertUmpire = useCallback((umpire: DirectorUmpire) => {
+    setState((prev) => ({
+      ...prev,
+      umpires: prev.umpires.some((item) => item.id === umpire.id)
+        ? prev.umpires.map((item) => item.id === umpire.id ? umpire : item)
+        : [umpire, ...prev.umpires],
+    }));
+  }, []);
+
+  const patchUmpire = useCallback((id: string, patch: Partial<DirectorUmpire>) => {
+    setState((prev) => ({
+      ...prev,
+      umpires: prev.umpires.map((item) => item.id === id ? { ...item, ...patch } : item),
+    }));
+  }, []);
+
+  const setCoinBalance = useCallback((balance: number) => {
+    setState((prev) => ({ ...prev, coinBalance: balance }));
   }, []);
 
   const requestConfirm = useCallback((opts: ConfirmOptions) => {
@@ -333,6 +501,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         state,
         loading,
         error,
+        authStatus,
         sseConnected,
         theme,
         toggleTheme,
@@ -362,6 +531,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         requestConfirm,
         closeConfirm,
         applyOptimisticMatch,
+        replaceTournamentMatches,
+        upsertTournament,
+        patchTournament,
+        removeTournament,
+        upsertPlayer,
+        patchPlayer,
+        upsertUmpire,
+        patchUmpire,
+        setCoinBalance,
       }}
     >
       {children}

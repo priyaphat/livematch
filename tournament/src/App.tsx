@@ -201,6 +201,7 @@ const MainWorkspace: React.FC = () => {
     notify,
     loading,
     error,
+    authStatus,
     refreshState,
   } = useApp();
 
@@ -241,7 +242,7 @@ const MainWorkspace: React.FC = () => {
     }
   };
 
-  if (portalMode === 'tournament_system' && !loading && error) {
+  if (portalMode === 'tournament_system' && !loading && authStatus === 'unauthenticated') {
     return <TournamentLogin onSuccess={refreshState} onDirector={() => setPortalMode('director_portal')} />;
   }
 
@@ -259,6 +260,13 @@ const MainWorkspace: React.FC = () => {
       </div>
     );
   }
+
+  const reconnectBanner = authStatus === 'reconnecting' && error ? (
+    <div className="fixed inset-x-0 top-0 z-[100] bg-amber-500 px-4 py-2 text-center text-xs font-bold text-[#142642] shadow-md">
+      การเชื่อมต่อสะดุด กำลังรักษาหน้าเดิมไว้ — {error}
+      <button type="button" onClick={() => void refreshState()} className="ml-3 underline">ลองใหม่</button>
+    </div>
+  ) : null;
 
   // Standalone Public Online Registration Page
   if (portalMode === 'public_register') {
@@ -306,6 +314,7 @@ const MainWorkspace: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F7F6F2] dark:bg-[#0B121C] text-[#141D2B] dark:text-[#F3F5F8] transition-colors">
+      {reconnectBanner}
       {/* Top Application Bar */}
       <header className="sticky top-0 z-40 h-14 bg-white/95 dark:bg-[#131E2E]/95 backdrop-blur-md border-b border-[#E2DFD5] dark:border-[#25354C] px-2.5 sm:px-5 lg:px-7 xl:px-8 no-print">
         <div className="relative w-full h-full flex items-center justify-between gap-1.5 sm:gap-4">

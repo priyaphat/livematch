@@ -44,7 +44,7 @@ const REJECT_SLIP_PRESETS = [
 ];
 
 export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ tournament }) => {
-  const { state, refreshState, hasPermission, notify } = useApp();
+  const { state, hasPermission, notify } = useApp();
 
   const [subTab, setSubTab] = useState<SubTab>('players');
 
@@ -86,6 +86,8 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
   const [paymentPage, setPaymentPage] = useState(1);
   const [paymentPageSize, setPaymentPageSize] = useState(8);
   const [paymentRefreshTick, setPaymentRefreshTick] = useState(0);
+  const [playerRefreshTick, setPlayerRefreshTick] = useState(0);
+  const [directorRefreshTick, setDirectorRefreshTick] = useState(0);
   const [listedPlayers, setListedPlayers] = useState<PlayerRecord[]>([]);
   const [listedPlayerTotal, setListedPlayerTotal] = useState(0);
   const [listedDirectors, setListedDirectors] = useState<DirectorUmpire[]>([]);
@@ -195,21 +197,21 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
     const params = new URLSearchParams({ kind: 'players', tournamentId: tournament.id, page: String(playerPage), pageSize: String(playerPageSize), search: playerSearch, status: playerStatusFilter, source: playerSourceFilter });
     void apiFetch<{items: PlayerRecord[]; counts: Record<string, number>; pagination: {page: number; total: number}}>(`/api/registrations?${params}`, { signal: controller.signal }).then((data) => { setListedPlayers(data.items); setListedPlayerTotal(data.pagination.total); setPlayerCounts(data.counts || {}); if (data.pagination.page !== playerPage) setPlayerPage(data.pagination.page); }).catch((error) => { if (!(error instanceof DOMException && error.name === 'AbortError')) notify('error', error instanceof Error ? error.message : 'โหลดใบสมัครไม่สำเร็จ'); });
     return () => controller.abort();
-  }, [tournament.id, playerPage, playerPageSize, playerSearch, playerStatusFilter, playerSourceFilter, state.players, notify]);
+  }, [tournament.id, playerPage, playerPageSize, playerSearch, playerStatusFilter, playerSourceFilter, playerRefreshTick, notify]);
 
   useEffect(() => {
     const controller = new AbortController();
     const params = new URLSearchParams({ kind: 'directors', tournamentId: tournament.id, page: String(directorPage), pageSize: String(directorPageSize), search: directorSearch, status: directorStatusFilter });
     void apiFetch<{items: DirectorUmpire[]; counts: Record<string, number>; pagination: {page: number; total: number}}>(`/api/registrations?${params}`, { signal: controller.signal }).then((data) => { setListedDirectors(data.items); setListedDirectorTotal(data.pagination.total); setDirectorCounts(data.counts || {}); if (data.pagination.page !== directorPage) setDirectorPage(data.pagination.page); }).catch((error) => { if (!(error instanceof DOMException && error.name === 'AbortError')) notify('error', error instanceof Error ? error.message : 'โหลดใบสมัครกรรมการไม่สำเร็จ'); });
     return () => controller.abort();
-  }, [tournament.id, directorPage, directorPageSize, directorSearch, directorStatusFilter, state.umpires, notify]);
+  }, [tournament.id, directorPage, directorPageSize, directorSearch, directorStatusFilter, directorRefreshTick, notify]);
 
   useEffect(() => {
     const controller = new AbortController();
     const params = new URLSearchParams({ kind: 'payments', tournamentId: tournament.id, page: String(paymentPage), pageSize: String(paymentPageSize), search: paymentSearch, payment: paymentFilter });
     void apiFetch<{items: PlayerRecord[]; counts: Record<string, number>; pagination: {page: number; total: number}}>(`/api/registrations?${params}`, { signal: controller.signal }).then((data) => { setListedPayments(data.items); setListedPaymentTotal(data.pagination.total); setPaymentCounts(data.counts || {}); if (data.pagination.page !== paymentPage) setPaymentPage(data.pagination.page); }).catch((error) => { if (!(error instanceof DOMException && error.name === 'AbortError')) notify('error', error instanceof Error ? error.message : 'โหลดรายการชำระเงินไม่สำเร็จ'); });
     return () => controller.abort();
-  }, [tournament.id, paymentPage, paymentPageSize, paymentSearch, paymentFilter, paymentRefreshTick, state.players, notify]);
+  }, [tournament.id, paymentPage, paymentPageSize, paymentSearch, paymentFilter, paymentRefreshTick, notify]);
 
   useEffect(() => {
     if (subTab !== 'payments') return undefined;
@@ -246,7 +248,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
         method: 'POST',
         body: JSON.stringify({ decision, reason, divisionId }),
       });
-      await refreshState();
+      setPlayerRefreshTick((value) => value + 1);
       notify(
         decision === 'approved' ? 'success' : 'warning',
         decision === 'approved'
@@ -270,7 +272,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
         method: 'POST',
         body: JSON.stringify({ ids: selectedPlayerIds, action: 'approve' }),
       });
-      await refreshState();
+      setPlayerRefreshTick((value) => value + 1);
       const succeeded = response.results.filter((result) => result.success).length;
       const failed = response.results.length - succeeded;
       notify(failed > 0 ? 'warning' : 'success', `ผ่านการประเมิน ${succeeded} รายการ${failed > 0 ? ` · ไม่สำเร็จ ${failed} รายการ` : ''}`);
@@ -293,7 +295,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
         method: 'POST',
         body: JSON.stringify({ decision, reason }),
       });
-      await refreshState();
+      setDirectorRefreshTick((value) => value + 1);
       notify(
         decision === 'approved' ? 'success' : 'warning',
         decision === 'approved'
@@ -319,7 +321,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
           codeExpiresAt: `${tournament.endDate} 23:59`,
         }),
       });
-      await refreshState();
+      setDirectorRefreshTick((value) => value + 1);
       setShowDirectorApplyModal(false);
       setDirectorStatusFilter('pending');
       setDirForm({
@@ -366,7 +368,8 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
         method: 'POST',
         body: JSON.stringify({ decision, paidAmount, reason }),
       });
-      await refreshState();
+      setPaymentRefreshTick((value) => value + 1);
+      setPlayerRefreshTick((value) => value + 1);
       notify(
         decision === 'rejected' ? 'warning' : 'success',
         decision === 'approved'
@@ -405,7 +408,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
           slipTransferAmount: player.amountDue || 800,
         }),
       });
-      await refreshState();
+      setPaymentRefreshTick((value) => value + 1);
       setPaymentFilter('pending_verify');
       setActivePaymentPlayerId(player.id);
       notify('success', `แนบสลิปให้ ${player.registrationCode} เข้าคิวรอตรวจสอบแล้ว`);

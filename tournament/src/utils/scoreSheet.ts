@@ -59,7 +59,7 @@ export function buildScoreSheetRallies(
     if (event.type !== 'point_A' && event.type !== 'point_B') return;
     const winner = event.type === 'point_A' ? 'A' : 'B';
     const snapshot = event.undoSnapshot;
-    const serverTeam = snapshot?.servingTeam === 'B' ? 'B' : 'A';
+    const serverTeam = event.server?.team || (snapshot?.servingTeam === 'B' ? 'B' : 'A');
     const receiverTeam = serverTeam === 'A' ? 'B' : 'A';
     const serverScore = serverTeam === 'A'
       ? snapshot?.scoreA ?? Math.max(0, score.scoreA - (winner === 'A' ? 1 : 0))
@@ -73,9 +73,9 @@ export function buildScoreSheetRallies(
       scoreA: score.scoreA,
       scoreB: score.scoreB,
       serverTeam,
-      serverPlayerIndex: playerIndexAtBox(event, serverTeam, boxIndex, format),
+      serverPlayerIndex: event.server?.playerIndex ?? playerIndexAtBox(event, serverTeam, boxIndex, format),
       receiverTeam,
-      receiverPlayerIndex: playerIndexAtBox(event, receiverTeam, boxIndex, format),
+      receiverPlayerIndex: event.receiver?.playerIndex ?? playerIndexAtBox(event, receiverTeam, boxIndex, format),
       serviceSide: boxIndex === 0 ? 'ขวา' : 'ซ้าย',
     });
     ralliesBySet.set(setNumber, setRallies);

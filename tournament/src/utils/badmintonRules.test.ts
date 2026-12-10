@@ -47,7 +47,7 @@ describe('getMatchOutcomeByRules', () => {
     ).toBe('A');
   });
 
-  it('requires a deciding set for a 1-1 knockout result', () => {
+  it('returns draw for a 1-1 knockout result so the umpire can choose draw or a deciding set', () => {
     expect(
       getMatchOutcomeByRules(
         [
@@ -57,7 +57,7 @@ describe('getMatchOutcomeByRules', () => {
         twoSetRules,
         'QF'
       )
-    ).toBeNull();
+    ).toBe('draw');
   });
 
   it('returns the knockout winner after the deciding set', () => {

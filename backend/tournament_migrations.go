@@ -170,6 +170,21 @@ func (a *app) migrateTournament(ctx context.Context) error {
 			channel text not null, recipient text not null, template_key text not null, payload jsonb not null default '{}'::jsonb,
 			status text not null default 'pending', attempts integer not null default 0, idempotency_key text not null unique, next_attempt_at timestamptz not null default now(), created_at timestamptz not null default now()
 		);
+		create table if not exists tournament_idempotency (
+			admin_id text not null references admin_users(id) on delete cascade,
+			actor_id text not null,
+			scope text not null,
+			idempotency_key text not null,
+			request_hash text not null,
+			status text not null default 'processing',
+			status_code integer,
+			content_type text not null default 'application/json',
+			response_body bytea,
+			created_at timestamptz not null default now(),
+			updated_at timestamptz not null default now(),
+			primary key(admin_id,actor_id,scope,idempotency_key)
+		);
+		create index if not exists idx_tournament_idempotency_expiry on tournament_idempotency(updated_at);
 		create table if not exists tournament_audit_logs (
 			id bigserial primary key, admin_id text not null references admin_users(id) on delete cascade, tournament_id text references tournaments(id) on delete cascade,
 			actor_type text not null, actor_id text not null, actor_name text not null, action text not null, target_type text not null, target_id text not null,

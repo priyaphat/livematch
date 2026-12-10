@@ -186,6 +186,11 @@ func (a *app) handleAuthRoutes(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && action == "tournament/director/events":
 		a.tournamentEvents(w, r)
 	case strings.HasPrefix(action, "tournament/director/matches/"):
+		if a.withTournamentIdempotency(w, r, func(captured http.ResponseWriter, request *http.Request) {
+			a.tournamentMatchRoutes(captured, request, strings.TrimPrefix(action, "tournament/director/"))
+		}) {
+			return
+		}
 		a.tournamentMatchRoutes(w, r, strings.TrimPrefix(action, "tournament/director/"))
 	case r.Method == http.MethodPost && action == "pos/logout":
 		a.handlePOSLogout(w, r)

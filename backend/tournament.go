@@ -213,10 +213,18 @@ func (a *app) handleTournamentDirectorBootstrap(w http.ResponseWriter, r *http.R
 		return
 	}
 	allTournaments, _ := a.tournamentSummaries(r.Context(), p.AdminID)
+	resolvedMatches := make([]map[string]any, 0, len(matches))
 	assignedTournamentIDs := map[string]bool{}
 	for _, match := range matches {
+		resolved := tournamentMatchParticipantsResolved(match)
+		match["participantsResolved"] = resolved
+		if !resolved || match["isBye"] == true {
+			continue
+		}
+		resolvedMatches = append(resolvedMatches, match)
 		assignedTournamentIDs[stringValue(match["tournamentId"], "")] = true
 	}
+	matches = resolvedMatches
 	tournaments := make([]map[string]any, 0)
 	for _, tournament := range allTournaments {
 		if assignedTournamentIDs[stringValue(tournament["id"], "")] {
@@ -370,6 +378,15 @@ func (a *app) tournamentPricing(ctx context.Context) (int, int) {
 }
 
 func (a *app) handleTournamentRoutes(w http.ResponseWriter, r *http.Request) {
+	if a.withTournamentIdempotency(w, r, func(captured http.ResponseWriter, request *http.Request) {
+		a.handleTournamentRoutesWithoutIdempotency(captured, request)
+	}) {
+		return
+	}
+	a.handleTournamentRoutesWithoutIdempotency(w, r)
+}
+
+func (a *app) handleTournamentRoutesWithoutIdempotency(w http.ResponseWriter, r *http.Request) {
 	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/tournament/"), "/")
 	if path == "bootstrap" && r.Method == http.MethodGet {
 		a.tournamentBootstrap(w, r)
@@ -423,6 +440,10 @@ func (a *app) handleTournamentRoutes(w http.ResponseWriter, r *http.Request) {
 	}
 	if path == "registrations" && r.Method == http.MethodGet {
 		a.tournamentRegistrationList(w, r)
+		return
+	}
+	if path == "matches/next" && r.Method == http.MethodGet {
+		a.tournamentNextMatches(w, r)
 		return
 	}
 	if strings.HasPrefix(path, "umpires") {
@@ -491,6 +512,81 @@ func (a *app) tournamentBootstrap(w http.ResponseWriter, r *http.Request) {
 	free, price := a.tournamentPricing(r.Context())
 	items, _ := a.tournamentSummaries(r.Context(), p.AdminID)
 	writeJSON(w, 200, map[string]any{"user": p, "permissions": p.Permissions, "coinBalance": p.Coins, "pricing": map[string]int{"freeParticipants": free, "coinPerParticipant": price}, "tournaments": items})
+}
+
+func tournamentMatchParticipantsResolved(match map[string]any) bool {
+	if match == nil || match["isBye"] == true {
+		return false
+	}
+	for _, side := range []string{"A", "B"} {
+		id := strings.TrimSpace(stringValue(match["team"+side+"Id"], ""))
+		name := strings.TrimSpace(stringValue(match["team"+side+"Name"], ""))
+		lowerID, lowerName := strings.ToLower(id), strings.ToLower(name)
+		if id == "" || strings.HasPrefix(lowerID, "tbd-") || strings.HasPrefix(lowerID, "bye-") ||
+			name == "" || strings.Contains(lowerName, "รอผู้ชนะ") || strings.Contains(lowerName, "รอผล") || strings.EqualFold(name, "BYE") {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *app) tournamentNextMatches(w http.ResponseWriter, r *http.Request) {
+	p, ok := a.requireTournamentPrincipal(w, r, "")
+	if !ok {
+		return
+	}
+	tournamentID := strings.TrimSpace(r.URL.Query().Get("tournamentId"))
+	if tournamentID == "" {
+		writeJSON(w, 400, map[string]string{"error": "tournamentId จำเป็น"})
+		return
+	}
+	divisionID := strings.TrimSpace(r.URL.Query().Get("divisionId"))
+	format := strings.TrimSpace(r.URL.Query().Get("format"))
+	page, pageSize := registrationListPage(r.URL.Query().Get("page"), r.URL.Query().Get("pageSize"))
+	if pageSize > 50 {
+		pageSize = 50
+	}
+	base := ` from tournament_matches where admin_id=$1 and tournament_id=$2
+		and status in ('scheduled','calling')
+		and ($3='' or division_id=$3)
+		and ($4='' or payload->>'format'=$4)
+		and coalesce((payload->>'isBye')::boolean,false)=false
+		and coalesce(payload->>'teamAId','')<>'' and coalesce(payload->>'teamBId','')<>''
+		and lower(payload->>'teamAId') not like 'tbd-%' and lower(payload->>'teamBId') not like 'tbd-%'
+		and lower(coalesce(payload->>'teamAName','')) not like '%รอผู้ชนะ%'
+		and lower(coalesce(payload->>'teamBName','')) not like '%รอผู้ชนะ%'`
+	var total int
+	if err := a.db.QueryRowContext(r.Context(), `select count(*)`+base, p.AdminID, tournamentID, divisionID, format).Scan(&total); err != nil {
+		writeJSON(w, 500, map[string]string{"error": "โหลดคิวถัดไปไม่สำเร็จ"})
+		return
+	}
+	totalPages := 0
+	if total > 0 {
+		totalPages = (total + pageSize - 1) / pageSize
+		if page > totalPages {
+			page = totalPages
+		}
+	}
+	rows, err := a.db.QueryContext(r.Context(), `select id,payload||jsonb_build_object('version',version,'participantsResolved',true)`+base+`
+		order by nullif(payload->>'scheduledDate','') nulls last,nullif(payload->>'scheduledTime','') nulls last,created_at,id limit $5 offset $6`, p.AdminID, tournamentID, divisionID, format, pageSize, max(0, (page-1)*pageSize))
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": "โหลดคิวถัดไปไม่สำเร็จ"})
+		return
+	}
+	defer rows.Close()
+	items := []map[string]any{}
+	for rows.Next() {
+		var id string
+		var raw []byte
+		if rows.Scan(&id, &raw) != nil {
+			continue
+		}
+		item := map[string]any{}
+		_ = json.Unmarshal(raw, &item)
+		item["id"] = id
+		items = append(items, item)
+	}
+	writeJSON(w, 200, map[string]any{"items": items, "page": page, "pageSize": pageSize, "total": total, "totalPages": totalPages})
 }
 
 func tournamentDashboardPage(queryPage, queryPageSize string) (int, int) {
@@ -1160,6 +1256,7 @@ func (a *app) tournamentItemRoutes(w http.ResponseWriter, r *http.Request, path 
 		}
 		out["version"] = version + 1
 		a.tournamentAudit(r.Context(), p, id, "UPDATE_TOURNAMENT", "tournament", id, stringValue(patch["_auditReason"], ""), nil)
+		a.emitTournamentRealtimeEvent(r.Context(), p.AdminID, id, "", "tournament_update", map[string]any{"entity": out})
 		writeJSON(w, 200, out)
 		return
 	}
@@ -1317,6 +1414,9 @@ func (a *app) tournamentLegacyState(w http.ResponseWriter, r *http.Request) {
 		matchQuery = `select id,payload||jsonb_build_object('version',version) from tournament_matches where admin_id=$1 and payload->>'umpireId'='` + strings.ReplaceAll(p.ActorID, "'", "") + `' order by created_at`
 	}
 	matches, _ := a.tournamentPayloadRows(r.Context(), matchQuery, p.AdminID)
+	for _, match := range matches {
+		match["participantsResolved"] = tournamentMatchParticipantsResolved(match)
+	}
 	draws, _ := a.tournamentPayloadRows(r.Context(), `select id::text,snapshot from tournament_draw_revisions where admin_id=$1 order by created_at`, p.AdminID)
 	staff, _ := a.tournamentStaffItems(r.Context(), p.AdminID)
 	incidents, _ := a.tournamentIncidentItems(r.Context(), p.AdminID)
@@ -1996,7 +2096,9 @@ func (a *app) tournamentEntryRoutes(w http.ResponseWriter, r *http.Request, path
 			return
 		}
 		a.tournamentAudit(r.Context(), p, tournamentID, "PROMOTE_WAITING_ENTRY", "entry", id, "", map[string]any{"divisionId": divisionID, "format": format})
-		writeJSON(w, 200, map[string]any{"status": "active", "waitingList": false})
+		entity, _ := a.tournamentEntryEntity(r.Context(), p.AdminID, id)
+		a.emitTournamentRealtimeEvent(r.Context(), p.AdminID, tournamentID, id, "entry_update", map[string]any{"entity": entity})
+		writeJSON(w, 200, map[string]any{"status": "active", "waitingList": false, "entity": entity})
 		return
 	}
 	if len(parts) == 3 && r.Method == http.MethodPost && parts[2] == "upload-slip" {
@@ -2174,7 +2276,9 @@ func (a *app) tournamentEntryRoutes(w http.ResponseWriter, r *http.Request, path
 			return
 		}
 		a.tournamentAudit(r.Context(), p, tid, strings.ToUpper(strings.ReplaceAll(parts[2], "-", "_")), "entry", id, stringValue(b["reason"], ""), nil)
-		writeJSON(w, 200, map[string]string{"status": "ok"})
+		entity, _ := a.tournamentEntryEntity(r.Context(), p.AdminID, id)
+		a.emitTournamentRealtimeEvent(r.Context(), p.AdminID, tid, id, "payment_update", map[string]any{"entity": entity})
+		writeJSON(w, 200, map[string]any{"status": "ok", "entity": entity})
 		return
 	}
 	if len(parts) == 2 {
@@ -2222,7 +2326,13 @@ func (a *app) tournamentEntryRoutes(w http.ResponseWriter, r *http.Request, path
 						p.AdminID, id, index+1, stringValue(member["firstName"], ""), stringValue(member["lastName"], ""), stringValue(member["nickname"], ""), stringValue(member["phone"], ""), normalizeEmail(stringValue(member["email"], "")), stringValue(member["club"], ""), stringValue(member["province"], ""), memberRaw)
 				}
 			}
-			writeJSON(w, 200, map[string]string{"status": "ok"})
+			entity, _ := a.tournamentEntryEntity(r.Context(), p.AdminID, id)
+			eventType := "entry_update"
+			if strings.TrimSpace(stringValue(patch["paymentStatus"], "")) != "" {
+				eventType = "payment_update"
+			}
+			a.emitTournamentRealtimeEvent(r.Context(), p.AdminID, stringValue(entity["tournamentId"], ""), id, eventType, map[string]any{"entity": entity})
+			writeJSON(w, 200, map[string]any{"status": "ok", "entity": entity})
 			return
 		}
 		if r.Method == http.MethodDelete {
@@ -2244,7 +2354,9 @@ func (a *app) tournamentEntryRoutes(w http.ResponseWriter, r *http.Request, path
 				writeJSON(w, 500, map[string]string{"error": err.Error()})
 				return
 			}
-			writeJSON(w, 200, map[string]any{"status": "withdrawn"})
+			entity, _ := a.tournamentEntryEntity(r.Context(), p.AdminID, id)
+			a.emitTournamentRealtimeEvent(r.Context(), p.AdminID, tid, id, "entry_update", map[string]any{"entity": entity})
+			writeJSON(w, 200, map[string]any{"status": "withdrawn", "entity": entity})
 			return
 		}
 	}
@@ -2966,6 +3078,24 @@ func (a *app) patchTournamentPayload(ctx context.Context, table, id, adminID str
 	return err
 }
 
+func (a *app) tournamentEntryEntity(ctx context.Context, adminID, id string) (map[string]any, error) {
+	var raw []byte
+	err := a.db.QueryRowContext(ctx, `select payload||jsonb_build_object(
+		'documentStatus',document_status,'paymentStatus',payment_status,'waitingList',waiting_list,
+		'waitingPosition',waiting_position,'withdrawn',withdrawn_at is not null,
+		'amountPaid',amount_paid_satang::numeric/100,
+		'amountDue',greatest(amount_due_satang-amount_paid_satang,0)::numeric/100
+	) from tournament_entries where id=$1 and admin_id=$2`, id, adminID).Scan(&raw)
+	if err != nil {
+		return nil, err
+	}
+	item := map[string]any{}
+	_ = json.Unmarshal(raw, &item)
+	item["id"] = id
+	a.attachTournamentSlipURLs(ctx, adminID, []map[string]any{item})
+	return item, nil
+}
+
 func (a *app) tournamentOfficialRoutes(w http.ResponseWriter, r *http.Request, path string) {
 	p, ok := a.requireTournamentPrincipal(w, r, "assignUmpire")
 	if !ok {
@@ -3001,6 +3131,13 @@ func (a *app) tournamentOfficialRoutes(w http.ResponseWriter, r *http.Request, p
 			return
 		}
 		b["loginCode"], b["loginCode12"] = login, login
+		safeOfficial := map[string]any{}
+		for key, value := range b {
+			if key != "loginCode" && key != "loginCode12" {
+				safeOfficial[key] = value
+			}
+		}
+		a.emitTournamentRealtimeEvent(r.Context(), p.AdminID, tid, "", "official_update", map[string]any{"entity": safeOfficial})
 		writeJSON(w, 201, b)
 		return
 	}
@@ -3107,7 +3244,9 @@ func (a *app) tournamentOfficialRoutes(w http.ResponseWriter, r *http.Request, p
 				_, _ = a.db.ExecContext(r.Context(), `update tournament_director_sessions set revoked_at=coalesce(revoked_at,now()) where official_id=$1`, parts[1])
 			}
 			a.tournamentAudit(r.Context(), p, tournamentID, "UPDATE_OFFICIAL", "official", parts[1], "", map[string]any{"fields": changedFields})
-			writeJSON(w, 200, map[string]string{"status": "ok"})
+			item["id"] = parts[1]
+			a.emitTournamentRealtimeEvent(r.Context(), p.AdminID, tournamentID, "", "official_update", map[string]any{"entity": item})
+			writeJSON(w, 200, map[string]any{"status": "ok", "entity": item})
 			return
 		}
 		if len(parts) == 3 && parts[2] == "regenerate-code" && r.Method == http.MethodPost {
@@ -3168,6 +3307,10 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 			candidate[key] = value
 		}
 		courtID, umpireID, scheduledTime := stringValue(candidate["courtId"], ""), stringValue(candidate["umpireId"], ""), stringValue(candidate["scheduledTime"], "")
+		if umpireID != "" && !tournamentMatchParticipantsResolved(candidate) {
+			writeJSON(w, 409, map[string]string{"error": "คู่แข่งขันยังรอผู้ชนะจากรอบก่อนหน้า จึงยังมอบหมายกรรมการไม่ได้", "code": "match_participants_unresolved"})
+			return
+		}
 		if courtID != "" && scheduledTime != "" {
 			var conflict bool
 			_ = a.db.QueryRowContext(r.Context(), `select exists(select 1 from tournament_matches where admin_id=$1 and id<>$2 and tournament_id=$3 and payload->>'courtId'=$4 and payload->>'scheduledTime'=$5 and status not in ('finished','walkover','retired','disqualified'))`, p.AdminID, parts[1], stringValue(candidate["tournamentId"], ""), courtID, scheduledTime).Scan(&conflict)
@@ -3194,6 +3337,7 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 		var match map[string]any
 		_ = json.Unmarshal(raw, &match)
 		match["id"], match["version"] = parts[1], version
+		match["participantsResolved"] = tournamentMatchParticipantsResolved(match)
 		_, _ = a.db.ExecContext(r.Context(), `update tournament_matches set court_id=nullif($3,''),official_id=nullif($4,''),status=coalesce(nullif($5,''),status) where id=$1 and admin_id=$2`, parts[1], p.AdminID, stringValue(match["courtId"], ""), stringValue(match["umpireId"], ""), stringValue(match["status"], ""))
 		tx, _ := a.db.BeginTx(r.Context(), nil)
 		if tx != nil {
@@ -3261,10 +3405,6 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 			outcome := tournamentMatchWinnerFromSets(state)
 			if outcome == "" {
 				writeJSON(w, 409, map[string]string{"error": "คะแนนยังไม่ครบตามกติกา", "code": "match_not_finished"})
-				return
-			}
-			if outcome == "draw" && !tournamentMatchAllowsDraw(state) {
-				writeJSON(w, 409, map[string]string{"error": "รอบแพ้คัดออกต้องมีผู้ชนะ กรุณาเพิ่มเซตตัดสิน", "code": "draw_not_allowed"})
 				return
 			}
 			state["winner"], state["locked"] = outcome, true
@@ -3390,6 +3530,36 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 			writeJSON(w, 409, map[string]string{"error": "คะแนนยังไม่ครบตามกติกา ไม่สามารถจบเซตได้", "code": "set_not_finished"})
 			return
 		}
+		bestOf := 3
+		if rules, ok := state["scoringRules"].(map[string]any); ok {
+			bestOf = intValueForTournament(rules["bestOfSets"], bestOf)
+		}
+		if bestOf == 2 && current == 2 {
+			winsA, winsB := 0, 0
+			for index, rawSet := range sets {
+				if index > current-1 {
+					break
+				}
+				item, _ := rawSet.(map[string]any)
+				winner := strings.ToUpper(stringValue(item["winner"], ""))
+				if index == current-1 {
+					winner = tournamentSetWinner(intValueForTournament(item["scoreA"], 0), intValueForTournament(item["scoreB"], 0), state)
+				}
+				if winner == "A" {
+					winsA++
+				}
+				if winner == "B" {
+					winsB++
+				}
+			}
+			if winsA == winsB {
+				decision := strings.ToLower(strings.TrimSpace(stringValue(b.Payload["tieDecision"], "")))
+				if decision != "deciding_set" && decision != "draw" {
+					writeJSON(w, 409, map[string]string{"error": "ผลสองเซตเสมอ กรุณาเลือกแข่งเซตตัดสินหรือจบผลเสมอ", "code": "tie_decision_required"})
+					return
+				}
+			}
+		}
 	}
 	if b.Type == "end_match" {
 		status := stringValue(b.Payload["status"], "finished")
@@ -3397,10 +3567,6 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 			winner := tournamentMatchWinnerFromSets(state)
 			if winner == "" {
 				writeJSON(w, 409, map[string]string{"error": "ยังไม่มีทีมชนะครบตามจำนวนเซต", "code": "match_not_finished"})
-				return
-			}
-			if winner == "draw" && !tournamentMatchAllowsDraw(state) {
-				writeJSON(w, 409, map[string]string{"error": "รอบแพ้คัดออกต้องมีผู้ชนะ กรุณาแข่งขันเซตตัดสิน", "code": "draw_not_allowed"})
 				return
 			}
 			requested := strings.ToLower(stringValue(b.Payload["winner"], winner))
@@ -3603,6 +3769,38 @@ func applyTournamentScoreEvent(m map[string]any, event string, payload map[strin
 			"setNumber": currentSet, "type": kind, "scoreSnapshot": fmt.Sprintf("%d - %d", intOf(set["scoreA"], 0), intOf(set["scoreB"], 0)),
 			"actor": actor, "detail": detail, "undoSnapshot": snapshot,
 		}
+		if kind == "point_A" || kind == "point_B" || kind == "point" {
+			winner := strings.TrimPrefix(kind, "point_")
+			if winner != "A" && winner != "B" {
+				winner = strings.ToUpper(stringValue(payload["team"], "A"))
+			}
+			servingTeam := strings.ToUpper(stringValue(m["servingTeam"], "A"))
+			if servingTeam != "B" {
+				servingTeam = "A"
+			}
+			receiverTeam := "B"
+			if servingTeam == "B" {
+				receiverTeam = "A"
+			}
+			positions := tournamentCourtPositions(m)
+			serverScore := intOf(set["scoreA"], 0)
+			if servingTeam == "B" {
+				serverScore = intOf(set["scoreB"], 0)
+			}
+			box := serverScore % 2
+			serverIndex, receiverIndex := 0, 0
+			if tournamentTeamPlayerCount(m, servingTeam) > 1 {
+				serverIndex = positions[servingTeam][box]
+			}
+			if tournamentTeamPlayerCount(m, receiverTeam) > 1 {
+				receiverIndex = positions[receiverTeam][box]
+			}
+			item["rallyWinner"] = winner
+			item["courtStateBefore"] = snapshot
+			item["courtStateAfter"] = map[string]any{"scoreA": intOf(set["scoreA"], 0), "scoreB": intOf(set["scoreB"], 0), "servingTeam": servingTeam, "servingPlayerIndex": serverIndex, "courtPositions": m["courtPositions"]}
+			item["server"] = map[string]any{"team": servingTeam, "playerIndex": serverIndex}
+			item["receiver"] = map[string]any{"team": receiverTeam, "playerIndex": receiverIndex}
+		}
 		timeline = append([]any{item}, timeline...)
 	}
 
@@ -3780,16 +3978,24 @@ func applyTournamentScoreEvent(m map[string]any, event string, payload map[strin
 			set["winner"], set["completed"] = winner, true
 			m["sets"] = sets
 			outcome := tournamentMatchWinnerFromSets(m)
-			if outcome == "" || (outcome == "draw" && !tournamentMatchAllowsDraw(m)) {
+			tieDecision := strings.ToLower(strings.TrimSpace(stringValue(payload["tieDecision"], "")))
+			continueTie := outcome == "draw" && tieDecision == "deciding_set"
+			if outcome == "" || continueTie {
 				sets = append(sets, map[string]any{"setNumber": len(sets) + 1, "scoreA": 0, "scoreB": 0})
 				m["currentSet"], m["servingTeam"], m["servingPlayerIndex"] = len(sets), winner, 0
 				m["courtPositions"], m["endsSwapped"] = map[string]any{"A": []any{0, 1}, "B": []any{0, 1}}, true
 				m["sets"] = sets
+			} else if outcome == "draw" && tieDecision == "draw" {
+				endedAt := time.Now().In(time.FixedZone("Asia/Bangkok", 7*60*60)).Format(time.RFC3339)
+				m["status"], m["winner"], m["locked"] = "finished", "draw", true
+				m["actualEnd"], m["umpireConfirmedAt"] = endedAt, endedAt
 			} else {
 				m["status"] = "awaiting_confirmation"
 			}
 			detail := "จบเซต ผู้ชนะทีม " + winner
-			if stringValue(m["status"], "") != "awaiting_confirmation" {
+			if stringValue(m["status"], "") == "finished" && stringValue(m["winner"], "") == "draw" {
+				detail += " · จบแมตช์ด้วยผลเสมอ 1–1"
+			} else if stringValue(m["status"], "") != "awaiting_confirmation" {
 				detail += " · เริ่มเซตถัดไป · " + tournamentServeTimelineDetail(m)
 			}
 			appendTimeline(event, detail)
@@ -4029,9 +4235,7 @@ func tournamentMatchWinnerFromSets(match map[string]any) string {
 	return "draw"
 }
 
-func tournamentMatchAllowsDraw(match map[string]any) bool {
-	return strings.EqualFold(stringValue(match["stage"], ""), "group")
-}
+func tournamentMatchAllowsDraw(_ map[string]any) bool { return true }
 
 func publicTournamentPlayerAge(birthDate string, eventDate time.Time) int {
 	birthDate = strings.TrimSpace(birthDate)

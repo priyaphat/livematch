@@ -55,6 +55,7 @@ import {
   restoreSnapshotForUndo,
 } from '../../utils/badmintonRules';
 import { buildTeamLogoMap, EmptyStateCard, StatusIndicator, TeamLogoBadge } from '../common/UIPrimitives';
+import { hasResolvedMatchParticipants } from '../../utils/tournamentMatch';
 
 interface UmpireAthleteIdentity {
   name: string;
@@ -189,6 +190,8 @@ export const DirectorPortal: React.FC = () => {
   const [loginLoading, setLoginLoading] = useState(false);
   const [authedUmpire, setAuthedUmpire] = useState<DirectorUmpire | null>(null);
   const [checkingSession, setCheckingSession] = useState(true);
+  const [sessionTransientError, setSessionTransientError] = useState(false);
+  const [sessionCheckNonce, setSessionCheckNonce] = useState(0);
 
   // Assigned list filters
   const [dateFilter, setDateFilter] = useState(() =>
@@ -273,14 +276,37 @@ export const DirectorPortal: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    apiFetch<{ umpire: DirectorUmpire }>('/api/director/me')
+    let cancelled = false;
+    setSessionTransientError(false);
+    const check = () => apiFetch<{ umpire: DirectorUmpire }>('/api/director/me');
+    check()
       .then(async ({ umpire }) => {
+        if (cancelled) return;
         setAuthedUmpire(umpire);
         await refreshState();
       })
-      .catch(() => setAuthedUmpire(null))
-      .finally(() => setCheckingSession(false));
-  }, [refreshState]);
+      .catch(async (error) => {
+        if (cancelled) return;
+        if (error instanceof ApiError && error.status === 401) {
+          await new Promise((resolve) => window.setTimeout(resolve, 250));
+          try {
+            const { umpire } = await check();
+            if (!cancelled) {
+              setAuthedUmpire(umpire);
+              await refreshState();
+            }
+            return;
+          } catch (retryError) {
+            if (retryError instanceof ApiError && retryError.status === 401 && !cancelled) setAuthedUmpire(null);
+            else if (!cancelled) setSessionTransientError(true);
+          }
+        } else {
+          setSessionTransientError(true);
+        }
+      })
+      .finally(() => { if (!cancelled) setCheckingSession(false); });
+    return () => { cancelled = true; };
+  }, [refreshState, sessionCheckNonce]);
 
   useEffect(() => {
     if (!authedUmpire) return;
@@ -366,6 +392,7 @@ export const DirectorPortal: React.FC = () => {
     if (!authedUmpire) return [];
     return state.matches.filter((m) => {
       if (m.umpireId !== authedUmpire.id) return false;
+      if (!hasResolvedMatchParticipants(m)) return false;
       // คู่ที่ยังไม่ได้กำหนดวันต้องแสดงให้กรรมการเห็นเสมอ ไม่ควรนำวันเริ่มรายการ
       // มาแทน เพราะจะทำให้งานที่เพิ่งมอบหมายหายไปจากตัวกรอง "วันนี้"
       if (dateFilter && m.scheduledDate && m.scheduledDate !== dateFilter) return false;
@@ -390,7 +417,7 @@ export const DirectorPortal: React.FC = () => {
   }, [authedUmpire, state.matches, state.tournaments, statusFilter, dateFilter]);
 
   const activeMatch = useMemo(
-    () => state.matches.find((m) => m.id === activeMatchId) || null,
+    () => state.matches.find((m) => m.id === activeMatchId && hasResolvedMatchParticipants(m)) || null,
     [state.matches, activeMatchId]
   );
 
@@ -528,7 +555,7 @@ export const DirectorPortal: React.FC = () => {
       const shouldAdvanceSet =
         bestOfSets === 2
           ? completedSetCount < 2 ||
-            (completedSetCount === 2 && optWinsA === optWinsB && optimistic.stage !== 'group')
+            (completedSetCount === 2 && optWinsA === optWinsB && payload?.tieDecision === 'deciding_set')
           : bestOfSets === 3
           ? optWinsA < 2 && optWinsB < 2
           : false;
@@ -636,6 +663,19 @@ export const DirectorPortal: React.FC = () => {
   // =====================================================================
   if (checkingSession) {
     return <div className="min-h-[100dvh] flex items-center justify-center bg-[#F7F6F2] dark:bg-[#0B121C] text-sm font-semibold">กำลังตรวจสอบ session กรรมการ...</div>;
+  }
+
+  if (sessionTransientError && !authedUmpire) {
+    return (
+      <div className="min-h-[100dvh] grid place-items-center bg-[#F7F6F2] p-5 dark:bg-[#0B121C]">
+        <div className="w-full max-w-sm rounded-2xl border border-amber-300 bg-white p-5 text-center shadow-lg dark:border-amber-700 dark:bg-[#131E2E]">
+          <WifiOff className="mx-auto h-8 w-8 text-amber-600" />
+          <h1 className="mt-3 text-base font-bold">เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ชั่วคราว</h1>
+          <p className="mt-1 text-xs text-[#667085] dark:text-[#9AA8BC]">ระบบยังไม่ล้าง session กรรมการ และจะไม่พาไปหน้า Login จนกว่าจะยืนยันว่า session หมดอายุจริง</p>
+          <button type="button" onClick={() => { setCheckingSession(true); setSessionCheckNonce((value) => value + 1); }} className="mt-4 min-h-11 w-full rounded-xl bg-[#156143] font-bold text-white">ลองเชื่อมต่อใหม่</button>
+        </div>
+      </div>
+    );
   }
 
   if (!authedUmpire) {
@@ -774,7 +814,7 @@ export const DirectorPortal: React.FC = () => {
       'ไม่ระบุสนาม';
     const divName = tourney?.divisions.find((d) => d.id === activeMatch.divisionId)?.nameTh || '';
     const bestOfSets = tourney?.scoringRules.bestOfSets || 3;
-    const effectiveSetLimit = bestOfSets === 2 && activeMatch.stage !== 'group' ? 3 : bestOfSets;
+    const effectiveSetLimit = Math.max(bestOfSets, activeMatch.sets.length);
     const completedSets = activeMatch.sets.filter((set) => Boolean(set.winner));
     const normalOutcome: 'A' | 'B' | 'draw' | '' =
       getMatchOutcomeByRules(activeMatch.sets, tourney?.scoringRules, activeMatch.stage) || '';
@@ -1564,15 +1604,31 @@ export const DirectorPortal: React.FC = () => {
           const projWinsA = winsA + (projectedWinner === 'A' && !activeSet.winner ? 1 : 0);
           const projWinsB = winsB + (projectedWinner === 'B' && !activeSet.winner ? 1 : 0);
           const projectedCompletedSets = completedSets.length + (projectedWinner && !activeSet.winner ? 1 : 0);
+          const isTwoSetTie = bestOfSets === 2 && projectedCompletedSets === 2 && projWinsA === projWinsB;
           const willAdvanceSet =
             bestOfSets === 2
-              ? projectedCompletedSets < 2 ||
-                (projectedCompletedSets === 2 &&
-                  projWinsA === projWinsB &&
-                  activeMatch.stage !== 'group')
+              ? projectedCompletedSets < 2
               : bestOfSets === 3
               ? projWinsA < 2 && projWinsB < 2
               : false;
+          const submitEndSet = async (tieDecision?: 'deciding_set' | 'draw') => {
+            if (endSetSubmitting) return;
+            setEndSetSubmitting(true);
+            try {
+              const saved = await dispatchMatchEvent(activeMatch, 'end_set', tieDecision ? { tieDecision } : undefined);
+              if (!saved) return;
+              setShowEndSetModal(false);
+              notify('success', tieDecision === 'deciding_set'
+                ? `บันทึกเซตที่ ${activeMatch.currentSet} แล้ว เริ่มเซตตัดสิน`
+                : tieDecision === 'draw'
+                  ? 'จบและล็อกแมตช์ด้วยผลเสมอแล้ว'
+                  : willAdvanceSet
+                    ? `บันทึกเซตที่ ${activeMatch.currentSet} แล้ว เริ่มเซตที่ ${activeMatch.currentSet + 1}`
+                    : `บันทึกคะแนนเซตที่ ${activeMatch.currentSet} เรียบร้อย`);
+            } finally {
+              setEndSetSubmitting(false);
+            }
+          };
 
           return (
             <div
@@ -1653,7 +1709,9 @@ export const DirectorPortal: React.FC = () => {
                 )}
 
                 <p className="text-[11px] text-[#525C6B] dark:text-[#9AA8BC] leading-relaxed">
-                  {willAdvanceSet
+                  {isTwoSetTie
+                    ? 'ผลสองเซตเสมอ 1–1 เลือกแข่งเซตตัดสินต่อ หรือจบและล็อกแมตช์ด้วยผลเสมอได้ หากเป็นสาย Knockout จะยังไม่มีทีมผ่านเข้ารอบ'
+                    : willAdvanceSet
                     ? `เมื่อยืนยันแล้ว ระบบจะบันทึกผลเซตที่ ${activeMatch.currentSet} สลับแดนอัตโนมัติ เริ่มเซตที่ ${activeMatch.currentSet + 1} และเปิดให้เลือกฝ่าย/คนเสิร์ฟใหม่จนกว่าจะมีแต้มแรก`
                     : `บันทึกผลเซตที่ ${activeMatch.currentSet} แล้ว พร้อมสรุปผลแมตช์ กรุณากด “จบแมตช์ & ยืนยัน” เพื่อปิดและล็อกผลการแข่งขัน`}
                 </p>
@@ -1666,30 +1724,21 @@ export const DirectorPortal: React.FC = () => {
                   >
                     กลับไปแก้ไข
                   </button>
-                  <button
-                    type="button"
-                    disabled={!projectedWinner || endSetSubmitting}
-                    onClick={async () => {
-                      setEndSetSubmitting(true);
-                      try {
-                        const saved = await dispatchMatchEvent(activeMatch, 'end_set');
-                        if (!saved) return;
-                        setShowEndSetModal(false);
-                        notify(
-                          'success',
-                          willAdvanceSet
-                            ? `บันทึกเซตที่ ${activeMatch.currentSet} แล้ว เริ่มเซตที่ ${activeMatch.currentSet + 1}`
-                            : `บันทึกคะแนนเซตที่ ${activeMatch.currentSet} เรียบร้อย`
-                        );
-                      } finally {
-                        setEndSetSubmitting(false);
-                      }
-                    }}
-                    className="flex-1 min-h-[46px] rounded-xl bg-[#142642] hover:bg-[#1E355C] text-white font-bold inline-flex items-center justify-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-45"
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>{endSetSubmitting ? 'กำลังบันทึก...' : `ยืนยันจบเซตที่ ${activeMatch.currentSet}`}</span>
-                  </button>
+                  {isTwoSetTie ? (
+                    <div className="flex flex-[2] gap-2">
+                      <button type="button" disabled={!projectedWinner || endSetSubmitting} onClick={() => void submitEndSet('draw')} className="flex-1 min-h-[46px] rounded-xl border border-[#156143] text-[#156143] dark:text-[#4ADE80] font-bold disabled:opacity-45">
+                        {endSetSubmitting ? 'กำลังบันทึก...' : 'จบผลเสมอ'}
+                      </button>
+                      <button type="button" disabled={!projectedWinner || endSetSubmitting} onClick={() => void submitEndSet('deciding_set')} className="flex-1 min-h-[46px] rounded-xl bg-[#142642] text-white font-bold disabled:opacity-45">
+                        {endSetSubmitting ? 'กำลังบันทึก...' : 'แข่งเซตที่ 3 ต่อ'}
+                      </button>
+                    </div>
+                  ) : (
+                    <button type="button" disabled={!projectedWinner || endSetSubmitting} onClick={() => void submitEndSet()} className="flex-1 min-h-[46px] rounded-xl bg-[#142642] hover:bg-[#1E355C] text-white font-bold inline-flex items-center justify-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-45">
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>{endSetSubmitting ? 'กำลังบันทึก...' : `ยืนยันจบเซตที่ ${activeMatch.currentSet}`}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

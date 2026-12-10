@@ -44,3 +44,35 @@ The browser implementation preserves the selected split-screen direction: indoor
 ## Final result
 
 final result: passed
+
+---
+
+# Tournament Workflow & Score Sheet QA (2026-12-10)
+
+## Evidence
+
+- Source score-sheet reference: `C:\Users\OTAMOS\Pictures\Screenshots\Screenshot 2026-12-09 225316.png`
+- Browser implementation: local Docker Tournament at `http://localhost:5181`
+- Tested authenticated tournament: `วิทเนอร์ ออฟ กราว`
+- Desktop state: staff session, Tournament Home, Draw steps 1 and 7
+
+## Verified views
+
+- Next Up Queue displays server-paged results, division and singles/doubles filters, page-size selector, total count and navigation.
+- Draw workflow keeps unresolved future matches out of the announcer queue and exposes the print/share step only after a draw exists.
+- Score-sheet structure matches the supplied reference: A1/A2/B1/B2 rows for doubles, A1/B1 for singles, initial S/R with zero, rally columns, shaded B side and final set score.
+- Rally cells use the stored timeline server, receiver and winner state; legacy quick-score matches are explicitly summarized instead of inventing rally history.
+- Generated score sheets use A4 landscape, avoid splitting a set table across pages and keep each match sheet page-bounded.
+- Browsers that block print pop-ups now fall back to the same generated print document in the current tab instead of silently failing.
+
+## Findings and fixes
+
+- P0: none.
+- P1: pop-up-only printing failed in embedded/PWA browsers; fixed with same-tab fallback.
+- P2: none remaining.
+- Responsive manual-pairing controls use stacked selects on narrow screens and a multi-column first-round grid on desktop/tablet.
+- TypeScript, Vitest, Go tests, production/PWA build and Docker smoke test pass.
+
+## Final result
+
+final result: passed

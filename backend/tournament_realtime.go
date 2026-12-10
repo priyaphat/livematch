@@ -132,6 +132,17 @@ func insertTournamentRealtimeEventTx(ctx context.Context, tx *sql.Tx, adminID, t
 	return err
 }
 
+func (a *app) emitTournamentRealtimeEvent(ctx context.Context, adminID, tournamentID, matchID, eventType string, payload any) {
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+	if insertTournamentRealtimeEventTx(ctx, tx, adminID, tournamentID, matchID, eventType, payload) == nil {
+		_ = tx.Commit()
+	}
+}
+
 func tournamentLastEventID(r *http.Request) int64 {
 	raw := strings.TrimSpace(r.Header.Get("Last-Event-ID"))
 	if raw == "" {
@@ -231,7 +242,9 @@ func (a *app) serveTournamentRealtime(w http.ResponseWriter, r *http.Request, su
 							continue
 						}
 					}
-					writeTournamentSSEEvent(w, flusher, tournamentEventForSubscription(event, sub))
+					if !sub.public || event.Type == "match_update" {
+						writeTournamentSSEEvent(w, flusher, tournamentEventForSubscription(event, sub))
+					}
 				}
 			}
 			rows.Close()
@@ -253,7 +266,9 @@ func (a *app) serveTournamentRealtime(w http.ResponseWriter, r *http.Request, su
 			if !ok {
 				return
 			}
-			writeTournamentSSEEvent(w, flusher, tournamentEventForSubscription(event, sub))
+			if !sub.public || event.Type == "match_update" {
+				writeTournamentSSEEvent(w, flusher, tournamentEventForSubscription(event, sub))
+			}
 		}
 	}
 }

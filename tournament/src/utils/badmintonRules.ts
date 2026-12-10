@@ -301,7 +301,7 @@ export type MatchOutcome = 'A' | 'B' | 'draw';
 export function getMatchOutcomeByRules(
   sets: Array<{ scoreA: number; scoreB: number; winner?: 'A' | 'B' }>,
   rules: ScoringRules | undefined,
-  stage: string
+  _stage: string
 ): MatchOutcome | null {
   const winners = sets
     .map((set) => set.winner || getSetWinnerByRules(set.scoreA, set.scoreB, rules))
@@ -312,7 +312,7 @@ export function getMatchOutcomeByRules(
 
   if (bestOfSets === 2) {
     if (winners.length < 2) return null;
-    if (winsA === winsB) return stage.toLowerCase() === 'group' ? 'draw' : null;
+    if (winsA === winsB) return 'draw';
     return winsA > winsB ? 'A' : 'B';
   }
 
