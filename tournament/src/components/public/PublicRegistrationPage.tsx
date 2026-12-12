@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarClock,
   Camera,
@@ -20,6 +20,8 @@ import {
   formatThaiDateTimeRange,
   getDivisionFormat,
   getRegistrationWindowStatus,
+  limitTournamentTeamName,
+  TOURNAMENT_TEAM_NAME_MAX,
 } from '../../utils/registration';
 import {
   formatUploadBytes,
@@ -30,6 +32,11 @@ import {
 } from '../../utils/imageUpload';
 import { EmptyStateCard, QRCodeMatrix } from '../common/UIPrimitives';
 import { AthleteRegistrationFields } from '../common/AthleteRegistrationFields';
+import { TeamNameInput } from '../common/TeamNameInput';
+import {
+  clearRegistrationDraft, clearRegistrationDraftFields, readRegistrationDraft, readRegistrationDraftImages,
+  writeRegistrationDraft, writeRegistrationDraftImages,
+} from '../../utils/registrationDraft';
 
 export const PublicRegistrationPage: React.FC = () => {
   const {
@@ -74,6 +81,8 @@ export const PublicRegistrationPage: React.FC = () => {
     () => (tournament?.divisions || []).filter((d) => d.enabled),
     [tournament]
   );
+  const draftScope = linkToken || tournament?.id || '';
+  const [restoredScope, setRestoredScope] = useState('');
 
   const [divisionId, setDivisionId] = useState<string>(() => enabledDivisions[0]?.id || '');
   const selectedDivision = useMemo(
@@ -83,10 +92,10 @@ export const PublicRegistrationPage: React.FC = () => {
     [enabledDivisions, divisionId, tournament]
   );
   useEffect(() => {
-    if (selectedDivision && selectedDivision.id !== divisionId) {
+    if (restoredScope === draftScope && selectedDivision && selectedDivision.id !== divisionId) {
       setDivisionId(selectedDivision.id);
     }
-  }, [divisionId, selectedDivision]);
+  }, [divisionId, selectedDivision, draftScope, restoredScope]);
   const effectiveFormat = getDivisionFormat(selectedDivision);
   const selectedAvailability = selectedDivision
     ? tournament?.registrationAvailability?.[`${selectedDivision.id}|${effectiveFormat}`]
@@ -142,6 +151,111 @@ export const PublicRegistrationPage: React.FC = () => {
   });
 
   const [createdPlayer, setCreatedPlayer] = useState<PlayerRecord | null>(null);
+  const initialForm = useRef(form);
+  const [imageScope, setImageScope] = useState('');
+  const [draftStatus, setDraftStatus] = useState('');
+  const [imageDraftStatus, setImageDraftStatus] = useState('');
+  const draftImageFailure = useRef('');
+  const imageWrites = useRef<Promise<void>>(Promise.resolve());
+  const draftGeneration = useRef(0);
+  const draftClosed = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!draftScope) return;
+    let active = true;
+    const generation = ++draftGeneration.current;
+    draftClosed.current = false;
+    setImageScope('');
+    setImageDraftStatus('');
+    draftImageFailure.current = '';
+    try {
+      const draft = readRegistrationDraft(draftScope);
+      const initial = initialForm.current;
+      const data = Object.fromEntries(Object.entries(initial).map(([field, value]) => {
+        const stored = draft?.fields[field];
+        return [field, typeof value === 'string' && typeof stored === 'string' &&
+          !['photoUrl', 'partnerPhotoUrl', 'teamLogoUrl'].includes(field) ? stored : value];
+      })) as typeof form;
+      data.teamName = limitTournamentTeamName(data.teamName);
+      setForm(data);
+      setDivisionId(draft?.divisionId || '');
+      setDraftStatus(draft ? 'กู้ร่างจากแท็บนี้แล้ว · กรุณาตรวจสอบข้อมูลและยืนยันความยินยอมอีกครั้ง' : '');
+    } catch {
+      setForm(initialForm.current);
+      setDraftStatus('กู้ร่างใบสมัครไม่ได้ กรุณากรอกข้อมูลใหม่');
+    }
+    setRestoredScope(draftScope);
+    void imageWrites.current.then(() => readRegistrationDraftImages(draftScope)).then((images) => {
+      if (!active || draftClosed.current || draftGeneration.current !== generation || !images) return;
+      setForm((current) => ({
+        ...current,
+        teamLogoUrl: current.teamLogoUrl || images.teamLogoUrl || '',
+        photoUrl: current.photoUrl || images.photoUrl || '',
+        partnerPhotoUrl: current.partnerPhotoUrl || images.partnerPhotoUrl || '',
+      }));
+    }).catch(() => {
+      if (!active || draftClosed.current) return;
+      draftImageFailure.current = 'กู้รูปจากร่างไม่ได้ กรุณาเลือกรูปใหม่';
+      setImageDraftStatus(draftImageFailure.current);
+    }).finally(() => {
+      if (active) setImageScope(draftScope);
+    });
+    return () => { active = false; };
+  }, [draftScope]);
+
+  useLayoutEffect(() => {
+    if (!draftScope || restoredScope !== draftScope || draftClosed.current || step !== 'form') return;
+    const { photoUrl, partnerPhotoUrl, teamLogoUrl, pdpaConsent, partnerPdpaConsent, partnerHealthConsent, ...fields } = form;
+    const dirty = Object.entries(fields).some(([key, value]) => value !== initialForm.current[key as keyof typeof form]);
+    try {
+      if (!dirty && !photoUrl && !partnerPhotoUrl && !teamLogoUrl && (!divisionId || divisionId === enabledDivisions[0]?.id)) {
+        clearRegistrationDraftFields(draftScope);
+        return;
+      }
+      writeRegistrationDraft(draftScope, divisionId, fields);
+      setDraftStatus('บันทึกร่างในแท็บนี้แล้ว');
+    } catch {
+      setDraftStatus('บันทึกร่างไม่ได้ เบราว์เซอร์ไม่อนุญาตให้เก็บข้อมูลในแท็บนี้');
+    }
+  }, [draftScope, restoredScope, enabledDivisions, divisionId, form, step]);
+
+  useEffect(() => {
+    if (!draftScope || imageScope !== draftScope || draftClosed.current || step !== 'form') return;
+    const images = { teamLogoUrl: form.teamLogoUrl, photoUrl: form.photoUrl, partnerPhotoUrl: form.partnerPhotoUrl };
+    const generation = draftGeneration.current;
+    if (Object.values(images).some(Boolean)) {
+      draftImageFailure.current = '';
+      setImageDraftStatus('กำลังบันทึกร่างรูปภาพ…');
+    }
+    let active = true;
+    imageWrites.current = imageWrites.current.then(async () => {
+      if (draftGeneration.current !== generation || draftClosed.current) return;
+      await writeRegistrationDraftImages(draftScope, images);
+      if (active) setImageDraftStatus(draftImageFailure.current);
+    }).catch(() => {
+      if (active) setImageDraftStatus('เก็บรูปในร่างไม่ได้ หากรีเฟรชอาจต้องเลือกรูปใหม่');
+    });
+    return () => { active = false; };
+  }, [draftScope, imageScope, form.teamLogoUrl, form.photoUrl, form.partnerPhotoUrl, step]);
+
+  function clearDraft(resetForm: boolean) {
+    draftGeneration.current += 1;
+    draftClosed.current = true;
+    if (resetForm) {
+      setForm(initialForm.current);
+      setDivisionId(enabledDivisions[0]?.id || '');
+      setDraftStatus('');
+      setImageDraftStatus('');
+      draftImageFailure.current = '';
+    }
+    // Remove the session key immediately; a pending encrypted write cannot
+    // make the draft readable again after a successful submission.
+    const pendingClear = clearRegistrationDraft(draftScope);
+    imageWrites.current = Promise.allSettled([imageWrites.current, pendingClear]).then(() => {});
+    if (resetForm) {
+      void imageWrites.current.then(() => { draftClosed.current = false; });
+    }
+  }
 
   if (!tournament && publicLoading) {
     return <div className="mx-auto max-w-xl p-6 text-center text-sm">กำลังตรวจสอบรายการแข่งขัน…</div>;
@@ -233,7 +347,7 @@ export const PublicRegistrationPage: React.FC = () => {
         method: 'POST',
         body: JSON.stringify({
           tournamentId: tournament.id,
-          teamName: defaultTeamName,
+          teamName: limitTournamentTeamName(defaultTeamName),
           teamLogoUrl: form.teamLogoUrl || undefined,
           firstName: form.firstName.trim(),
           lastName: form.lastName.trim(),
@@ -291,9 +405,10 @@ export const PublicRegistrationPage: React.FC = () => {
           noShow: false,
         }),
       });
-      await refreshState();
+      clearDraft(false);
       setCreatedPlayer(created);
       setStep('done');
+      await refreshState();
       notify('success', 'ส่งใบสมัครสำเร็จ กรุณารออนุมัติก่อนชำระเงิน');
     } catch (err) {
       if (err instanceof ApiError && err.data.code === 'invalid_division' && linkToken) {
@@ -441,10 +556,14 @@ export const PublicRegistrationPage: React.FC = () => {
 
               <div className="grid grid-cols-1 gap-2.5">
                 <div>
-                  <label className="block font-semibold mb-1">ชื่อทีม / คู่แข่ง</label>
-                  <input
+                  <label htmlFor="public-registration-team-name" className="mb-1 flex justify-between gap-2 font-semibold">
+                    <span>ชื่อทีม / คู่แข่ง</span>
+                    <small>{Array.from(form.teamName).length}/{TOURNAMENT_TEAM_NAME_MAX} ตัวอักษร</small>
+                  </label>
+                  <TeamNameInput
+                    id="public-registration-team-name"
                     value={form.teamName}
-                    onChange={(e) => setForm({ ...form, teamName: e.target.value })}
+                    onValueChange={(teamName) => setForm((previous) => ({ ...previous, teamName }))}
                     placeholder={
                       effectiveFormat === 'doubles'
                         ? 'เช่น แพร่พิราบขาว 1'
@@ -716,6 +835,14 @@ export const PublicRegistrationPage: React.FC = () => {
               </span>
             </label>}
 
+            {(draftStatus || imageDraftStatus) && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span role="status">{imageDraftStatus || draftStatus}</span>
+                <button type="button" disabled={submitting} className="underline" onClick={() => {
+                  if (window.confirm('ล้างร่างใบสมัครในแท็บนี้หรือไม่?')) clearDraft(true);
+                }}>ล้างร่าง</button>
+              </div>
+            )}
             <p className="text-xs text-[#525C6B] dark:text-[#9AA8BC]">
               รูปทั้งหมดหลังบีบอัด {formatUploadBytes(totalImageBytes)} / 10 MB
             </p>

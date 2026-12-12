@@ -44,7 +44,7 @@ func TestTournamentRegistrationSummaryPostgres(t *testing.T) {
 	_, err = tx.ExecContext(t.Context(), `
 		create temp table tournament_entries(
 			id text, admin_id text, tournament_id text, division_id text, team_name text, registration_code text,
-			format text, source text, document_status text, payment_status text, waiting_list bool default false,
+			format text, source text, document_status text, payment_status text, waiting_list bool default false, group_name text, seed int,
 			waiting_position int, checked_in bool default false, checked_in_at timestamptz, withdrawn_at timestamptz, amount_paid_satang int default 0,
 			amount_due_satang int default 10000, payload jsonb, created_at timestamptz default now());
 		create temp table tournament_files(id text,admin_id text,tournament_id text,kind text,staged bool);

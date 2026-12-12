@@ -418,6 +418,7 @@ export interface SetScore {
 }
 
 export interface MatchTimelineEvent {
+  removedUndoTarget?: boolean;
   id: string;
   timestamp: string;
   setNumber: number;
@@ -458,6 +459,7 @@ export interface MatchTimelineEvent {
     servingTeam: 'A' | 'B';
     servingPlayerIndex: 0 | 1;
     courtPositions: { A: [0 | 1, 0 | 1]; B: [0 | 1, 0 | 1] };
+    endsSwapped?: boolean;
     manualServerSwaps: Record<string, { A: boolean; B: boolean }>;
   };
 }

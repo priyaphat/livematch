@@ -196,6 +196,15 @@ func (a *app) migrateTournament(ctx context.Context) error {
 		create index if not exists idx_tournament_audit on tournament_audit_logs(admin_id,tournament_id,created_at desc);
 		alter table tournament_audit_logs add column if not exists client_ip inet;
 		update tournament_officials set payload=payload-'loginCode12'-'loginCode' where payload ? 'loginCode12' or payload ? 'loginCode';
+		update tournament_entries set team_name=left(btrim(team_name),30),
+			payload=jsonb_set(payload,'{teamName}',to_jsonb(left(btrim(team_name),30)),true),
+			version=version+1,updated_at=now()
+			where char_length(team_name)>30 or char_length(payload->>'teamName')>30;
+		update tournament_matches set payload=payload
+			|| case when char_length(payload->>'teamAName')>30 then jsonb_build_object('teamAName',left(btrim(payload->>'teamAName'),30)) else '{}'::jsonb end
+			|| case when char_length(payload->>'teamBName')>30 then jsonb_build_object('teamBName',left(btrim(payload->>'teamBName'),30)) else '{}'::jsonb end,
+			version=version+1,updated_at=now()
+			where char_length(payload->>'teamAName')>30 or char_length(payload->>'teamBName')>30;
 
 		insert into system_settings(key,value) values('tournamentFreeParticipants','20') on conflict(key) do nothing;
 		insert into system_settings(key,value) values('tournamentCoinPerParticipant','10') on conflict(key) do nothing;

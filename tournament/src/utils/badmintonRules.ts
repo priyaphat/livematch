@@ -1,4 +1,4 @@
-import { MatchRecord, ScoringRules } from '../types/tournament';
+import { MatchRecord, MatchTimelineEvent, ScoringRules } from '../types/tournament';
 
 export interface CourtPositions {
   A: [0 | 1, 0 | 1];
@@ -154,6 +154,7 @@ export function createSnapshotForUndo(match: MatchRecord) {
     servingTeam: match.servingTeam,
     servingPlayerIndex: match.servingPlayerIndex,
     courtPositions: pos,
+    endsSwapped: match.endsSwapped,
     manualServerSwaps: swaps,
   };
 }
@@ -177,6 +178,41 @@ export function restoreSnapshotForUndo(
         B: [...snapshot.courtPositions.B] as [0 | 1, 0 | 1],
       };
   match.manualServerSwaps = structuredClone(snapshot.manualServerSwaps);
+}
+
+export function getScoreUndoTarget(match: MatchRecord) {
+  if (match.locked || ['finished', 'walkover', 'retired', 'disqualified', 'not_required'].includes(match.status)) return null;
+  for (const [index, event] of (match.timeline || []).entries()) {
+    if ((event.setNumber || 1) !== match.currentSet) continue;
+    if (['start_match', 'end_set', 'end_match'].includes(event.type)) return null;
+    if (!['point_A', 'point_B', 'point', 'serve_change'].includes(event.type)) continue;
+    const snapshot = event.undoSnapshot ?? (event.courtStateBefore as MatchTimelineEvent['undoSnapshot']);
+    if (!snapshot || !Number.isFinite(snapshot.scoreA) || !Number.isFinite(snapshot.scoreB) ||
+        snapshot.scoreA < 0 || snapshot.scoreB < 0 ||
+        !['A', 'B'].includes(snapshot.servingTeam) ||
+        (match.format !== 'singles' && !snapshot.courtPositions)) return null;
+    return { index, event, snapshot };
+  }
+  return null;
+}
+
+export function applyScoreUndo(match: MatchRecord) {
+  const target = getScoreUndoTarget(match);
+  if (!target) return false;
+  const status = match.status;
+  const preceding = match.timeline.slice(0, target.index);
+  restoreSnapshotForUndo(match, {
+    ...target.snapshot,
+    status,
+    courtPositions: target.snapshot.courtPositions ?? { A: [0, 1], B: [0, 1] },
+    endsSwapped: target.snapshot.endsSwapped ?? match.endsSwapped,
+    manualServerSwaps: target.snapshot.manualServerSwaps ?? {},
+  });
+  if (typeof target.snapshot.endsSwapped === 'boolean') {
+    match.endsSwapped = preceding.reduce((swapped, event) => event.type === 'change_ends' ? !swapped : swapped, target.snapshot.endsSwapped);
+  }
+  match.timeline.splice(target.index, 1);
+  return true;
 }
 
 export function applyBadmintonPoint(match: MatchRecord, scoringTeam: 'A' | 'B') {

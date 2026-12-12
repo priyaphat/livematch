@@ -87,7 +87,7 @@ func (h *tournamentRealtimeHub) broadcast(event tournamentRealtimeEvent) {
 		if sub.registrationOnly && !tournamentRegistrationEventType(event.Type) {
 			continue
 		}
-		if sub.directorID != "" {
+		if sub.directorID != "" && event.Type != "draw_published" {
 			var payload map[string]any
 			_ = json.Unmarshal(event.Payload, &payload)
 			match, _ := payload["match"].(map[string]any)
@@ -150,7 +150,7 @@ func insertTournamentRealtimeEventTx(ctx context.Context, tx *sql.Tx, adminID, t
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `insert into tournament_realtime_events(admin_id,tournament_id,match_id,event_type,payload) values($1,$2,$3,$4,$5)`, adminID, tournamentID, matchID, eventType, raw)
+	_, err = tx.ExecContext(ctx, `insert into tournament_realtime_events(admin_id,tournament_id,match_id,event_type,payload) values($1,$2,$3,$4,$5)`, adminID, tournamentID, matchID, eventType, string(raw))
 	return err
 }
 
@@ -180,6 +180,10 @@ func writeTournamentSSEEvent(w http.ResponseWriter, flusher http.Flusher, event 
 }
 
 func tournamentEventForSubscription(event tournamentRealtimeEvent, sub *tournamentRealtimeSubscription) tournamentRealtimeEvent {
+	if event.Type == "draw_published" && (sub.public || sub.directorID != "") {
+		event.Payload = json.RawMessage(`{}`)
+		return event
+	}
 	if event.Type == "entry_update" || event.Type == "payment_update" {
 		var envelope map[string]any
 		if json.Unmarshal(event.Payload, &envelope) == nil {
@@ -267,7 +271,7 @@ func (a *app) serveTournamentRealtime(w http.ResponseWriter, r *http.Request, su
 			for rows.Next() {
 				var event tournamentRealtimeEvent
 				if rows.Scan(&event.ID, &event.AdminID, &event.TournamentID, &event.MatchID, &event.Type, &event.Payload) == nil {
-					if sub.directorID != "" {
+					if sub.directorID != "" && event.Type != "draw_published" {
 						var payload map[string]any
 						_ = json.Unmarshal(event.Payload, &payload)
 						match, _ := payload["match"].(map[string]any)
@@ -275,7 +279,7 @@ func (a *app) serveTournamentRealtime(w http.ResponseWriter, r *http.Request, su
 							continue
 						}
 					}
-					if !sub.public || event.Type == "match_update" {
+					if !sub.public || event.Type == "match_update" || event.Type == "draw_published" {
 						writeTournamentSSEEvent(w, flusher, tournamentEventForSubscription(event, sub))
 					}
 				}
@@ -299,7 +303,7 @@ func (a *app) serveTournamentRealtime(w http.ResponseWriter, r *http.Request, su
 			if !ok {
 				return
 			}
-			if !sub.public || event.Type == "match_update" {
+			if !sub.public || event.Type == "match_update" || event.Type == "draw_published" {
 				writeTournamentSSEEvent(w, flusher, tournamentEventForSubscription(event, sub))
 			}
 		}

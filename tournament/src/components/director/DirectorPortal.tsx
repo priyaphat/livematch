@@ -42,6 +42,7 @@ import {
 import { DirectorUmpire, MatchRecord } from '../../types/tournament';
 import {
   applyBadmintonPoint,
+  applyScoreUndo,
   applyManualServerPlayerSwap,
   applyManualTeamServeToggle,
   canConfigureDoublesServe,
@@ -52,7 +53,7 @@ import {
   getServeLogDetail,
   getSinglesCourtPresentation,
   getSetWinnerByRules,
-  restoreSnapshotForUndo,
+  getScoreUndoTarget,
 } from '../../utils/badmintonRules';
 import { buildTeamLogoMap, EmptyStateCard, StatusIndicator, TeamLogoBadge } from '../common/UIPrimitives';
 import { hasResolvedMatchParticipants } from '../../utils/tournamentMatch';
@@ -146,24 +147,23 @@ export const DirectorPortal: React.FC = () => {
   const { state, theme, toggleTheme, refreshState, applyOptimisticMatch, notify } = useApp();
   const teamLogos = useMemo(() => buildTeamLogoMap(state.players), [state.players]);
   const getTeamLogo = (teamId: string, teamName: string) =>
-    teamLogos[teamId] || teamLogos[teamName];
+    teamId ? teamLogos[teamId] : teamLogos[teamName];
 
   const getTeamAthletes = (teamId: string, teamName: string, fallbackNames: string[]) => {
-    const entry = state.players.find((player) => player.id === teamId || player.teamName === teamName);
+    const entry = state.players.find((player) => teamId ? player.id === teamId : player.teamName === teamName);
     if (entry?.members?.length) {
-      return entry.members.map((member) => ({
-        name: `${member.firstName} ${member.lastName}`.trim() || teamName,
+      return entry.members.map((member, index) => ({
+        name: fallbackNames[index] || `${member.firstName} ${member.lastName}`.trim() || teamName,
         photoUrl: member.photoUrl,
       }));
     }
     if (entry) {
       const athletes: UmpireAthleteIdentity[] = [{
-        name: `${entry.firstName} ${entry.lastName}`.trim() || fallbackNames[0] || teamName,
+        name: fallbackNames[0] || `${entry.firstName} ${entry.lastName}`.trim() || teamName,
         photoUrl: entry.photoUrl,
       }];
-      const partnerName = `${entry.partnerFirstName || ''} ${entry.partnerLastName || ''}`.trim()
-        || entry.partnerName
-        || fallbackNames[1];
+      const partnerName = fallbackNames[1] || `${entry.partnerFirstName || ''} ${entry.partnerLastName || ''}`.trim()
+        || entry.partnerName;
       if (partnerName) athletes.push({ name: partnerName, photoUrl: entry.partnerPhotoUrl });
       return athletes;
     }
@@ -319,8 +319,9 @@ export const DirectorPortal: React.FC = () => {
         // Ignore malformed frames and continue receiving the stream.
       }
     });
+    stream.addEventListener('draw_published', () => void refreshState());
     return () => stream.close();
-  }, [authedUmpire, applyOptimisticMatch]);
+  }, [authedUmpire, applyOptimisticMatch, refreshState]);
 
   const toggleFullscreen = async () => {
     try {
@@ -434,7 +435,7 @@ export const DirectorPortal: React.FC = () => {
     lastTapRef.current = now;
 
     const apiType = type;
-    const apiPayload: Record<string, unknown> | undefined = payload ? { ...payload } : undefined;
+    let apiPayload: Record<string, unknown> | undefined = payload ? { ...payload } : undefined;
 
     const eventId = `ev-${now}-${Math.random().toString(36).slice(2, 6)}`;
     const actorName = authedUmpire
@@ -470,22 +471,12 @@ export const DirectorPortal: React.FC = () => {
         ...optimistic.timeline,
       ];
     } else if (type === 'undo') {
-      const idx = optimistic.timeline.findIndex(
-        (ev) =>
-          ev.setNumber === optimistic.currentSet &&
-          (ev.type === 'point_A' || ev.type === 'point_B' || ev.type === 'serve_change')
-      );
-      if (idx >= 0) {
-        const targetEv = optimistic.timeline[idx];
-        if (targetEv.undoSnapshot) {
-          restoreSnapshotForUndo(optimistic, targetEv.undoSnapshot);
-        } else if (targetEv.type === 'point_A' && activeSet.scoreA > 0) {
-          activeSet.scoreA -= 1;
-        } else if (targetEv.type === 'point_B' && activeSet.scoreB > 0) {
-          activeSet.scoreB -= 1;
-        }
-        optimistic.timeline.splice(idx, 1);
+      const target = getScoreUndoTarget(optimistic);
+      if (!applyScoreUndo(optimistic)) {
+        notify('warning', 'ไม่มีข้อมูลแต้มก่อนหน้าในเซตนี้ที่ย้อนกลับได้');
+        return false;
       }
+      if (target?.event.id) apiPayload = { ...apiPayload, targetTimelineId: target.event.id };
     } else if (type === 'change_ends') {
       optimistic.endsSwapped = !optimistic.endsSwapped;
     } else if (type === 'shuttle_add') {
@@ -1281,7 +1272,8 @@ export const DirectorPortal: React.FC = () => {
             <div className={`grid grid-cols-12 gap-1 sm:gap-1.5 ${activeMatch.format === 'singles' ? 'sm:grid-cols-6' : 'sm:grid-cols-7'}`}>
               <button
                 type="button"
-                disabled={activeMatch.locked || (activeMatch.format !== 'singles' && !doublesServeSetupOpen)}
+                disabled={!getScoreUndoTarget(activeMatch)}
+                title={getScoreUndoTarget(activeMatch) ? 'ย้อนแต้มล่าสุดในเซตนี้' : 'ไม่มีข้อมูลแต้มในเซตนี้ที่ย้อนกลับได้'}
                 onClick={() =>
                   setPendingActionConfirm({
                     title: 'ยืนยันย้อนกลับ (Undo)?',

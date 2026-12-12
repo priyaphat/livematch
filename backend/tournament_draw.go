@@ -107,17 +107,32 @@ func (a *app) tournamentDrawPublishPreview(w http.ResponseWriter, r *http.Reques
 			}
 		}
 	}
-	_, currentFingerprint, _ := a.tournamentEligibleDrawTeams(r.Context(), p.AdminID, tournamentID, divisionID, drawFormat)
+	if err = lockTournamentDrawScope(r.Context(), tx, p.AdminID, tournamentID); err != nil {
+		writeJSON(w, 409, map[string]string{"error": "ไม่สามารถเปิดรายการแข่งขันเพื่อ Publish สายได้"})
+		return
+	}
+	currentTeams, currentFingerprint, err := tournamentEligibleDrawTeamsWith(r.Context(), tx, p.AdminID, tournamentID, divisionID, drawFormat)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": "ตรวจสอบรายชื่อผู้สมัครไม่สำเร็จ"})
+		return
+	}
 	if currentFingerprint != fingerprint {
 		writeJSON(w, 409, map[string]string{"error": "รายชื่อผู้สมัครเปลี่ยนหลังจาก Preview กรุณาสุ่มใหม่", "code": "entrants_changed"})
 		return
 	}
-	var started bool
-	_ = tx.QueryRowContext(r.Context(), `select exists(select 1 from tournament_matches where tournament_id=$1 and admin_id=$2 and division_id=$3 and ($4='' or payload->>'format'=$4) and status in ('live','finished','walkover','retired'))`, tournamentID, p.AdminID, divisionID, drawFormat).Scan(&started)
-	if started {
-		writeJSON(w, 409, map[string]string{"error": "มีการแข่งขันเริ่มแล้ว ไม่สามารถ Publish สายใหม่", "code": "match_already_started"})
+	startedCode, err := startedTournamentDrawMatch(r.Context(), tx, p.AdminID, tournamentID, divisionID, drawFormat, false)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": "ตรวจสอบสถานะแมตช์เดิมไม่สำเร็จ"})
 		return
 	}
+	if startedCode != "" {
+		writeJSON(w, 409, map[string]string{"error": "คู่ " + startedCode + " เริ่มแข่งหรือมีผลแล้ว ไม่สามารถ Publish สายใหม่", "code": "match_already_started", "matchCode": startedCode})
+		return
+	}
+	matches, _ := snapshot["matches"].([]any)
+	applyTournamentDrawRoster(matches, currentTeams)
+	renewTournamentDrawMatchIDs(matches)
+	snapshotRaw, _ = json.Marshal(snapshot)
 	var version int
 	_ = tx.QueryRowContext(r.Context(), `select coalesce(max(version),0)+1 from tournament_draw_revisions where tournament_id=$1 and admin_id=$2 and coalesce(division_id,'')=$3`, tournamentID, p.AdminID, divisionID).Scan(&version)
 	locked, _ := body["lockAfterPublish"].(bool)
@@ -125,11 +140,10 @@ func (a *app) tournamentDrawPublishPreview(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, 409, map[string]string{"error": err.Error()})
 		return
 	}
-	if _, err = tx.ExecContext(r.Context(), `delete from tournament_matches where tournament_id=$1 and admin_id=$2 and division_id=$3 and ($4='' or payload->>'format'=$4)`, tournamentID, p.AdminID, divisionID, drawFormat); err != nil {
+	if _, err = tx.ExecContext(r.Context(), `delete from tournament_matches where tournament_id=$1 and admin_id=$2 and division_id=$3 and ($4='' or coalesce(payload->>'format','doubles')=$4)`, tournamentID, p.AdminID, divisionID, drawFormat); err != nil {
 		writeJSON(w, 500, map[string]string{"error": "ล้างสายเดิมไม่สำเร็จ"})
 		return
 	}
-	matches, _ := snapshot["matches"].([]any)
 	for _, rawMatch := range matches {
 		match, _ := rawMatch.(map[string]any)
 		id := stringValue(match["id"], "match-"+randHex(8))
@@ -183,7 +197,11 @@ func (a *app) tournamentDrawPublishPreview(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	_, _ = tx.ExecContext(r.Context(), `delete from tournament_draw_previews where id=$1`, previewID)
-	_ = insertTournamentRealtimeEventTx(r.Context(), tx, p.AdminID, tournamentID, "", "draw_published", map[string]any{"tournamentId": tournamentID, "divisionId": divisionID, "version": version, "matches": matches})
+	matches, err = readPublishedTournamentDraw(r.Context(), tx, p.AdminID, tournamentID, divisionID, drawFormat, false)
+	if err != nil || insertTournamentRealtimeEventTx(r.Context(), tx, p.AdminID, tournamentID, "", "draw_published", map[string]any{"tournamentId": tournamentID, "divisionId": divisionID, "format": drawFormat, "version": version, "matches": matches}) != nil {
+		writeJSON(w, 500, map[string]string{"error": "อัปเดตสายการแข่งขันไม่สำเร็จ"})
+		return
+	}
 	if err = tx.Commit(); err != nil {
 		writeJSON(w, 500, map[string]string{"error": "Publish สายไม่สำเร็จ"})
 		return
@@ -258,6 +276,10 @@ func (a *app) tournamentDrawAdvanceKnockout(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	defer tx.Rollback()
+	if err = lockTournamentDrawScope(r.Context(), tx, p.AdminID, body.TournamentID); err != nil {
+		writeJSON(w, 409, map[string]string{"error": "ไม่สามารถเปิดรายการแข่งขันเพื่อสร้าง Knockout ได้"})
+		return
+	}
 	if body.QualifiersPerGroup <= 0 {
 		_ = tx.QueryRowContext(r.Context(), `select coalesce(nullif(settings->>'qualifiersPerGroup','')::int,2) from tournaments where id=$1 and admin_id=$2`, body.TournamentID, p.AdminID).Scan(&body.QualifiersPerGroup)
 	}
@@ -352,10 +374,13 @@ func (a *app) tournamentDrawAdvanceKnockout(w http.ResponseWriter, r *http.Reque
 		}
 		qualified = append(qualified, team)
 	}
-	var knockoutStarted bool
-	_ = tx.QueryRowContext(r.Context(), `select exists(select 1 from tournament_matches where admin_id=$1 and tournament_id=$2 and division_id=$3 and ($4='' or payload->>'format'=$4) and stage<>'group' and (status in ('live','finished','retired','disqualified') or (status='walkover' and coalesce((payload->>'isBye')::boolean,false)=false)))`, p.AdminID, body.TournamentID, body.DivisionID, body.Format).Scan(&knockoutStarted)
-	if knockoutStarted {
-		writeJSON(w, 409, map[string]string{"error": "สาย Knockout เริ่มแข่งขันแล้ว ไม่สามารถสร้างใหม่", "code": "knockout_already_started"})
+	startedCode, err := startedTournamentDrawMatch(r.Context(), tx, p.AdminID, body.TournamentID, body.DivisionID, body.Format, true)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": "ตรวจสอบสถานะแมตช์ Knockout เดิมไม่สำเร็จ"})
+		return
+	}
+	if startedCode != "" {
+		writeJSON(w, 409, map[string]string{"error": "คู่ " + startedCode + " เริ่มแข่งหรือมีผลแล้ว ไม่สามารถสร้าง Knockout ใหม่", "code": "knockout_already_started", "matchCode": startedCode})
 		return
 	}
 	seed := randHex(16)
@@ -393,6 +418,13 @@ func (a *app) tournamentDrawAdvanceKnockout(w http.ResponseWriter, r *http.Reque
 			}
 		}
 	}
+	currentTeams, _, err := tournamentEligibleDrawTeamsWith(r.Context(), tx, p.AdminID, body.TournamentID, body.DivisionID, body.Format)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": "โหลดรายชื่อสำหรับสาย Knockout ไม่สำเร็จ"})
+		return
+	}
+	applyTournamentDrawRoster(matches, currentTeams)
+	renewTournamentDrawMatchIDs(matches)
 	snapshot := map[string]any{"tournamentId": body.TournamentID, "divisionId": body.DivisionID, "format": body.Format, "drawSystem": "group_then_knockout", "stageType": "knockout", "knockoutMode": body.Mode, "thirdPlacePlayoff": body.ThirdPlacePlayoff, "seed": seed, "qualifiedTeamIds": requested, "rankOneTeamIds": rankOneRequested, "rankTwoTeamIds": rankTwoRequested, "matches": matches}
 	snapshotRaw, _ := json.Marshal(snapshot)
 	var version int
@@ -401,7 +433,7 @@ func (a *app) tournamentDrawAdvanceKnockout(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, 409, map[string]string{"error": "บันทึก Revision ไม่สำเร็จ"})
 		return
 	}
-	if _, err = tx.ExecContext(r.Context(), `delete from tournament_matches where admin_id=$1 and tournament_id=$2 and division_id=$3 and ($4='' or payload->>'format'=$4) and stage<>'group'`, p.AdminID, body.TournamentID, body.DivisionID, body.Format); err != nil {
+	if _, err = tx.ExecContext(r.Context(), `delete from tournament_matches where admin_id=$1 and tournament_id=$2 and division_id=$3 and ($4='' or coalesce(payload->>'format','doubles')=$4) and stage<>'group'`, p.AdminID, body.TournamentID, body.DivisionID, body.Format); err != nil {
 		writeJSON(w, 500, map[string]string{"error": "ล้างสาย Knockout เดิมไม่สำเร็จ"})
 		return
 	}
@@ -438,27 +470,12 @@ func (a *app) tournamentDrawAdvanceKnockout(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	hydratedMatches := make([]map[string]any, 0, len(matches))
-	matchRows, queryErr := tx.QueryContext(r.Context(), `select id,payload,version from tournament_matches where admin_id=$1 and tournament_id=$2 and division_id=$3 and ($4='' or payload->>'format'=$4) and stage<>'group' order by match_code,id`, p.AdminID, body.TournamentID, body.DivisionID, body.Format)
+	hydratedMatches, queryErr := readPublishedTournamentDraw(r.Context(), tx, p.AdminID, body.TournamentID, body.DivisionID, body.Format, true)
 	if queryErr != nil {
 		writeJSON(w, 500, map[string]string{"error": "โหลดสาย Knockout หลังสร้างไม่สำเร็จ"})
 		return
 	}
-	for matchRows.Next() {
-		var matchID string
-		var matchRaw []byte
-		var matchVersion int64
-		if matchRows.Scan(&matchID, &matchRaw, &matchVersion) != nil {
-			continue
-		}
-		item := map[string]any{}
-		_ = json.Unmarshal(matchRaw, &item)
-		item["id"], item["version"] = matchID, matchVersion
-		item["participantsResolved"] = tournamentMatchParticipantsResolved(item)
-		hydratedMatches = append(hydratedMatches, item)
-	}
-	matchRows.Close()
-	if err = insertTournamentRealtimeEventTx(r.Context(), tx, p.AdminID, body.TournamentID, "", "draw_published", map[string]any{"tournamentId": body.TournamentID, "divisionId": body.DivisionID, "version": version, "stageType": "knockout", "matches": hydratedMatches}); err != nil || tx.Commit() != nil {
+	if err = insertTournamentRealtimeEventTx(r.Context(), tx, p.AdminID, body.TournamentID, "", "draw_published", map[string]any{"tournamentId": body.TournamentID, "divisionId": body.DivisionID, "format": body.Format, "version": version, "stageType": "knockout", "matches": hydratedMatches}); err != nil || tx.Commit() != nil {
 		writeJSON(w, 500, map[string]string{"error": "สร้างสาย Knockout ไม่สำเร็จ"})
 		return
 	}
@@ -482,7 +499,15 @@ func tournamentExpectedQualifierCount(groupTeamIDs map[string]map[string]bool, q
 }
 
 func (a *app) tournamentEligibleDrawTeams(ctx context.Context, adminID, tournamentID, divisionID, formatFilter string) ([]tournamentDrawTeam, string, error) {
-	rows, err := a.db.QueryContext(ctx, `select id,payload,format from tournament_entries where admin_id=$1 and tournament_id=$2 and division_id=$3 and ($4='' or format=$4) and document_status='approved' and payment_status='paid' and withdrawn_at is null and not waiting_list order by created_at,id`, adminID, tournamentID, divisionID, formatFilter)
+	return tournamentEligibleDrawTeamsWith(ctx, a.db, adminID, tournamentID, divisionID, formatFilter)
+}
+
+type tournamentDrawRows interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func tournamentEligibleDrawTeamsWith(ctx context.Context, store tournamentDrawRows, adminID, tournamentID, divisionID, formatFilter string) ([]tournamentDrawTeam, string, error) {
+	rows, err := store.QueryContext(ctx, `select id,payload,format,team_name from tournament_entries where admin_id=$1 and tournament_id=$2 and division_id=$3 and ($4='' or format=$4) and document_status='approved' and payment_status='paid' and withdrawn_at is null and not waiting_list order by created_at,id`, adminID, tournamentID, divisionID, formatFilter)
 	if err != nil {
 		return nil, "", err
 	}
@@ -492,33 +517,35 @@ func (a *app) tournamentEligibleDrawTeams(ctx context.Context, adminID, tourname
 	for rows.Next() {
 		var id string
 		var raw []byte
-		var format string
-		if rows.Scan(&id, &raw, &format) != nil {
-			continue
+		var format, teamName string
+		if err = rows.Scan(&id, &raw, &format, &teamName); err != nil {
+			return nil, "", err
 		}
 		payload := map[string]any{}
-		_ = json.Unmarshal(raw, &payload)
-		players := []string{}
-		if members, ok := payload["members"].([]any); ok {
-			for _, rawMember := range members {
-				member, _ := rawMember.(map[string]any)
-				name := strings.TrimSpace(stringValue(member["firstName"], "") + " " + stringValue(member["lastName"], ""))
-				if name != "" {
-					players = append(players, name)
-				}
-			}
+		if err = json.Unmarshal(raw, &payload); err != nil {
+			return nil, "", err
 		}
-		if len(players) == 0 {
-			players = append(players, strings.TrimSpace(stringValue(payload["firstName"], "")+" "+stringValue(payload["lastName"], "")))
-			if partner := strings.TrimSpace(stringValue(payload["partnerName"], "")); partner != "" {
-				players = append(players, partner)
-			}
-		}
-		teams = append(teams, tournamentDrawTeam{ID: id, Name: stringValue(payload["teamName"], id), Club: stringValue(payload["club"], "อิสระ"), Format: format, Players: players, Payload: payload})
+		payload["format"] = format
+		teams = append(teams, tournamentDrawTeam{ID: id, Name: limitTournamentTeamName(stringValue(teamName, id)), Club: stringValue(payload["club"], "อิสระ"), Format: format, Players: tournamentEntryRosterNames(payload), Payload: payload})
 		ids = append(ids, id)
 	}
 	fingerprint := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(ids, "|"))))
 	return teams, fingerprint, rows.Err()
+}
+
+func applyTournamentDrawRoster(matches []any, teams []tournamentDrawTeam) {
+	byID := make(map[string]tournamentDrawTeam, len(teams))
+	for _, team := range teams {
+		byID[team.ID] = team
+	}
+	for _, raw := range matches {
+		match, _ := raw.(map[string]any)
+		for _, prefix := range []string{"teamA", "teamB"} {
+			if team, ok := byID[stringValue(match[prefix+"Id"], "")]; ok {
+				match[prefix+"Name"], match[prefix+"Players"], match[prefix+"Club"] = team.Name, team.Players, team.Club
+			}
+		}
+	}
 }
 
 func buildTournamentDrawSnapshot(tournamentID, divisionID, system, seed string, teams []tournamentDrawTeam, options, settings map[string]any) map[string]any {
@@ -918,6 +945,20 @@ func advanceTournamentMatchTx(ctx context.Context, tx *sql.Tx, adminID, tourname
 		}
 		for _, suffix := range []string{"Id", "Name", "Club", "Players"} {
 			next[targetPrefix+suffix] = completed[sourcePrefix+suffix]
+		}
+		var entryRaw []byte
+		var teamName, teamFormat string
+		err := tx.QueryRowContext(ctx, `select team_name,format,payload from tournament_entries
+			where admin_id=$1 and tournament_id=$2 and id=$3`, adminID, tournamentID, next[targetPrefix+"Id"]).Scan(&teamName, &teamFormat, &entryRaw)
+		if err == nil {
+			entry := map[string]any{}
+			if err = json.Unmarshal(entryRaw, &entry); err != nil {
+				return err
+			}
+			entry["format"] = teamFormat
+			next[targetPrefix+"Name"], next[targetPrefix+"Players"] = limitTournamentTeamName(teamName), tournamentEntryRosterNames(entry)
+		} else if err != sql.ErrNoRows {
+			return err
 		}
 		nextRaw, _ := json.Marshal(next)
 		if _, err := tx.ExecContext(ctx, `update tournament_matches set payload=$3,version=version+1,updated_at=now() where id=$1 and admin_id=$2`, nextID, adminID, nextRaw); err != nil {

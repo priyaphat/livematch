@@ -2389,14 +2389,46 @@ func (a *app) tournamentEntryRoutes(w http.ResponseWriter, r *http.Request, path
 		id := parts[1]
 		if r.Method == http.MethodPatch {
 			var patch map[string]any
-			if json.NewDecoder(r.Body).Decode(&patch) != nil {
+			if json.NewDecoder(r.Body).Decode(&patch) != nil || patch == nil {
 				writeJSON(w, 400, map[string]string{"error": "invalid json"})
 				return
+			}
+			ctx := r.Context()
+			tx, err := a.db.BeginTx(ctx, nil)
+			if err != nil {
+				writeJSON(w, 500, map[string]string{"error": "บันทึกข้อมูลใบสมัครไม่สำเร็จ"})
+				return
+			}
+			defer tx.Rollback()
+			var tid string
+			if err = tx.QueryRowContext(ctx, `select tournament_id from tournament_entries where id=$1 and admin_id=$2`, id, p.AdminID).Scan(&tid); err != nil {
+				writeJSON(w, 404, map[string]string{"error": "ไม่พบผู้สมัคร"})
+				return
+			}
+			rosterChanged := false
+			for _, field := range []string{"teamName", "firstName", "lastName", "partnerName", "partnerFirstName", "partnerLastName", "members"} {
+				if _, exists := patch[field]; exists {
+					rosterChanged = true
+				}
+			}
+			if rosterChanged {
+				if err = lockTournamentDrawScope(ctx, tx, p.AdminID, tid); err != nil {
+					writeJSON(w, 409, map[string]string{"error": "รายการแข่งขันนี้ไม่สามารถแก้รายชื่อได้"})
+					return
+				}
+			}
+			if name, exists := patch["teamName"]; exists {
+				capped := limitTournamentTeamName(stringValue(name, ""))
+				if capped == "" {
+					writeJSON(w, 400, map[string]string{"error": "กรุณากรอกชื่อทีม"})
+					return
+				}
+				patch["teamName"] = capped
 			}
 			checkInRequested, _ := patch["checkedIn"].(bool)
 			if strings.TrimSpace(stringValue(patch["paymentStatus"], "")) != "" || checkInRequested {
 				var waitingList bool
-				if err := a.db.QueryRowContext(r.Context(), `select waiting_list from tournament_entries where id=$1 and admin_id=$2`, id, p.AdminID).Scan(&waitingList); err != nil {
+				if err := tx.QueryRowContext(ctx, `select waiting_list from tournament_entries where id=$1 and admin_id=$2 for update`, id, p.AdminID).Scan(&waitingList); err != nil {
 					writeJSON(w, 404, map[string]string{"error": "ไม่พบผู้สมัคร"})
 					return
 				}
@@ -2413,7 +2445,7 @@ func (a *app) tournamentEntryRoutes(w http.ResponseWriter, r *http.Request, path
 					}
 				}
 			}
-			if err := a.patchTournamentPayload(r.Context(), "tournament_entries", id, p.AdminID, patch); err != nil {
+			if err := patchTournamentPayloadWith(ctx, tx, "tournament_entries", id, p.AdminID, patch); err != nil {
 				if !errors.Is(err, sql.ErrNoRows) {
 					writeJSON(w, 500, map[string]string{"error": "บันทึกข้อมูลใบสมัครไม่สำเร็จ"})
 					return
@@ -2422,25 +2454,35 @@ func (a *app) tournamentEntryRoutes(w http.ResponseWriter, r *http.Request, path
 				return
 			}
 			if teamName := strings.TrimSpace(stringValue(patch["teamName"], "")); teamName != "" {
-				_, _ = a.db.ExecContext(r.Context(), `update tournament_entries set team_name=$3,version=version+1,updated_at=now() where id=$1 and admin_id=$2`, id, p.AdminID, teamName)
+				_, err = tx.ExecContext(ctx, `update tournament_entries set team_name=$3,version=version+1,updated_at=now() where id=$1 and admin_id=$2`, id, p.AdminID, teamName)
 			}
-			if paymentStatus := strings.TrimSpace(stringValue(patch["paymentStatus"], "")); paymentStatus != "" {
+			if paymentStatus := strings.TrimSpace(stringValue(patch["paymentStatus"], "")); err == nil && paymentStatus != "" {
 				if paymentStatus == "paid" {
-					_, _ = a.db.ExecContext(r.Context(), `update tournament_entries set payment_status='paid',amount_paid_satang=amount_due_satang,payload=jsonb_set(jsonb_set(payload,'{paymentStatus}','"paid"'::jsonb,true),'{amountDue}','0'::jsonb,true),version=version+1,updated_at=now() where id=$1 and admin_id=$2`, id, p.AdminID)
+					_, err = tx.ExecContext(ctx, `update tournament_entries set payment_status='paid',amount_paid_satang=amount_due_satang,payload=jsonb_set(jsonb_set(payload,'{paymentStatus}','"paid"'::jsonb,true),'{amountDue}','0'::jsonb,true),version=version+1,updated_at=now() where id=$1 and admin_id=$2`, id, p.AdminID)
 				} else {
-					_, _ = a.db.ExecContext(r.Context(), `update tournament_entries set payment_status=$3,version=version+1,updated_at=now() where id=$1 and admin_id=$2`, id, p.AdminID, paymentStatus)
+					_, err = tx.ExecContext(ctx, `update tournament_entries set payment_status=$3,version=version+1,updated_at=now() where id=$1 and admin_id=$2`, id, p.AdminID, paymentStatus)
 				}
 			}
-			if rawMembers, ok := patch["members"].([]any); ok {
+			if rawMembers, ok := patch["members"].([]any); err == nil && ok {
 				for index, rawMember := range rawMembers {
 					member, _ := rawMember.(map[string]any)
 					if member == nil {
 						continue
 					}
 					memberRaw, _ := json.Marshal(member)
-					_, _ = a.db.ExecContext(r.Context(), `update tournament_people set first_name=$4,last_name=$5,nickname=$6,phone=$7,email=$8,club=$9,province=$10,payload=$11 where admin_id=$1 and id=(select person_id from tournament_entry_members where entry_id=$2 and slot=$3)`,
+					_, err = tx.ExecContext(ctx, `update tournament_people set first_name=$4,last_name=$5,nickname=$6,phone=$7,email=$8,club=$9,province=$10,payload=$11 where admin_id=$1 and id=(select person_id from tournament_entry_members where entry_id=$2 and slot=$3)`,
 						p.AdminID, id, index+1, stringValue(member["firstName"], ""), stringValue(member["lastName"], ""), stringValue(member["nickname"], ""), stringValue(member["phone"], ""), normalizeEmail(stringValue(member["email"], "")), stringValue(member["club"], ""), stringValue(member["province"], ""), memberRaw)
+					if err != nil {
+						break
+					}
 				}
+			}
+			if err == nil && rosterChanged {
+				err = syncTournamentEntryMatchNames(ctx, tx, p.AdminID, tid, id)
+			}
+			if err != nil || tx.Commit() != nil {
+				writeJSON(w, 500, map[string]string{"error": "บันทึกข้อมูลใบสมัครและรายชื่อในสายการแข่งขันไม่สำเร็จ"})
+				return
 			}
 			var entity map[string]any
 			if r.URL.Query().Get("view") == "summary" {
@@ -2452,7 +2494,7 @@ func (a *app) tournamentEntryRoutes(w http.ResponseWriter, r *http.Request, path
 			if strings.TrimSpace(stringValue(patch["paymentStatus"], "")) != "" {
 				eventType = "payment_update"
 			}
-			a.emitTournamentRealtimeEvent(r.Context(), p.AdminID, stringValue(entity["tournamentId"], ""), id, eventType, map[string]any{"entity": entity})
+			a.emitTournamentRealtimeEvent(r.Context(), p.AdminID, tid, id, eventType, map[string]any{"entity": entity})
 			writeJSON(w, 200, map[string]any{"status": "ok", "entity": entity})
 			return
 		}
@@ -2524,6 +2566,7 @@ func (a *app) createTournamentEntry(w http.ResponseWriter, r *http.Request, p to
 		writeJSON(w, memberErr.Status, map[string]string{"error": memberErr.Message, "code": memberErr.Code})
 		return
 	}
+	b["teamName"] = limitTournamentTeamName(stringValue(b["teamName"], stringValue(b["name"], "ผู้สมัคร")))
 	if source == "public" && p.TournamentID != "" && tid != p.TournamentID {
 		writeJSON(w, 403, map[string]string{"error": "ลิงก์รับสมัครไม่ตรงกับรายการแข่งขัน", "code": "public_token_tournament_mismatch"})
 		return
@@ -3249,16 +3292,26 @@ func validatePublicTournamentRegistration(settings, entry map[string]any, now ti
 }
 
 func (a *app) patchTournamentPayload(ctx context.Context, table, id, adminID string, patch map[string]any) error {
+	return patchTournamentPayloadWith(ctx, a.db, table, id, adminID, patch)
+}
+
+type tournamentPayloadStore interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func patchTournamentPayloadWith(ctx context.Context, store tournamentPayloadStore, table, id, adminID string, patch map[string]any) error {
 	if table != "tournament_entries" && table != "tournament_officials" && table != "tournament_matches" {
 		return fmt.Errorf("invalid table")
 	}
 	var raw []byte
-	if err := a.db.QueryRowContext(ctx, fmt.Sprintf(`select payload from %s where id=$1 and admin_id=$2`, table), id, adminID).Scan(&raw); err != nil {
+	if err := store.QueryRowContext(ctx, fmt.Sprintf(`select payload from %s where id=$1 and admin_id=$2 for update`, table), id, adminID).Scan(&raw); err != nil {
 		return err
 	}
 	item := map[string]any{}
 	_ = json.Unmarshal(raw, &item)
 	if table == "tournament_entries" {
+		reconcileTournamentRosterPatch(item, patch)
 		if nextMembers, ok := patch["members"].([]any); ok {
 			oldMembers, _ := item["members"].([]any)
 			for i, raw := range nextMembers {
@@ -3295,13 +3348,13 @@ func (a *app) patchTournamentPayload(ctx context.Context, table, id, adminID str
 	next, _ := json.Marshal(item)
 	if table == "tournament_entries" {
 		if checkedIn, ok := patch["checkedIn"].(bool); ok {
-			_, err := a.db.ExecContext(ctx, `update tournament_entries set payload=$3,checked_in=$4,
+			_, err := store.ExecContext(ctx, `update tournament_entries set payload=$3,checked_in=$4,
 				checked_in_at=case when $4 then coalesce(checked_in_at,now()) end,
 				version=version+1,updated_at=now() where id=$1 and admin_id=$2`, id, adminID, next, checkedIn)
 			return err
 		}
 	}
-	_, err := a.db.ExecContext(ctx, fmt.Sprintf(`update %s set payload=$3,updated_at=now() where id=$1 and admin_id=$2`, table), id, adminID, next)
+	_, err := store.ExecContext(ctx, fmt.Sprintf(`update %s set payload=$3,updated_at=now() where id=$1 and admin_id=$2`, table), id, adminID, next)
 	return err
 }
 
@@ -3744,6 +3797,11 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 	}
 	if b.ExpectedVersion > 0 && b.ExpectedVersion != version {
 		state["id"], state["version"] = matchID, version
+		var replayed bool
+		if tx.QueryRowContext(r.Context(), `select exists(select 1 from tournament_match_events where match_id=$1 and admin_id=$2 and event_id=$3)`, matchID, p.AdminID, b.EventID).Scan(&replayed) == nil && replayed {
+			writeJSON(w, 200, map[string]any{"match": state, "replayed": true})
+			return
+		}
 		writeJSON(w, 409, map[string]any{"error": "ข้อมูลคะแนนเปลี่ยนแปลงจากอุปกรณ์อื่น", "code": "version_conflict", "match": state})
 		return
 	}
@@ -3758,9 +3816,26 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 		writeJSON(w, 400, map[string]string{"error": "ประเภทเหตุการณ์คะแนนไม่ถูกต้อง", "code": "invalid_score_event"})
 		return
 	}
-	if locked, _ := state["locked"].(bool); locked && b.Type != "undo" {
+	if locked, _ := state["locked"].(bool); locked {
 		writeJSON(w, 409, map[string]string{"error": "ผลการแข่งขันถูกล็อกแล้ว", "code": "match_locked"})
 		return
+	}
+	if b.Type == "undo" {
+		index, snapshot := tournamentUndoTarget(state)
+		if snapshot == nil {
+			state["id"], state["version"] = matchID, version
+			writeJSON(w, 409, map[string]any{"error": "ไม่มีข้อมูลแต้มก่อนหน้าในเซตนี้ที่ย้อนกลับได้", "code": "undo_unavailable", "match": state})
+			return
+		}
+		if targetID := stringValue(b.Payload["targetTimelineId"], ""); targetID != "" {
+			timeline, _ := state["timeline"].([]any)
+			target, _ := timeline[index].(map[string]any)
+			if stringValue(target["id"], "") != targetID {
+				state["id"], state["version"] = matchID, version
+				writeJSON(w, 409, map[string]any{"error": "แต้มล่าสุดเปลี่ยนแล้ว กรุณาตรวจสอบคะแนนก่อนย้อนอีกครั้ง", "code": "version_conflict", "match": state})
+				return
+			}
+		}
 	}
 	if (b.Type == "toggle_server" || b.Type == "toggle_server_player" || b.Type == "correction_serve") && tournamentDoublesSetStarted(state) {
 		writeJSON(w, 409, map[string]string{
@@ -3865,6 +3940,14 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 		return
 	}
 	applyTournamentScoreEvent(state, b.Type, b.Payload, p.Name)
+	switch b.Type {
+	case "point", "point_A", "point_B", "toggle_server", "toggle_server_player", "correction_serve":
+		if timeline, ok := state["timeline"].([]any); ok && len(timeline) > 0 {
+			if item, ok := timeline[0].(map[string]any); ok {
+				item["id"] = b.EventID
+			}
+		}
+	}
 	next, _ := json.Marshal(state)
 	_, err = tx.ExecContext(r.Context(), `update tournament_matches set payload=$2,status=$3,locked=$4,started_at=case when $3='live' then coalesce(started_at,now()) else started_at end,ended_at=case when $3 in ('finished','walkover','retired','disqualified') then coalesce(ended_at,now()) else ended_at end,version=version+1,updated_at=now() where id=$1`, matchID, next, stringValue(state["status"], "scheduled"), state["locked"] == true)
 	if err == nil && b.Type == "end_match" {
@@ -4029,6 +4112,10 @@ func applyTournamentScoreEvent(m map[string]any, event string, payload map[strin
 		"servingTeam": stringValue(m["servingTeam"], "A"), "servingPlayerIndex": intOf(m["servingPlayerIndex"], 0),
 		"courtPositions": m["courtPositions"], "endsSwapped": m["endsSwapped"], "manualServerSwaps": m["manualServerSwaps"],
 	}
+	if snapshot["courtPositions"] == nil {
+		positions := tournamentCourtPositions(m)
+		snapshot["courtPositions"] = map[string]any{"A": positions["A"], "B": positions["B"]}
+	}
 	appendTimeline := func(kind, detail string) {
 		item := map[string]any{
 			"id": "srv-" + randHex(8), "timestamp": time.Now().In(time.FixedZone("Asia/Bangkok", 7*60*60)).Format("15:04:05"),
@@ -4127,14 +4214,27 @@ func applyTournamentScoreEvent(m map[string]any, event string, payload map[strin
 		}
 		appendTimeline(event, fmt.Sprintf("ทีม %s ได้คะแนนและเป็นฝ่ายเสิร์ฟจากคอร์ท%s · %s", team, court, tournamentServeTimelineDetail(m)))
 	}
-	if event == "undo" && len(timeline) > 0 {
-		last, _ := timeline[0].(map[string]any)
-		undo, _ := last["undoSnapshot"].(map[string]any)
+	if event == "undo" {
+		index, undo := tournamentUndoTarget(m)
 		if undo != nil {
 			set["scoreA"], set["scoreB"] = undo["scoreA"], undo["scoreB"]
-			m["status"], m["servingTeam"], m["servingPlayerIndex"] = undo["status"], undo["servingTeam"], undo["servingPlayerIndex"]
-			m["courtPositions"], m["endsSwapped"], m["manualServerSwaps"] = undo["courtPositions"], undo["endsSwapped"], undo["manualServerSwaps"]
-			timeline = timeline[1:]
+			m["servingTeam"], m["servingPlayerIndex"] = undo["servingTeam"], undo["servingPlayerIndex"]
+			m["courtPositions"], m["manualServerSwaps"] = undo["courtPositions"], undo["manualServerSwaps"]
+			swapped, _ := m["endsSwapped"].(bool)
+			if before, ok := undo["endsSwapped"].(bool); ok {
+				swapped = before
+				for _, raw := range timeline[:index] {
+					item, _ := raw.(map[string]any)
+					if item["type"] == "change_ends" {
+						swapped = !swapped
+					}
+				}
+			}
+			m["endsSwapped"] = swapped
+			target, _ := timeline[index].(map[string]any)
+			timeline = append(timeline[:index:index], timeline[index+1:]...)
+			appendTimeline("undo", "ย้อนกลับ: "+stringValue(target["detail"], "แต้ม/ตำแหน่งเสิร์ฟล่าสุด"))
+			timeline[0].(map[string]any)["removedUndoTarget"] = true
 		}
 	}
 	if event == "toggle_server" && !tournamentDoublesSetStarted(m) {

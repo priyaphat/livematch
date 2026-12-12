@@ -31,6 +31,7 @@ const tournamentPaymentsScopeSQL = ` and withdrawn_at is null
 
 const tournamentEntrySummaryFieldsSQL = `jsonb_build_object(
 	'tournamentId',tournament_id, 'divisionId',coalesce(division_id,''), 'teamName',coalesce(nullif(team_name,''),'ทีมไม่ระบุชื่อ'),
+	'groupName',group_name, 'seed',seed,
 	'registrationCode',registration_code, 'format',format,
 	'registrationSource',case when source in ('online','public') then 'online' else source end,
 	'documentStatus',document_status, 'paymentStatus',payment_status, 'waitingList',waiting_list,

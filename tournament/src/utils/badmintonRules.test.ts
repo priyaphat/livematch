@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyBadmintonPoint,
+  applyScoreUndo,
   applyManualServerPlayerSwap,
   applyManualTeamServeToggle,
   canConfigureDoublesServe,
@@ -19,6 +20,33 @@ const twoSetRules = {
   winByTwo: true,
   maxCapPoint: 30,
 } as ScoringRules;
+
+it('can undo a saved doubles rally after reload and keep an intervening court swap', () => {
+  const match = {
+    id: 'match', status: 'live', format: 'doubles', currentSet: 1, locked: false,
+    sets: [{ setNumber: 1, scoreA: 0, scoreB: 0 }],
+    servingTeam: 'A', servingPlayerIndex: 0, endsSwapped: false,
+    teamAPlayers: ['A1', 'A2'], teamBPlayers: ['B1', 'B2'], timeline: [],
+  } as unknown as MatchRecord;
+  const before = createSnapshotForUndo(match);
+  applyBadmintonPoint(match, 'B');
+  match.endsSwapped = true;
+  match.timeline.push(
+    { id: 'swap', timestamp: '', type: 'change_ends', setNumber: 1, scoreSnapshot: '0 - 1', actor: 'A' },
+    { id: 'point', timestamp: '', type: 'point_B', setNumber: 1, scoreSnapshot: '0 - 1', actor: 'A', undoSnapshot: before },
+  );
+  const reloaded = JSON.parse(JSON.stringify(match)) as MatchRecord;
+  expect(applyScoreUndo(reloaded)).toBe(true);
+  expect(reloaded.sets[0]).toMatchObject({ scoreA: 0, scoreB: 0 });
+  expect(reloaded).toMatchObject({ servingTeam: 'A', servingPlayerIndex: 0, endsSwapped: true });
+  expect(reloaded.timeline.map((event) => event.id)).toEqual(['swap']);
+  expect(applyScoreUndo(reloaded)).toBe(false);
+  match.currentSet = 2;
+  expect(applyScoreUndo(match)).toBe(false);
+  match.currentSet = 1;
+  match.locked = true;
+  expect(applyScoreUndo(match)).toBe(false);
+});
 
 describe('getMatchOutcomeByRules', () => {
   it('returns draw for a 1-1 group result regardless of total points', () => {

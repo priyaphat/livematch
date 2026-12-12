@@ -28,6 +28,7 @@ import { useApp } from '../../context/AppContext';
 import { apiFetch } from '../../services/api';
 import { loadRegistrationDetail, normalizeRegistrationRow, useRegistrationPage } from '../../services/registrations';
 import { RegistrationLoadStatus } from '../common/RegistrationLoadStatus';
+import { TeamNameInput } from '../common/TeamNameInput';
 import {
   DirectorUmpire,
   MatchRecord,
@@ -41,6 +42,8 @@ import {
   formatThaiDateTimeRange,
   getDivisionFormat,
   getRegistrationWindowStatus,
+  limitTournamentTeamName,
+  TOURNAMENT_TEAM_NAME_MAX,
 } from '../../utils/registration';
 import { formatUploadBytes, optimizeTournamentImageDataUrl, TOURNAMENT_IMAGE_UPLOAD_HELP } from '../../utils/imageUpload';
 import { EmptyStateCard, PaginationBar, QRCodeMatrix, StatusIndicator, TeamLogoBadge } from '../common/UIPrimitives';
@@ -362,6 +365,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
     } : undefined);
     setEditPlayer({
       ...player,
+      teamName: limitTournamentTeamName(player.teamName),
       firstName: primary?.firstName || player.firstName,
       lastName: primary?.lastName || player.lastName,
       nickname: primary?.nickname || player.nickname,
@@ -551,7 +555,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
         method: 'POST',
         body: JSON.stringify({
           tournamentId: tournament.id,
-          teamName: defaultTeamName,
+          teamName: limitTournamentTeamName(defaultTeamName),
           teamLogoUrl: regForm.teamLogoUrl || undefined,
           firstName: regForm.firstName,
           lastName: regForm.lastName,
@@ -1350,10 +1354,14 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                   </select>
                 </div>
                 <div>
-                  <label className="block font-medium mb-1">ชื่อทีม</label>
-                  <input
+                  <label htmlFor="staff-registration-team-name" className="mb-1 flex justify-between gap-2 font-medium">
+                    <span>ชื่อทีม</span>
+                    <small>{Array.from(regForm.teamName).length}/{TOURNAMENT_TEAM_NAME_MAX} ตัวอักษร</small>
+                  </label>
+                  <TeamNameInput
+                    id="staff-registration-team-name"
                     value={regForm.teamName}
-                    onChange={(e) => setRegForm({ ...regForm, teamName: e.target.value })}
+                    onValueChange={(teamName) => setRegForm((previous) => ({ ...previous, teamName }))}
                     placeholder={
                       effectiveFormat === 'doubles'
                         ? 'เช่น แพร่พิราบขาว 2'
@@ -1898,7 +1906,8 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                   </div>
                   <div className="space-y-3">
                     <label className="block font-semibold">ชื่อทีม *
-                      <input required value={editPlayer.teamName} onChange={(e) => setEditPlayer({ ...editPlayer, teamName: e.target.value })} className="mt-1 min-h-11 w-full rounded-lg border border-[#E2DFD5] bg-[#F7F6F2] px-3 dark:border-[#25354C] dark:bg-[#0B121C]" />
+                      <TeamNameInput required value={editPlayer.teamName} onValueChange={(teamName) => setEditPlayer((previous) => previous ? { ...previous, teamName } : previous)} className="mt-1 min-h-11 w-full rounded-lg border border-[#E2DFD5] bg-[#F7F6F2] px-3 dark:border-[#25354C] dark:bg-[#0B121C]" />
+                      <small className="text-[#667085]">{Array.from(editPlayer.teamName).length}/{TOURNAMENT_TEAM_NAME_MAX} ตัวอักษร</small>
                     </label>
                     <div className="flex flex-wrap gap-2">
                       <label className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-[#156143] px-3 font-semibold text-[#156143] dark:text-[#4ADE80]">

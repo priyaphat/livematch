@@ -911,6 +911,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
         impactLines: [
           `ทีมทั้งหมด ${divisionPlayers.length} ทีม`,
           `ระบบแข่งขัน ${drawMeta.label}`,
+          ...(divisionMatches.length ? ['แทนที่คู่เดิมในระดับมือและประเภทนี้ ต้องมอบหมายกรรมการใหม่'] : []),
           `บันทึกเป็น Revision v${tournament.bracketVersion + 1}`,
         ],
         onConfirm: async () => {
@@ -1043,7 +1044,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
           thirdPlacePlayoff: knockoutMode === 'combined' && includeThirdPlacePlayoff,
         }),
       });
-      result.matches.forEach(applyOptimisticMatch);
+      replaceTournamentMatches(tournament.id, activeDivision.id, effectiveFormat, result.matches, true);
       setKnockoutModeOpen(false);
       setSubTab('knockout');
       notify(

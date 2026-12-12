@@ -146,3 +146,21 @@ export function getTournamentAllocatedParticipants(divisions: DivisionConfig[]):
   return divisions.reduce((sum, div) => sum + getDivisionParticipantsCount(div), 0);
 }
 
+export const TOURNAMENT_TEAM_NAME_MAX = 30;
+
+export function limitTournamentTeamName(value: string) {
+  return Array.from(value).slice(0, TOURNAMENT_TEAM_NAME_MAX).join('');
+}
+
+export function insertTournamentTeamName(value: string, start: number, end: number, inserted: string) {
+  const before = value.slice(0, start);
+  const after = value.slice(end);
+  const remaining = Math.max(0, TOURNAMENT_TEAM_NAME_MAX - Array.from(before + after).length);
+  const letters = Array.from(inserted.replace(/[\r\n]/g, ''));
+  const accepted = letters.slice(0, remaining).join('');
+  return {
+    value: before + accepted + after,
+    cursor: before.length + accepted.length,
+    truncated: letters.length > remaining,
+  };
+}

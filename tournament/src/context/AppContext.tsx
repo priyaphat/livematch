@@ -112,7 +112,7 @@ interface AppContextValue {
   requestConfirm: (opts: ConfirmOptions) => void;
   closeConfirm: () => void;
   applyOptimisticMatch: (match: MatchRecord) => void;
-  replaceTournamentMatches: (tournamentId: string, divisionId: string, format: string, matches: MatchRecord[]) => void;
+  replaceTournamentMatches: (tournamentId: string, divisionId: string, format: string, matches: MatchRecord[], knockoutOnly?: boolean) => void;
   upsertTournament: (tournament: Tournament) => void;
   patchTournament: (id: string, patch: Partial<Tournament>) => void;
   removeTournament: (id: string) => void;
@@ -445,14 +445,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
     evtSource.addEventListener('draw_published', (e) => {
       try {
-        const payload = JSON.parse((e as MessageEvent).data) as { matches?: MatchRecord[] };
-        if (!payload.matches?.length) return;
+        const payload = JSON.parse((e as MessageEvent).data) as {
+          tournamentId?: string; divisionId?: string; format?: string; stageType?: string; matches?: MatchRecord[];
+        };
+        if (!Array.isArray(payload.matches) || !payload.tournamentId || !payload.divisionId) return;
         setState((prev) => {
-          const incoming = new Map(payload.matches!.map((match) => [match.id, match]));
-          const existing = prev.matches.map((match) => incoming.get(match.id) || match);
-          const known = new Set(existing.map((match) => match.id));
-          return { ...prev, matches: [...existing, ...payload.matches!.filter((match) => !known.has(match.id))] };
+          const existing = prev.matches.filter((match) =>
+            match.tournamentId !== payload.tournamentId || match.divisionId !== payload.divisionId ||
+            (payload.format && match.format !== payload.format) ||
+            (payload.stageType === 'knockout' && match.stage === 'group'));
+          return { ...prev, matches: [...existing, ...payload.matches!] };
         });
+        reloadWorkspace();
       } catch {
         // ignore malformed frame; explicit manual reload remains available
       }
@@ -493,7 +497,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       evtSource.close();
       bcRef.current?.close();
     };
-  }, [refreshState, portalMode, authStatus, selectedTournamentId, workspaceView]);
+  }, [refreshState, portalMode, authStatus, selectedTournamentId, workspaceView, reloadWorkspace]);
 
   const switchRole = useCallback(
     async (role: UserRole, name: string) => {
@@ -515,17 +519,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setState((prev) => ({
       ...prev,
       matches: prev.matches.some((m) => m.id === match.id)
-        ? prev.matches.map((m) => (m.id === match.id ? match : m))
+        ? prev.matches.map((m) => (m.id === match.id && (match.version ?? 0) >= (m.version ?? 0) ? match : m))
         : [...prev.matches, match],
     }));
     bcRef.current?.postMessage({ type: 'match_update', match });
   }, []);
 
-  const replaceTournamentMatches = useCallback((tournamentId: string, divisionId: string, format: string, matches: MatchRecord[]) => {
+  const replaceTournamentMatches = useCallback((tournamentId: string, divisionId: string, format: string, matches: MatchRecord[], knockoutOnly = false) => {
     setState((prev) => ({
       ...prev,
       matches: [
-        ...prev.matches.filter((match) => !(match.tournamentId === tournamentId && match.divisionId === divisionId && (!format || match.format === format))),
+        ...prev.matches.filter((match) => !(match.tournamentId === tournamentId && match.divisionId === divisionId && (!format || match.format === format) && (!knockoutOnly || match.stage !== 'group'))),
         ...matches,
       ],
     }));

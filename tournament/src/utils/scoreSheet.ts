@@ -47,6 +47,7 @@ export function buildScoreSheetRallies(
     const setRallies = ralliesBySet.get(setNumber) || [];
 
     if (event.type === 'undo') {
+      if (event.removedUndoTarget) return;
       while (setRallies.length > 0) {
         const latest = setRallies[setRallies.length - 1];
         if (latest.scoreA === score.scoreA && latest.scoreB === score.scoreB) break;
