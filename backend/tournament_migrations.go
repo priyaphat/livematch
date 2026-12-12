@@ -72,6 +72,9 @@ func (a *app) migrateTournament(ctx context.Context) error {
 			unique(tournament_id,registration_code)
 		);
 		create index if not exists idx_tournament_entries_list on tournament_entries(tournament_id,division_id,waiting_list,created_at);
+		create index if not exists idx_tournament_entries_admin_page on tournament_entries(admin_id,tournament_id,created_at desc,id desc);
+		update tournament_entries set checked_in=true
+			where not checked_in and lower(coalesce(payload->>'checkedIn',''))='true';
 		create table if not exists tournament_entry_members (
 			entry_id text not null references tournament_entries(id) on delete cascade, person_id text not null references tournament_people(id) on delete restrict,
 			slot integer not null check(slot in (1,2)), primary key(entry_id,slot), unique(entry_id,person_id)

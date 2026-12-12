@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Award,
   CalendarClock,
@@ -26,8 +26,11 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { apiFetch } from '../../services/api';
+import { loadRegistrationDetail, normalizeRegistrationRow, useRegistrationPage } from '../../services/registrations';
+import { RegistrationLoadStatus } from '../common/RegistrationLoadStatus';
 import {
   DirectorUmpire,
+  MatchRecord,
   MatchFormatType,
   PlayerRecord,
   Tournament,
@@ -107,7 +110,7 @@ const certificationLevelFromRecord = (umpire: DirectorUmpire) => {
 };
 
 export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament }) => {
-  const { state, upsertPlayer, patchPlayer, upsertUmpire, patchUmpire, hasPermission, notify, requestConfirm } = useApp();
+  const { state, workspaceOverview, upsertPlayer, patchPlayer, upsertUmpire, patchUmpire, hasPermission, notify, requestConfirm } = useApp();
   const enabledDivisions = useMemo(
     () => tournament.divisions.filter((division) => division.enabled),
     [tournament.divisions]
@@ -126,10 +129,16 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
   const [umpirePageSize, setUmpirePageSize] = useState(8);
   const [umpireSearch, setUmpireSearch] = useState('');
   const [umpireStatus, setUmpireStatus] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
-  const [listedPlayers, setListedPlayers] = useState<PlayerRecord[]>([]);
-  const [listedPlayerTotal, setListedPlayerTotal] = useState(0);
-  const [listedUmpires, setListedUmpires] = useState<DirectorUmpire[]>([]);
-  const [listedUmpireTotal, setListedUmpireTotal] = useState(0);
+  const playerRequest = useRegistrationPage<PlayerRecord>(memberTab === 'player' ? new URLSearchParams({
+    kind: 'players', tournamentId: tournament.id, page: String(playerPage), pageSize: String(playerPageSize),
+    search, division: filterDiv, payment: filterPay, checkIn: filterCheckIn, includeWithdrawn: 'true',
+  }).toString() : null, state.players);
+  const umpireRequest = useRegistrationPage<DirectorUmpire>(memberTab === 'umpire' ? new URLSearchParams({
+    kind: 'directors', tournamentId: tournament.id, page: String(umpirePage), pageSize: String(umpirePageSize),
+    search: umpireSearch, status: umpireStatus,
+  }).toString() : null, state.umpires);
+  const listedPlayerTotal = playerRequest.page?.pagination.total || 0;
+  const listedUmpireTotal = umpireRequest.page?.pagination.total || 0;
   const [revealedDirectorCodes, setRevealedDirectorCodes] = useState<Record<string, string>>({});
   const [revealedPlayerStatusCodes, setRevealedPlayerStatusCodes] = useState<Record<string, string>>({});
 
@@ -138,6 +147,9 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
   const [showOnlineLinksModal, setShowOnlineLinksModal] = useState(false);
   const [showDirectorOnlineModal, setShowDirectorOnlineModal] = useState(false);
   const [editPlayer, setEditPlayer] = useState<PlayerRecord | null>(null);
+  const [editPlayerId, setEditPlayerId] = useState<string | null>(null);
+  const [editError, setEditError] = useState('');
+  const [editRetry, setEditRetry] = useState(0);
   const [showUmpireModal, setShowUmpireModal] = useState(false);
   const [editingUmpire, setEditingUmpire] = useState<DirectorUmpire | null>(null);
   const [historyUmpire, setHistoryUmpire] = useState<DirectorUmpire | null>(null);
@@ -223,24 +235,22 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
   // New Umpire form (Staff registration)
   const [umpForm, setUmpForm] = useState(createInitialUmpForm);
 
-  const tPlayers = useMemo(
-    () => state.players.filter((p) => p.tournamentId === tournament.id),
-    [state.players, tournament.id]
-  );
-  const activePlayerTotal = useMemo(
-    () => tPlayers.filter((player) => !player.withdrawn && player.documentStatus !== 'rejected').length,
-    [tPlayers]
-  );
-  const inactivePlayerTotal = tPlayers.length - activePlayerTotal;
-
-  const tUmpires = useMemo(
-    () => state.umpires.filter((u) => u.tournamentId === tournament.id),
-    [state.umpires, tournament.id]
-  );
-  const historyMatch = useMemo(
-    () => state.matches.find((match) => match.id === historyMatchId) || null,
-    [state.matches, historyMatchId]
-  );
+  const activePlayerTotal = workspaceOverview?.active ?? 0;
+  const inactivePlayerTotal = (workspaceOverview?.totalEntries ?? 0) - activePlayerTotal;
+  const umpireTotal = workspaceOverview?.directors ?? 0;
+  const [loadedHistoryMatch, setLoadedHistoryMatch] = useState<MatchRecord | null>(null);
+  const historyMatch = loadedHistoryMatch?.id === historyMatchId ? loadedHistoryMatch : null;
+  useEffect(() => {
+    if (!historyMatchId) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ tournamentId: tournament.id, view: 'member', matchId: historyMatchId });
+    void apiFetch<MatchRecord>(`/api/workspace?${params}`, { signal: controller.signal })
+      .then((match) => { if (!controller.signal.aborted) setLoadedHistoryMatch(match); })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) notify('error', error instanceof Error ? error.message : 'โหลดประวัติแมตช์ไม่สำเร็จ');
+      });
+    return () => controller.abort();
+  }, [historyMatchId, tournament.id, notify]);
 
   useEffect(() => {
     setPlayerPage(1);
@@ -256,28 +266,8 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
     setUmpirePage(1);
   }, [tournament.id, umpireSearch, umpireStatus]);
 
-  useEffect(() => {
-    const params = new URLSearchParams({
-      kind: 'players', tournamentId: tournament.id, page: String(playerPage), pageSize: String(playerPageSize),
-      search, division: filterDiv, payment: filterPay, checkIn: filterCheckIn, includeWithdrawn: 'true',
-    });
-    void apiFetch<{ items: PlayerRecord[]; pagination: { total: number } }>(`/api/registrations?${params}`)
-      .then((result) => { setListedPlayers(result.items); setListedPlayerTotal(result.pagination.total); })
-      .catch((error) => notify('error', error instanceof Error ? error.message : 'โหลดรายชื่อนักกีฬาไม่สำเร็จ'));
-  }, [tournament.id, playerPage, playerPageSize, search, filterDiv, filterPay, filterCheckIn, state.players, notify]);
-
-  useEffect(() => {
-    const params = new URLSearchParams({
-      kind: 'directors', tournamentId: tournament.id, page: String(umpirePage), pageSize: String(umpirePageSize),
-      search: umpireSearch, status: umpireStatus,
-    });
-    void apiFetch<{ items: DirectorUmpire[]; pagination: { total: number } }>(`/api/registrations?${params}`)
-      .then((result) => { setListedUmpires(result.items); setListedUmpireTotal(result.pagination.total); })
-      .catch((error) => notify('error', error instanceof Error ? error.message : 'โหลดรายชื่อกรรมการไม่สำเร็จ'));
-  }, [tournament.id, umpirePage, umpirePageSize, umpireSearch, umpireStatus, state.umpires, notify]);
-
-  const paginatedPlayers = listedPlayers;
-  const paginatedUmpires = listedUmpires;
+  const paginatedPlayers = (playerRequest.page?.items || []).map(normalizeRegistrationRow);
+  const paginatedUmpires = umpireRequest.page?.items || [];
 
   const handleBulkAction = async (action: 'approve' | 'checkin') => {
     if (selectedIds.length === 0) return;
@@ -304,7 +294,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
   const handleUpdatePlayer = async (id: string, patch: Partial<PlayerRecord>, msg: string) => {
     try {
       const withdrawing = patch.withdrawn === true;
-      const result = await apiFetch<{ entity?: PlayerRecord }>(`/api/players/${id}`, {
+      const result = await apiFetch<{ entity?: PlayerRecord }>(`/api/players/${id}?view=summary`, {
         method: withdrawing ? 'DELETE' : 'PATCH',
         body: withdrawing ? undefined : JSON.stringify(patch),
       });
@@ -327,7 +317,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
     }
   };
 
-  const openEditPlayer = (player: PlayerRecord) => {
+  const openEditPlayer = useCallback((player: PlayerRecord) => {
     const primary = player.members?.[0] || {
       role: 'primary' as const,
       firstName: player.firstName,
@@ -387,7 +377,22 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
       partnerProvince: partner?.province || player.partnerProvince || '',
       members: partner ? [primary, partner] : [primary],
     });
-  };
+  }, []);
+
+  useEffect(() => {
+    setEditError('');
+    if (!editPlayerId || memberTab !== 'player') return;
+    const controller = new AbortController();
+    void loadRegistrationDetail(tournament.id, editPlayerId, controller.signal).then((player) => {
+      if (!controller.signal.aborted) {
+        openEditPlayer(player);
+        setEditPlayerId(null);
+      }
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) setEditError(error instanceof Error ? error.message : 'โหลดรายละเอียดใบสมัครไม่สำเร็จ');
+    });
+    return () => controller.abort();
+  }, [editPlayerId, editRetry, memberTab, openEditPlayer, tournament.id]);
 
   const updateEditMember = <K extends keyof AthleteRegistrationValues>(
     index: number,
@@ -424,21 +429,14 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
     const result: Record<string, { remaining: number; unlimited: boolean; full: boolean }> = {};
     tournament.divisions.filter((division) => division.enabled).forEach((division) => {
       const format = getDivisionFormat(division);
-      const registered = state.players.filter((player) =>
-        player.tournamentId === tournament.id &&
-        player.divisionId === division.id &&
-        player.format === format &&
-        !player.withdrawn &&
-        player.documentStatus !== 'rejected' &&
-        !player.waitingList
-      ).length;
+      const registered = workspaceOverview?.divisionCounts[`${division.id}|${format}`] ?? 0;
       const rawQuota = format === 'doubles' ? division.quotaDoubles : division.quotaSingles;
       const unlimited = rawQuota === 'unlimited';
       const remaining = unlimited ? -1 : Math.max(0, Number(rawQuota) - registered);
       result[`${division.id}|${format}`] = { remaining, unlimited, full: !unlimited && remaining === 0 };
     });
     return result;
-  }, [state.players, tournament.divisions, tournament.id]);
+  }, [workspaceOverview, tournament.divisions]);
   const selectedDivision = useMemo(
     () =>
       tournament.divisions.find((d) => d.enabled && d.id === regForm.divisionId && !divisionAvailability[`${d.id}|${getDivisionFormat(d)}`]?.full) ||
@@ -698,7 +696,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
         method: 'POST',
         body: JSON.stringify({
           id: `ump-${Date.now()}`,
-          code: `UMP-0${tUmpires.length + 1}`,
+          code: `UMP-0${umpireTotal + 1}`,
           tournamentId: tournament.id,
           ...normalizedUmpForm,
           codeExpiresAt: `${tournament.endDate} 23:59`,
@@ -720,6 +718,26 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
       notify('success', `ลงทะเบียนกรรมการพร้อมรหัส 12 หลัก (${created.loginCode}) แล้ว กรุณาบันทึกรหัสนี้`);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'เพิ่มกรรมการไม่สำเร็จ');
+    }
+  };
+
+  const [loadingUmpireId, setLoadingUmpireId] = useState<string | null>(null);
+  const loadUmpire = async (umpire: DirectorUmpire, view: 'edit' | 'history') => {
+    if (loadingUmpireId) return;
+    setLoadingUmpireId(umpire.id);
+    try {
+      const params = new URLSearchParams({ tournamentId: tournament.id, view });
+      const detail = await apiFetch<DirectorUmpire>(`/api/umpires/${encodeURIComponent(umpire.id)}?${params}`);
+      if (view === 'history') {
+        setHistoryMatchId(null);
+        setHistoryUmpire(detail);
+      } else {
+        openEditUmpire(detail);
+      }
+    } catch (error) {
+      notify('error', error instanceof Error ? error.message : 'โหลดข้อมูลกรรมการไม่สำเร็จ');
+    } finally {
+      setLoadingUmpireId(null);
     }
   };
 
@@ -804,7 +822,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                 : 'text-[#525C6B] dark:text-[#9AA8BC]'
             }`}
           >
-            กรรมการ / Director ({listedUmpireTotal || tUmpires.length})
+            กรรมการ / Director ({umpireTotal})
           </button>
         </div>
 
@@ -920,7 +938,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
             )}
           </div>
 
-          {paginatedPlayers.length === 0 ? (
+          {playerRequest.loading || playerRequest.error ? <RegistrationLoadStatus {...playerRequest} /> : paginatedPlayers.length === 0 ? (
             <EmptyStateCard
               title="ไม่พบรายชื่อนักกีฬา"
               description="ลองเปลี่ยนคำค้นหาหรือตัวกรอง"
@@ -1144,7 +1162,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                             )}
                             {hasPermission('approveRegistration') && (
                               <button
-                                onClick={() => openEditPlayer(p)}
+                                onClick={() => setEditPlayerId(p.id)}
                                 className="min-h-[34px] px-2.5 rounded-lg border border-[#E2DFD5] dark:border-[#25354C] font-medium"
                               >
                                 แก้ไขข้อมูล
@@ -1160,7 +1178,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
             </div>
           )}
           <PaginationBar
-            page={playerPage}
+            page={playerRequest.page?.pagination.page || playerPage}
             pageSize={playerPageSize}
             totalItems={listedPlayerTotal}
             onPageChange={setPlayerPage}
@@ -1184,7 +1202,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
               </select>
             </div>
           </div>
-          {paginatedUmpires.length === 0 ? (
+          {umpireRequest.loading || umpireRequest.error ? <RegistrationLoadStatus {...umpireRequest} /> : paginatedUmpires.length === 0 ? (
             <EmptyStateCard title="ไม่พบกรรมการ" description="ลองเปลี่ยนคำค้นหาหรือสถานะ หรือเปิด QR เพื่อรับสมัครกรรมการออนไลน์" />
           ) : (
           <div className="space-y-2">
@@ -1243,13 +1261,13 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                       <span><strong>{u.hoursWorked || 0}</strong> ชั่วโมง</span>
                     </div>
                     <div className="flex flex-wrap justify-start gap-1.5 xl:justify-end">
-                      <button disabled={!hasPermission('assignUmpire')} onClick={() => openEditUmpire(u)} className="min-h-9 rounded-lg border border-[#BBDCCF] px-2.5 text-xs font-semibold text-[#156143] disabled:opacity-40 dark:border-[#24533F] dark:text-[#4ADE80]">แก้ไขข้อมูล</button>
+                      <button disabled={!hasPermission('assignUmpire') || Boolean(loadingUmpireId)} onClick={() => void loadUmpire(u, 'edit')} className="min-h-9 rounded-lg border border-[#BBDCCF] px-2.5 text-xs font-semibold text-[#156143] disabled:opacity-40 dark:border-[#24533F] dark:text-[#4ADE80]">{loadingUmpireId === u.id ? 'กำลังโหลด...' : 'แก้ไขข้อมูล'}</button>
                       <details className="group relative z-40">
                         <summary className="flex min-h-9 cursor-pointer list-none items-center rounded-lg bg-[#142642] px-3 text-xs font-semibold text-white">จัดการ ▾</summary>
                         <div className="absolute bottom-full left-0 right-auto z-50 mb-1 w-52 overflow-hidden rounded-xl border border-[#E2DFD5] bg-white p-1.5 shadow-xl dark:border-[#25354C] dark:bg-[#131E2E] xl:left-auto xl:right-0">
                           <button disabled={!hasPermission('assignUmpire')} onClick={() => handleRegenerateCode(u)} className="flex min-h-9 w-full items-center rounded-lg px-2.5 text-left text-xs hover:bg-[#F7F6F2] disabled:opacity-40 dark:hover:bg-[#1B293D]"><RefreshCw className="mr-2 h-3.5 w-3.5" />สร้างรหัสใหม่</button>
                           <button disabled={!revealedCode} title={revealedCode ? 'สร้าง QR สำหรับรหัสที่เพิ่งออก' : 'กดสร้างรหัสใหม่ก่อน'} onClick={() => setQrUmpire({ ...u, loginCode12: revealedCode })} className="flex min-h-9 w-full items-center rounded-lg px-2.5 text-left text-xs hover:bg-[#F7F6F2] disabled:opacity-40 dark:hover:bg-[#1B293D]"><QrCode className="mr-2 h-3.5 w-3.5" />QR เข้าแอปกรรมการ</button>
-                          <button onClick={() => { setHistoryUmpire(u); setHistoryMatchId(null); }} className="flex min-h-9 w-full items-center rounded-lg px-2.5 text-left text-xs hover:bg-[#F7F6F2] dark:hover:bg-[#1B293D]">ประวัติ ({u.history?.length || 0})</button>
+                          <button disabled={Boolean(loadingUmpireId)} onClick={() => void loadUmpire(u, 'history')} className="flex min-h-9 w-full items-center rounded-lg px-2.5 text-left text-xs hover:bg-[#F7F6F2] dark:hover:bg-[#1B293D]">ประวัติ ({u.assignedMatches || 0})</button>
                           <button disabled={!hasPermission('assignUmpire')} onClick={async () => { await apiFetch(`/api/umpires/${u.id}`, { method: 'PATCH', body: JSON.stringify({ active: !u.active }) }); patchUmpire(u.id, { active: !u.active }); notify('info', `${u.firstName}: ${!u.active ? 'เปิดใช้งาน' : 'Revoke รหัสแล้ว'}`); }} className="flex min-h-9 w-full items-center rounded-lg px-2.5 text-left text-xs text-[#B91C1C] hover:bg-[#FEF2F2] disabled:opacity-40 dark:text-[#F87171] dark:hover:bg-[#361215]">{u.active ? 'ยกเลิกรหัสเข้าใช้' : 'เปิดใช้งานกรรมการ'}</button>
                         </div>
                       </details>
@@ -1261,7 +1279,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
           </div>
           )}
           <PaginationBar
-            page={umpirePage}
+            page={umpireRequest.page?.pagination.page || umpirePage}
             pageSize={umpirePageSize}
             totalItems={listedUmpireTotal}
             onPageChange={setUmpirePage}
@@ -1855,6 +1873,12 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
       )}
 
       {/* Edit player information / Withdraw Modal */}
+      {memberTab === 'player' && editPlayerId && (
+        <div className="flex items-center gap-3">
+          <RegistrationLoadStatus loading={!editError} error={editError} retry={() => setEditRetry((value) => value + 1)} />
+          <button type="button" onClick={() => setEditPlayerId(null)}>ยกเลิก</button>
+        </div>
+      )}
       {editPlayer && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-0 sm:p-4" role="dialog" aria-modal="true">
           <div className="flex max-h-[100dvh] w-full max-w-5xl flex-col overflow-hidden rounded-none border border-[#E2DFD5] bg-white shadow-2xl dark:border-[#25354C] dark:bg-[#131E2E] sm:max-h-[92vh] sm:rounded-2xl">

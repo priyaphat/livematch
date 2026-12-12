@@ -1,12 +1,38 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestPublicRegistrationImageLimits(t *testing.T) {
+	png := func(size int) string {
+		raw := make([]byte, size)
+		copy(raw, "\x89PNG\r\n\x1a\n")
+		return "data:image/png;base64," + base64.StdEncoding.EncodeToString(raw)
+	}
+	maxPhoto := png(tournamentImageMaxBytes)
+	entry := map[string]any{"photoUrl": maxPhoto, "partnerPhotoUrl": maxPhoto}
+	members := []map[string]any{{}, {"photoUrl": maxPhoto}}
+	if err := validatePublicRegistrationImages(entry, members); err != nil {
+		t.Fatalf("two 5 MiB photos should fit: %+v", err)
+	}
+	if members[0]["photoUrl"] != maxPhoto {
+		t.Fatal("member photo must be restored from the top-level photo")
+	}
+	entry["teamLogoUrl"] = png(8)
+	if err := validatePublicRegistrationImages(entry, members); err == nil || err.Code != "registration_images_too_large" {
+		t.Fatalf("team logo must count toward 10 MiB total: %+v", err)
+	}
+	entry["photoUrl"] = png(tournamentImageMaxBytes + 1)
+	if err := validatePublicRegistrationImages(entry, members); err == nil || err.Code != "registration_image_too_large" {
+		t.Fatalf("each image must be capped at 5 MiB: %+v", err)
+	}
+}
 
 func TestCapacityCoinCost(t *testing.T) {
 	for _, tc := range []struct{ capacity, free, per, want int }{{10, 20, 10, 0}, {20, 20, 10, 0}, {21, 20, 10, 10}, {40, 20, 10, 200}} {

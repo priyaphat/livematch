@@ -28,13 +28,15 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { apiFetch, stageTournamentFile } from '../../services/api';
+import { loadRegistrationDetail, normalizeRegistrationRow, useRegistrationPage } from '../../services/registrations';
 import { DirectorUmpire, PlayerRecord, Tournament, VerifyStatus } from '../../types/tournament';
 import { formatUploadBytes, optimizeTournamentImageDataUrl, TOURNAMENT_IMAGE_UPLOAD_HELP } from '../../utils/imageUpload';
 import { EmptyStateCard, PaginationBar, StatusIndicator, TeamLogoBadge } from '../common/UIPrimitives';
+import { RegistrationLoadStatus } from '../common/RegistrationLoadStatus';
 
 type SubTab = 'players' | 'directors' | 'payments';
 type StatusFilter = 'pending' | 'all' | 'approved' | 'rejected';
-type PaymentFilter = 'pending_verify' | 'all' | 'rejected' | 'partial' | 'paid';
+type PaymentFilter = 'pending_verify' | 'all' | 'rejected' | 'awaiting_slip' | 'partial' | 'paid';
 
 const REJECT_SLIP_PRESETS = [
   'ยอดเงินในสลิปไม่ตรงกับค่าสมัคร',
@@ -44,7 +46,7 @@ const REJECT_SLIP_PRESETS = [
 ];
 
 export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ tournament }) => {
-  const { state, hasPermission, notify } = useApp();
+  const { state, workspaceOverview, hasPermission, notify } = useApp();
 
   const [subTab, setSubTab] = useState<SubTab>('players');
 
@@ -54,6 +56,10 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
   const [playerSearch, setPlayerSearch] = useState('');
   const [selectedPlayerIds, setSelectedPlayerIds] = useState<string[]>([]);
   const [detailPlayer, setDetailPlayer] = useState<PlayerRecord | null>(null);
+  const [detailPlayerId, setDetailPlayerId] = useState<string | null>(null);
+  const [paymentDetail, setPaymentDetail] = useState<PlayerRecord | null>(null);
+  const [detailError, setDetailError] = useState('');
+  const [detailRetry, setDetailRetry] = useState(0);
   const [assessmentDivisionId, setAssessmentDivisionId] = useState('');
 
   // Director Approval filters
@@ -88,15 +94,22 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
   const [paymentRefreshTick, setPaymentRefreshTick] = useState(0);
   const [playerRefreshTick, setPlayerRefreshTick] = useState(0);
   const [directorRefreshTick, setDirectorRefreshTick] = useState(0);
-  const [listedPlayers, setListedPlayers] = useState<PlayerRecord[]>([]);
-  const [listedPlayerTotal, setListedPlayerTotal] = useState(0);
-  const [listedDirectors, setListedDirectors] = useState<DirectorUmpire[]>([]);
-  const [listedDirectorTotal, setListedDirectorTotal] = useState(0);
-  const [listedPayments, setListedPayments] = useState<PlayerRecord[]>([]);
-  const [listedPaymentTotal, setListedPaymentTotal] = useState(0);
-  const [playerCounts, setPlayerCounts] = useState<Record<string, number>>({});
-  const [directorCounts, setDirectorCounts] = useState<Record<string, number>>({});
-  const [paymentCounts, setPaymentCounts] = useState<Record<string, number>>({});
+  const playerRequest = useRegistrationPage<PlayerRecord>(subTab === 'players' ? new URLSearchParams({
+    kind: 'players', tournamentId: tournament.id, page: String(playerPage), pageSize: String(playerPageSize),
+    search: playerSearch, status: playerStatusFilter, source: playerSourceFilter,
+  }).toString() : null, state.players, playerRefreshTick);
+  const directorRequest = useRegistrationPage<DirectorUmpire>(subTab === 'directors' ? new URLSearchParams({
+    kind: 'directors', tournamentId: tournament.id, page: String(directorPage), pageSize: String(directorPageSize),
+    search: directorSearch, status: directorStatusFilter,
+  }).toString() : null, state.umpires, directorRefreshTick);
+  const paymentRequest = useRegistrationPage<PlayerRecord>(subTab === 'payments' ? new URLSearchParams({
+    kind: 'payments', tournamentId: tournament.id, page: String(paymentPage), pageSize: String(paymentPageSize),
+    search: paymentSearch, payment: paymentFilter,
+  }).toString() : null, state.players, paymentRefreshTick);
+  const playerCounts = playerRequest.page?.counts || {};
+  const directorCounts = directorRequest.page?.counts || {};
+  const paymentCounts = paymentRequest.page?.counts || {};
+  const activeRequest = { players: playerRequest, directors: directorRequest, payments: paymentRequest }[subTab];
 
   // Reject Reason Modal state
   const [rejectTarget, setRejectTarget] = useState<
@@ -108,77 +121,38 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
   const [rejectReason, setRejectReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const tPlayers = useMemo(
-    () => state.players.filter((p) => p.tournamentId === tournament.id && !p.withdrawn),
-    [state.players, tournament.id]
-  );
-
-  const onlinePlayers = useMemo(
-    () => tPlayers.filter((p) => p.registrationSource === 'online'),
-    [tPlayers]
-  );
-
   const assessmentDivisions = useMemo(() => {
     if (!detailPlayer) return [];
     return tournament.divisions
       .filter((division) => division.enabled && division.formats.includes(detailPlayer.format))
       .map((division) => {
-        const registered = tPlayers.filter(
-          (player) =>
-            player.id !== detailPlayer.id &&
-            player.divisionId === division.id &&
-            player.format === detailPlayer.format &&
-            player.documentStatus !== 'rejected' &&
-            !player.withdrawn &&
-            !player.waitingList
-        ).length;
+        const occupied = workspaceOverview?.divisionCounts[`${division.id}|${detailPlayer.format}`] ?? 0;
+        const countsCurrentPlayer = detailPlayer.divisionId === division.id &&
+          detailPlayer.documentStatus !== 'rejected' && !detailPlayer.withdrawn && !detailPlayer.waitingList;
+        const registered = Math.max(0, occupied - Number(countsCurrentPlayer));
         const quota = detailPlayer.format === 'singles' ? division.quotaSingles : division.quotaDoubles;
         const full = quota !== 'unlimited' && registered >= quota;
         const fee = detailPlayer.format === 'singles' ? division.entryFeeSingles : division.entryFeeDoubles;
         return { division, registered, quota, full, fee };
       });
-  }, [detailPlayer, tournament.divisions, tPlayers]);
+  }, [detailPlayer, tournament.divisions, workspaceOverview]);
 
   const selectedAssessmentDivision = assessmentDivisions.find(
     ({ division }) => division.id === assessmentDivisionId
   );
 
-  const tUmpires = useMemo(
-    () => state.umpires.filter((u) => u.tournamentId === tournament.id),
-    [state.umpires, tournament.id]
-  );
-
   // Pending badges
   const counts = useMemo(() => {
-    const pendingPlayers = playerCounts.pending ?? tPlayers.filter((p) => p.documentStatus === 'pending').length;
-    const pendingDirectors = directorCounts.pending ?? tUmpires.filter(
-      (u) => (u.approvalStatus || 'approved') === 'pending'
-    ).length;
-    const pendingPayments = paymentCounts.pending_verify ?? onlinePlayers.filter(
-      (p) => p.paymentStatus === 'pending_verify' && Boolean(p.slipImageUrl)
-    ).length;
-    const pendingVerifyAmount = onlinePlayers
-      .filter((p) => p.paymentStatus === 'pending_verify')
-      .reduce((sum, p) => sum + (p.slipTransferAmount ?? p.amountDue), 0);
+    const pendingPlayers = workspaceOverview?.pendingPlayers ?? playerCounts.pending ?? 0;
+    const pendingDirectors = workspaceOverview?.pendingDirectors ?? directorCounts.pending ?? 0;
+    const pendingPayments = workspaceOverview?.pendingPayments ?? paymentCounts.pending_verify ?? 0;
+    const pendingVerifyAmount = workspaceOverview?.pendingAmount ?? 0;
 
     return { pendingPlayers, pendingDirectors, pendingPayments, pendingVerifyAmount };
-  }, [tPlayers, tUmpires, onlinePlayers, playerCounts, directorCounts, paymentCounts]);
+  }, [workspaceOverview, playerCounts, directorCounts, paymentCounts]);
 
-  useEffect(() => {
-    if (
-      listedPayments.length > 0 &&
-      (!activePaymentPlayerId || !listedPayments.some((p) => p.id === activePaymentPlayerId))
-    ) {
-      setActivePaymentPlayerId(listedPayments[0].id);
-    } else if (listedPayments.length === 0) {
-      setActivePaymentPlayerId(null);
-    }
-  }, [listedPayments, activePaymentPlayerId]);
-
-  const activePaymentPlayer = useMemo(
-    () => listedPayments.find((p) => p.id === activePaymentPlayerId) || null,
-    [listedPayments, activePaymentPlayerId]
-  );
+  const activePaymentPlayer = paymentDetail?.id === activePaymentPlayerId &&
+    paymentRequest.page?.items.some((player) => player.id === activePaymentPlayerId) ? paymentDetail : null;
 
   useEffect(() => {
     setPlayerPage(1);
@@ -193,47 +167,31 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
   }, [tournament.id, paymentFilter, paymentSearch, paymentPageSize]);
 
   useEffect(() => {
+    const id = subTab === 'players' ? detailPlayerId : subTab === 'payments' ? activePaymentPlayerId : null;
+    setDetailError('');
+    if (!id) return;
     const controller = new AbortController();
-    const params = new URLSearchParams({ kind: 'players', tournamentId: tournament.id, page: String(playerPage), pageSize: String(playerPageSize), search: playerSearch, status: playerStatusFilter, source: playerSourceFilter });
-    void apiFetch<{items: PlayerRecord[]; counts: Record<string, number>; pagination: {page: number; total: number}}>(`/api/registrations?${params}`, { signal: controller.signal }).then((data) => { setListedPlayers(data.items); setListedPlayerTotal(data.pagination.total); setPlayerCounts(data.counts || {}); if (data.pagination.page !== playerPage) setPlayerPage(data.pagination.page); }).catch((error) => { if (!(error instanceof DOMException && error.name === 'AbortError')) notify('error', error instanceof Error ? error.message : 'โหลดใบสมัครไม่สำเร็จ'); });
-    return () => controller.abort();
-  }, [tournament.id, playerPage, playerPageSize, playerSearch, playerStatusFilter, playerSourceFilter, playerRefreshTick, notify]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const params = new URLSearchParams({ kind: 'directors', tournamentId: tournament.id, page: String(directorPage), pageSize: String(directorPageSize), search: directorSearch, status: directorStatusFilter });
-    void apiFetch<{items: DirectorUmpire[]; counts: Record<string, number>; pagination: {page: number; total: number}}>(`/api/registrations?${params}`, { signal: controller.signal }).then((data) => { setListedDirectors(data.items); setListedDirectorTotal(data.pagination.total); setDirectorCounts(data.counts || {}); if (data.pagination.page !== directorPage) setDirectorPage(data.pagination.page); }).catch((error) => { if (!(error instanceof DOMException && error.name === 'AbortError')) notify('error', error instanceof Error ? error.message : 'โหลดใบสมัครกรรมการไม่สำเร็จ'); });
-    return () => controller.abort();
-  }, [tournament.id, directorPage, directorPageSize, directorSearch, directorStatusFilter, directorRefreshTick, notify]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const params = new URLSearchParams({ kind: 'payments', tournamentId: tournament.id, page: String(paymentPage), pageSize: String(paymentPageSize), search: paymentSearch, payment: paymentFilter });
-    void apiFetch<{items: PlayerRecord[]; counts: Record<string, number>; pagination: {page: number; total: number}}>(`/api/registrations?${params}`, { signal: controller.signal }).then((data) => { setListedPayments(data.items); setListedPaymentTotal(data.pagination.total); setPaymentCounts(data.counts || {}); if (data.pagination.page !== paymentPage) setPaymentPage(data.pagination.page); }).catch((error) => { if (!(error instanceof DOMException && error.name === 'AbortError')) notify('error', error instanceof Error ? error.message : 'โหลดรายการชำระเงินไม่สำเร็จ'); });
-    return () => controller.abort();
-  }, [tournament.id, paymentPage, paymentPageSize, paymentSearch, paymentFilter, paymentRefreshTick, notify]);
-
-  useEffect(() => {
-    if (subTab !== 'payments') return undefined;
-    const reloadPayments = () => {
-      if (document.visibilityState === 'visible') {
-        setPaymentRefreshTick((value) => value + 1);
+    if (subTab === 'payments') setPaymentDetail(null);
+    loadRegistrationDetail(tournament.id, id, controller.signal).then((player) => {
+      if (controller.signal.aborted) return;
+      if (subTab === 'payments') setPaymentDetail(player);
+      else {
+        setDetailPlayer(player);
+        setAssessmentDivisionId(player.divisionId);
+        setDetailPlayerId(null);
       }
-    };
-    reloadPayments();
-    const intervalId = window.setInterval(reloadPayments, 15_000);
-    window.addEventListener('focus', reloadPayments);
-    document.addEventListener('visibilitychange', reloadPayments);
-    return () => {
-      window.clearInterval(intervalId);
-      window.removeEventListener('focus', reloadPayments);
-      document.removeEventListener('visibilitychange', reloadPayments);
-    };
-  }, [subTab, tournament.id]);
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) setDetailError(error instanceof Error ? error.message : 'โหลดรายละเอียดไม่สำเร็จ');
+    });
+    return () => controller.abort();
+  }, [subTab, tournament.id, detailPlayerId, activePaymentPlayerId, detailRetry, paymentRefreshTick]);
 
-  const paginatedPlayers = listedPlayers;
-  const paginatedDirectors = listedDirectors;
-  const paginatedPaymentPlayers = listedPayments;
+  const paginatedPlayers = (playerRequest.page?.items || []).map(normalizeRegistrationRow);
+  const paginatedDirectors = directorRequest.page?.items || [];
+  const paginatedPaymentPlayers = (paymentRequest.page?.items || []).map(normalizeRegistrationRow);
+  const listedPlayerTotal = playerRequest.page?.pagination.total || 0;
+  const listedDirectorTotal = directorRequest.page?.pagination.total || 0;
+  const listedPaymentTotal = paymentRequest.page?.pagination.total || 0;
 
   // Handlers
   const handleReviewPlayer = async (
@@ -364,10 +322,11 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
   ) => {
     setSubmitting(true);
     try {
-      await apiFetch(`/api/players/${player.id}/review-payment`, {
+      await apiFetch(`/api/players/${player.id}/review-payment?view=summary`, {
         method: 'POST',
         body: JSON.stringify({ decision, paidAmount, reason }),
       });
+      setActivePaymentPlayerId(null);
       setPaymentRefreshTick((value) => value + 1);
       setPlayerRefreshTick((value) => value + 1);
       notify(
@@ -486,7 +445,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
             {counts.pendingPlayers}
           </div>
           <div className="text-[11px] text-[#525C6B] dark:text-[#9AA8BC] mt-0.5">
-            จากทั้งหมด {tPlayers.length} ทีม/คน
+            จากทั้งหมด {workspaceOverview?.applicants ?? 0} ทีม/คน
           </div>
         </button>
 
@@ -528,7 +487,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
             {counts.pendingPayments}
           </div>
           <div className="text-[11px] text-[#525C6B] dark:text-[#9AA8BC] mt-0.5">
-            ผู้สมัครออนไลน์ {onlinePlayers.length} รายการ
+            ผู้สมัครออนไลน์ {workspaceOverview?.online ?? 0} รายการ
           </div>
         </button>
 
@@ -681,7 +640,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
             </div>
           )}
 
-          {paginatedPlayers.length === 0 ? (
+          {activeRequest.loading || activeRequest.error ? <RegistrationLoadStatus {...activeRequest} /> : paginatedPlayers.length === 0 ? (
             <EmptyStateCard
               title="ไม่มีรายการนักกีฬาในสถานะนี้"
               description="ลองสลับตัวกรองเป็น 'ทั้งหมด' เพื่อดูรายการที่อนุมัติแล้ว"
@@ -840,13 +799,13 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                     <div className="flex flex-wrap items-center gap-2 shrink-0 pl-6 lg:pl-0">
                       <button
                         type="button"
-                        onClick={() => { setDetailPlayer(p); setAssessmentDivisionId(p.divisionId); }}
+                        onClick={() => setDetailPlayerId(p.id)}
                         className="min-h-[38px] px-3 rounded-lg border border-[#B9D8CB] text-[#156143] dark:border-[#24533F] dark:text-[#86E0B4] hover:bg-[#F1FAF6] dark:hover:bg-[#10291E] text-xs font-semibold inline-flex items-center gap-1.5"
                       >
                         <Eye className="w-3.5 h-3.5" />
                         <span>ดูข้อมูล / ประเมินมือ</span>
                       </button>
-                      {isOnline && p.paymentStatus === 'pending_verify' && (
+                      {p.paymentStatus === 'pending_verify' && (
                         <button
                           type="button"
                           onClick={() => {
@@ -892,7 +851,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                 );
               })}
               <PaginationBar
-                page={playerPage}
+                page={playerRequest.page?.pagination.page || playerPage}
                 pageSize={playerPageSize}
                 totalItems={listedPlayerTotal}
                 onPageChange={setPlayerPage}
@@ -943,7 +902,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
             </div>
           </div>
 
-          {paginatedDirectors.length === 0 ? (
+          {activeRequest.loading || activeRequest.error ? <RegistrationLoadStatus {...activeRequest} /> : paginatedDirectors.length === 0 ? (
             <EmptyStateCard
               title="ไม่มีคำขออนุมัติกรรมการในสถานะนี้"
               description="เปิด QR สมัครออนไลน์ได้จากเมนู สมาชิก › กรรมการ หรือสลับดูสถานะทั้งหมด"
@@ -1106,7 +1065,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                 })}
               </div>
               <PaginationBar
-                page={directorPage}
+                page={directorRequest.page?.pagination.page || directorPage}
                 pageSize={directorPageSize}
                 totalItems={listedDirectorTotal}
                 onPageChange={setDirectorPage}
@@ -1126,16 +1085,17 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
               {(
                 [
                   { id: 'pending_verify', label: `รอตรวจสลิป (${counts.pendingPayments})` },
-                  { id: 'rejected', label: 'สลิปไม่ผ่าน / รอแนบใหม่' },
+                  { id: 'rejected', label: 'สลิปไม่ผ่าน' },
+                  { id: 'awaiting_slip', label: 'รอแนบสลิป' },
                   { id: 'partial', label: 'ชำระบางส่วน' },
                   { id: 'paid', label: 'ยืนยันแล้ว' },
-                  { id: 'all', label: 'สมัครออนไลน์ทั้งหมด' },
+                  { id: 'all', label: 'ทั้งหมด' },
                 ] as { id: PaymentFilter; label: string }[]
               ).map((f) => (
                 <button
                   key={f.id}
                   type="button"
-                  onClick={() => setPaymentFilter(f.id)}
+                  onClick={() => { setPaymentFilter(f.id); setActivePaymentPlayerId(null); }}
                   className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors ${
                     paymentFilter === f.id
                       ? 'bg-[#156143] text-white'
@@ -1158,10 +1118,10 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
             </div>
           </div>
 
-          {paginatedPaymentPlayers.length === 0 ? (
+          {activeRequest.loading || activeRequest.error ? <RegistrationLoadStatus {...activeRequest} /> : paginatedPaymentPlayers.length === 0 ? (
             <EmptyStateCard
-              title="ไม่มีรายการชำระเงินออนไลน์ในหมวดนี้"
-              description="เลือกดู 'สมัครออนไลน์ทั้งหมด' เพื่อตรวจดูรายการที่ยืนยันชำระเงินแล้วหรือรอแนบสลิป"
+              title="ไม่มีรายการชำระเงินในหมวดนี้"
+              description="เลือกแท็บทั้งหมดเพื่อดูรายการชำระเงินทุกสถานะ"
             />
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
@@ -1235,7 +1195,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                   );
                 })}
                 <PaginationBar
-                  page={paymentPage}
+                  page={paymentRequest.page?.pagination.page || paymentPage}
                   pageSize={paymentPageSize}
                   totalItems={listedPaymentTotal}
                   onPageChange={setPaymentPage}
@@ -1245,6 +1205,9 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
               </div>
 
               {/* Right Side-by-Side Slip Inspector */}
+              {activePaymentPlayerId && paginatedPaymentPlayers.some((player) => player.id === activePaymentPlayerId) && !activePaymentPlayer && (
+                <div className="lg:col-span-7"><RegistrationLoadStatus loading={!detailError} error={detailError} retry={() => setDetailRetry((value) => value + 1)} /></div>
+              )}
               {activePaymentPlayer && (
                 <div className="lg:col-span-7 rounded-xl border border-[#E2DFD5] dark:border-[#25354C] bg-white dark:bg-[#131E2E] p-4 sm:p-5 space-y-4">
                   {(() => {
@@ -1471,6 +1434,12 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
       )}
 
       {/* Player Application Detail / Skill Assessment Modal */}
+      {subTab === 'players' && detailPlayerId && (
+        <div className="flex items-center gap-3">
+          <RegistrationLoadStatus loading={!detailError} error={detailError} retry={() => setDetailRetry((value) => value + 1)} />
+          <button type="button" onClick={() => setDetailPlayerId(null)}>ยกเลิก</button>
+        </div>
+      )}
       {detailPlayer && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-0 sm:p-4" role="dialog" aria-modal="true" onClick={() => setDetailPlayer(null)}>
           <div className="flex max-h-[100dvh] w-full max-w-5xl flex-col overflow-hidden rounded-none border border-[#E2DFD5] bg-white shadow-xl dark:border-[#25354C] dark:bg-[#131E2E] sm:max-h-[92dvh] sm:rounded-2xl" onClick={(event) => event.stopPropagation()}>

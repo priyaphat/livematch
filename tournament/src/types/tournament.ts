@@ -167,6 +167,7 @@ export interface RegistrationConfig {
 }
 
 export interface Tournament {
+  version?: number;
   id: string;
   publicToken?: string;
   name: string;
@@ -537,6 +538,7 @@ export interface GroupStandingRow {
 }
 
 export interface DrawRevision {
+  tournamentId?: string;
   version: number;
   createdAt: string;
   createdBy: string;

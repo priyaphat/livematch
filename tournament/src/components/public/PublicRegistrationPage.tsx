@@ -21,7 +21,13 @@ import {
   getDivisionFormat,
   getRegistrationWindowStatus,
 } from '../../utils/registration';
-import { formatUploadBytes, optimizeTournamentImageDataUrl, TOURNAMENT_IMAGE_UPLOAD_HELP } from '../../utils/imageUpload';
+import {
+  formatUploadBytes,
+  MAX_REGISTRATION_IMAGE_TOTAL_BYTES,
+  optimizeTournamentImageDataUrl,
+  registrationImageBytes,
+  TOURNAMENT_IMAGE_UPLOAD_HELP,
+} from '../../utils/imageUpload';
 import { EmptyStateCard, QRCodeMatrix } from '../common/UIPrimitives';
 import { AthleteRegistrationFields } from '../common/AthleteRegistrationFields';
 
@@ -182,8 +188,17 @@ export const PublicRegistrationPage: React.FC = () => {
       }
     })();
 
+  const totalImageBytes = [form.teamLogoUrl, form.photoUrl, effectiveFormat === 'doubles' ? form.partnerPhotoUrl : '']
+    .reduce((total, image) => total + registrationImageBytes(image), 0);
+  const imagesTooLarge = totalImageBytes > MAX_REGISTRATION_IMAGE_TOTAL_BYTES;
+  const imageSizeError = 'รูปทั้งหมดหลังบีบอัดต้องไม่เกิน 10 MB กรุณาเลือกรูปที่มีขนาดเล็กลง';
+
   const handleSubmit = async () => {
     if (submitLockRef.current || publicLoading) return;
+    if (imagesTooLarge) {
+      notify('error', imageSizeError);
+      return;
+    }
     if (!selectedDivision || !enabledDivisions.some((division) => division.id === selectedDivision.id)) {
       notify('error', 'ข้อมูลระดับมือยังโหลดไม่สมบูรณ์ กรุณารอสักครู่แล้วเลือกใหม่');
       return;
@@ -252,7 +267,7 @@ export const PublicRegistrationPage: React.FC = () => {
               role: 'primary', firstName: form.firstName.trim(), lastName: form.lastName.trim(), nickname: form.nickname.trim(),
               gender: form.gender, birthDate: form.birthDate, nationality: form.nationality,
               idDocumentNo: form.idDocumentNo.trim() || undefined, address: form.address.trim(), phone: form.phone.trim(),
-              email: form.email.trim(), club: form.club.trim() || 'อิสระ', province: form.province.trim() || 'แพร่', shirtSize: form.shirtSize, photoUrl: form.photoUrl,
+              email: form.email.trim(), club: form.club.trim() || 'อิสระ', province: form.province.trim() || 'แพร่', shirtSize: form.shirtSize,
               emergencyContact: form.emergencyContact.trim(), healthInfo: form.healthInfo.trim() || undefined,
               healthConsent: true, pdpaConsent: form.pdpaConsent,
             },
@@ -260,7 +275,7 @@ export const PublicRegistrationPage: React.FC = () => {
               role: 'partner' as const, firstName: form.partnerFirstName.trim(), lastName: form.partnerLastName.trim(), nickname: form.partnerNickname.trim(),
               gender: form.partnerGender, birthDate: form.partnerBirthDate, nationality: form.partnerNationality,
               idDocumentNo: form.partnerIdDocumentNo.trim() || undefined, address: form.partnerAddress.trim(), phone: form.partnerPhone.trim(),
-              email: form.partnerEmail.trim(), club: form.partnerClub.trim() || 'อิสระ', province: form.partnerProvince.trim() || 'แพร่', shirtSize: form.partnerShirtSize, photoUrl: form.partnerPhotoUrl,
+              email: form.partnerEmail.trim(), club: form.partnerClub.trim() || 'อิสระ', province: form.partnerProvince.trim() || 'แพร่', shirtSize: form.partnerShirtSize,
               emergencyContact: form.partnerEmergencyContact.trim(), healthInfo: form.partnerHealthInfo.trim() || undefined,
               healthConsent: form.partnerHealthConsent, pdpaConsent: form.partnerPdpaConsent,
             }] : []),
@@ -289,7 +304,10 @@ export const PublicRegistrationPage: React.FC = () => {
           // Preserve the original registration error; the next page load can retry state retrieval.
         }
       }
-      notify('error', err instanceof Error ? err.message : 'ส่งใบสมัครไม่สำเร็จ');
+      const message = err instanceof ApiError && err.status === 413
+        ? (String(err.data.code ?? '').startsWith('registration_') ? err.message : 'ส่งใบสมัครไม่ได้เพราะไฟล์รูปมีขนาดใหญ่เกินไป กรุณาเลือกรูปที่เล็กลงแล้วลองอีกครั้ง')
+        : err instanceof Error ? err.message : 'ส่งใบสมัครไม่สำเร็จ';
+      notify('error', message);
     } finally {
       submitLockRef.current = false;
       setSubmitting(false);
@@ -698,11 +716,16 @@ export const PublicRegistrationPage: React.FC = () => {
               </span>
             </label>}
 
+            <p className="text-xs text-[#525C6B] dark:text-[#9AA8BC]">
+              รูปทั้งหมดหลังบีบอัด {formatUploadBytes(totalImageBytes)} / 10 MB
+            </p>
+            {imagesTooLarge && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{imageSizeError}</p>}
             <button
               type="button"
               onClick={handleSubmit}
               disabled={
                 submitting ||
+                imagesTooLarge ||
                 publicLoading ||
                 !selectedDivision ||
                 !form.firstName.trim() ||

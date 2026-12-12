@@ -23,6 +23,8 @@ type tournamentRealtimeEvent struct {
 
 type tournamentRealtimeSubscription struct {
 	adminID, tournamentID, directorID string
+	summaryOnly                       bool
+	registrationOnly                  bool
 	public                            bool
 	showUmpire                        bool
 	channel                           chan tournamentRealtimeEvent
@@ -79,6 +81,12 @@ func (h *tournamentRealtimeHub) broadcast(event tournamentRealtimeEvent) {
 		if sub.adminID != event.AdminID || (sub.tournamentID != "" && sub.tournamentID != event.TournamentID) {
 			continue
 		}
+		if sub.summaryOnly && event.Type != "summary_update" {
+			continue
+		}
+		if sub.registrationOnly && !tournamentRegistrationEventType(event.Type) {
+			continue
+		}
 		if sub.directorID != "" {
 			var payload map[string]any
 			_ = json.Unmarshal(event.Payload, &payload)
@@ -109,6 +117,15 @@ func (h *tournamentRealtimeHub) broadcast(event tournamentRealtimeEvent) {
 	h.mu.Unlock()
 }
 
+func tournamentRegistrationEventType(eventType string) bool {
+	switch eventType {
+	case "entry_update", "payment_update", "official_update", "tournament_update", "summary_update":
+		return true
+	default:
+		return false
+	}
+}
+
 func (h *tournamentRealtimeHub) subscribe(sub *tournamentRealtimeSubscription) func() {
 	h.mu.Lock()
 	h.subscribers[sub] = struct{}{}
@@ -124,6 +141,11 @@ func (h *tournamentRealtimeHub) subscribe(sub *tournamentRealtimeSubscription) f
 }
 
 func insertTournamentRealtimeEventTx(ctx context.Context, tx *sql.Tx, adminID, tournamentID, matchID, eventType string, payload any) error {
+	if eventType == "entry_update" || eventType == "payment_update" {
+		if envelope, ok := payload.(map[string]any); ok {
+			payload = tournamentRegistrationEventPayload(envelope)
+		}
+	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -158,6 +180,13 @@ func writeTournamentSSEEvent(w http.ResponseWriter, flusher http.Flusher, event 
 }
 
 func tournamentEventForSubscription(event tournamentRealtimeEvent, sub *tournamentRealtimeSubscription) tournamentRealtimeEvent {
+	if event.Type == "entry_update" || event.Type == "payment_update" {
+		var envelope map[string]any
+		if json.Unmarshal(event.Payload, &envelope) == nil {
+			event.Payload, _ = json.Marshal(tournamentRegistrationEventPayload(envelope))
+		}
+		return event
+	}
 	if !sub.public || event.Type != "match_update" {
 		return event
 	}
@@ -229,7 +258,11 @@ func (a *app) serveTournamentRealtime(w http.ResponseWriter, r *http.Request, su
 
 	cursor := tournamentLastEventID(r)
 	if cursor > 0 {
-		rows, err := a.db.QueryContext(r.Context(), `select id,admin_id,tournament_id,match_id,event_type,payload from tournament_realtime_events where admin_id=$1 and ($2='' or tournament_id=$2) and id>$3 order by id limit 1000`, sub.adminID, sub.tournamentID, cursor)
+		rows, err := a.db.QueryContext(r.Context(), `select id,admin_id,tournament_id,match_id,event_type,payload
+			from tournament_realtime_events where admin_id=$1 and ($2='' or tournament_id=$2) and id>$3
+			and (not $4 or event_type='summary_update')
+			and (not $5 or event_type in ('entry_update','payment_update','official_update','tournament_update','summary_update'))
+			order by id limit 1000`, sub.adminID, sub.tournamentID, cursor, sub.summaryOnly, sub.registrationOnly)
 		if err == nil {
 			for rows.Next() {
 				var event tournamentRealtimeEvent

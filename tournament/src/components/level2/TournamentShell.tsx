@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback } from 'react';
 import {
   BarChart3,
   GitBranch,
@@ -7,7 +7,7 @@ import {
   ShieldCheck,
   Users,
 } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
+import { useApp, type WorkspaceView } from '../../context/AppContext';
 import { Tournament } from '../../types/tournament';
 import { StatusIndicator } from '../common/UIPrimitives';
 import { getStatusTone } from '../level1/TournamentListView';
@@ -17,52 +17,24 @@ import { ReportView } from './ReportView';
 import { TournamentDrawView } from './TournamentDrawView';
 import { TournamentHomeView } from './TournamentHomeView';
 import { TournamentSettingView } from './TournamentSettingView';
+import { RegistrationLoadStatus } from '../common/RegistrationLoadStatus';
 
-export type Level2Tab = 'home' | 'tournament' | 'member' | 'approval' | 'report' | 'setting';
-
-const LEVEL_2_TABS: Level2Tab[] = ['home', 'tournament', 'member', 'approval', 'report', 'setting'];
-
-function tabFromUrl(): Level2Tab {
-  if (typeof window === 'undefined') return 'home';
-  const value = new URLSearchParams(window.location.search).get('view') as Level2Tab | null;
-  return value && LEVEL_2_TABS.includes(value) ? value : 'home';
-}
+export type Level2Tab = WorkspaceView;
 
 export const TournamentShell: React.FC<{ tournament: Tournament }> = ({ tournament }) => {
-  const { state, sidebarOpen } = useApp();
-
-  const [tab, setTab] = useState<Level2Tab>(tabFromUrl);
+  const { sidebarOpen, workspaceView: tab, setWorkspaceView, workspaceLoading, workspaceError, workspaceOverview, reloadWorkspace } = useApp();
 
   const navigate = useCallback((nextTab: Level2Tab) => {
-    setTab(nextTab);
+    setWorkspaceView(nextTab);
     const params = new URLSearchParams(window.location.search);
     params.set('view', nextTab);
     if (nextTab !== 'setting') params.delete('settingSection');
     window.history.replaceState(null, '', `${window.location.pathname}?${params}`);
-  }, []);
+  }, [setWorkspaceView]);
 
-  useEffect(() => {
-    setTab(tabFromUrl());
-  }, [tournament.id]);
-
-  const applicantCount = state.players.filter(
-    (p) => p.tournamentId === tournament.id && !p.withdrawn
-  ).length;
-
-  const pendingPlayersCount = state.players.filter(
-    (p) => p.tournamentId === tournament.id && !p.withdrawn && p.documentStatus === 'pending'
-  ).length;
-  const pendingDirectorsCount = state.umpires.filter(
-    (u) => u.tournamentId === tournament.id && (u.approvalStatus || 'approved') === 'pending'
-  ).length;
-  const pendingPaymentsCount = state.players.filter(
-    (p) =>
-      p.tournamentId === tournament.id &&
-      !p.withdrawn &&
-      p.registrationSource === 'online' &&
-      p.paymentStatus === 'pending_verify'
-  ).length;
-  const totalApprovalBadge = pendingPlayersCount + pendingDirectorsCount + pendingPaymentsCount;
+  const totalApprovalBadge = workspaceOverview
+    ? workspaceOverview.pendingPlayers + workspaceOverview.pendingDirectors + workspaceOverview.pendingPayments
+    : 0;
 
   const navItems: {
     id: Level2Tab;
@@ -139,7 +111,7 @@ export const TournamentShell: React.FC<{ tournament: Tournament }> = ({ tourname
           <div className="pt-4 border-t border-[#E2DFD5] dark:border-[#25354C] space-y-2 text-xs text-[#525C6B] dark:text-[#9AA8BC]">
             <StatusIndicator tone={getStatusTone(tournament.status)} label={tournament.status} compact />
             <div>รุ่นที่เปิด: {tournament.divisions.filter((d) => d.enabled).length} ระดับมือ</div>
-            <div>ผู้สมัคร: {applicantCount} ทีม/คน</div>
+            <div>ผู้สมัคร: {workspaceOverview?.applicants ?? '—'} ทีม/คน</div>
             <div>สายเวอร์ชัน: v{tournament.bracketVersion}</div>
           </div>
         </div>
@@ -180,12 +152,16 @@ export const TournamentShell: React.FC<{ tournament: Tournament }> = ({ tourname
       <div className="flex-1 min-w-0 flex flex-col pb-[max(1.5rem,env(safe-area-inset-bottom))] xl:pb-8">
         {/* Active Level 2 Page */}
         <main className="flex-1 w-full min-w-0 px-3 sm:px-5 lg:px-7 xl:px-8 py-4 sm:py-5 overflow-x-clip">
+          {workspaceLoading || workspaceError ? (
+            <RegistrationLoadStatus loading={workspaceLoading} error={workspaceError} retry={reloadWorkspace} />
+          ) : <>
           {tab === 'home' && <TournamentHomeView tournament={tournament} onNavigate={navigate} />}
           {tab === 'tournament' && <TournamentDrawView tournament={tournament} />}
           {tab === 'member' && <MemberView tournament={tournament} />}
           {tab === 'approval' && <ApprovalAndPaymentView tournament={tournament} />}
           {tab === 'report' && <ReportView tournament={tournament} />}
           {tab === 'setting' && <TournamentSettingView tournament={tournament} />}
+          </>}
         </main>
       </div>
 

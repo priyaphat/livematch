@@ -1,5 +1,13 @@
 export const MAX_TOURNAMENT_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_REGISTRATION_IMAGE_TOTAL_BYTES = 10 * 1024 * 1024;
 export const TOURNAMENT_IMAGE_UPLOAD_HELP = 'JPEG, PNG หรือ WebP · ไฟล์ต้นฉบับไม่เกิน 5 MB · ระบบลดขนาดไฟล์โดยคงความละเอียดเดิม';
+
+export function registrationImageBytes(dataUrl: string) {
+  if (!dataUrl) return 0;
+  const encoded = dataUrl.slice(dataUrl.indexOf(',') + 1);
+  const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0;
+  return Math.floor(encoded.length * 3 / 4) - padding;
+}
 
 const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
@@ -67,7 +75,7 @@ export async function optimizeTournamentImage(file: File): Promise<OptimizedTour
     if (!context) throw new Error('อุปกรณ์นี้ไม่รองรับการบีบอัดรูปภาพ');
     decoded.draw(context);
     const webp = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', 0.86));
-    const useWebp = Boolean(webp && webp.size > 0 && webp.size < file.size);
+    const useWebp = Boolean(webp && webp.type === 'image/webp' && webp.size > 0 && webp.size < file.size);
     const output = useWebp
       ? new File([webp!], webpFileName(file.name), { type: 'image/webp', lastModified: Date.now() })
       : file;

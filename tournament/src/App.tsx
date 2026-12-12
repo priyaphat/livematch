@@ -195,6 +195,8 @@ const MainWorkspace: React.FC = () => {
     sidebarOpen,
     toggleSidebar,
     selectedTournamentId,
+    workspaceError,
+    reloadWorkspace,
     setSelectedTournamentId,
     isPublicKiosk,
     switchRole,
@@ -519,8 +521,15 @@ const MainWorkspace: React.FC = () => {
       <div className="flex-1">
         {portalMode === 'public_live' && <PublicLiveScoreView />}
         {portalMode === 'tournament_system' &&
-          (selectedTournament ? (
-            <TournamentShell tournament={selectedTournament} />
+          (loading && authStatus === 'checking' ? (
+            <div className="p-6 text-sm" role="status">กำลังตรวจสอบการเข้าสู่ระบบ...</div>
+          ) : selectedTournament ? (
+            <TournamentShell key={selectedTournament.id} tournament={selectedTournament} />
+          ) : selectedTournamentId ? (
+            <div className="p-6 text-sm" role={workspaceError ? 'alert' : 'status'}>
+              {workspaceError || 'กำลังโหลดรายการแข่งขัน...'}
+              {workspaceError && <button type="button" className="ml-3 underline" onClick={reloadWorkspace}>ลองใหม่</button>}
+            </div>
           ) : (
             <TournamentListView />
           ))}

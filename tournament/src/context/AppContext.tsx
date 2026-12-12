@@ -13,6 +13,39 @@ import {
   UserRole,
 } from '../types/tournament';
 
+export type WorkspaceView = 'home' | 'tournament' | 'member' | 'approval' | 'report' | 'setting';
+const workspaceViews: WorkspaceView[] = ['home', 'tournament', 'member', 'approval', 'report', 'setting'];
+
+function workspaceViewFromUrl(): WorkspaceView {
+  if (typeof window === 'undefined') return 'home';
+  const value = new URLSearchParams(window.location.search).get('view') as WorkspaceView;
+  return workspaceViews.includes(value) ? value : 'home';
+}
+
+interface TournamentBootstrap {
+  user: { Role: UserRole; Name: string };
+  permissions: SystemStatePayload['rolePermissions'][UserRole];
+  coinBalance: number;
+  pricing: SystemStatePayload['pricing'];
+}
+
+type TournamentWorkspace = Partial<Pick<SystemStatePayload, 'players' | 'umpires' | 'matches' | 'drawRevisions' | 'incidents'>> & {
+  tournament: Tournament;
+};
+
+interface WorkspaceOverview {
+  applicants: number;
+  active: number;
+  totalEntries: number;
+  pendingPlayers: number;
+  online: number;
+  pendingPayments: number;
+  pendingAmount: number;
+  directors: number;
+  pendingDirectors: number;
+  divisionCounts: Record<string, number>;
+}
+
 export type AppPortalMode =
   | 'tournament_system'
   | 'director_portal'
@@ -55,6 +88,12 @@ interface AppContextValue {
   toggleSidebar: () => void;
   selectedTournamentId: string | null;
   setSelectedTournamentId: (id: string | null) => void;
+  workspaceView: WorkspaceView;
+  setWorkspaceView: (view: WorkspaceView) => void;
+  workspaceLoading: boolean;
+  workspaceError: string;
+  workspaceOverview: WorkspaceOverview | null;
+  reloadWorkspace: () => void;
   publicInitialTab: 'detail' | 'center' | 'live' | 'bracket' | 'venue' | 'players' | 'rules';
   setPublicInitialTab: (tab: 'detail' | 'center' | 'live' | 'bracket' | 'venue' | 'players' | 'rules') => void;
   publicFocusMatchId: string | null;
@@ -123,6 +162,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     return null;
   });
+  const [workspaceView, setWorkspaceView] = useState(workspaceViewFromUrl);
+  const [workspaceRevision, setWorkspaceRevision] = useState(0);
+  const [workspaceResult, setWorkspaceResult] = useState({ key: '', error: '', readyTarget: '' });
+  const [overviewResult, setOverviewResult] = useState<{ id: string; data: WorkspaceOverview } | null>(null);
+  const workspaceOverview = overviewResult?.id === selectedTournamentId ? overviewResult.data : null;
+  const reloadWorkspace = useCallback(() => setWorkspaceRevision((value) => value + 1), []);
+  const workspaceTarget = selectedTournamentId ? `${selectedTournamentId}:${workspaceView}` : '';
+  const workspaceKey = workspaceTarget ? `${workspaceTarget}:${workspaceRevision}` : '';
+  const workspaceLoading = Boolean(workspaceKey && workspaceResult.key !== workspaceKey && workspaceResult.readyTarget !== workspaceTarget);
+  const workspaceError = workspaceResult.key === workspaceKey ? workspaceResult.error : '';
   const setPortalMode = useCallback((mode: AppPortalMode) => {
     setPortalModeState(mode);
     if (typeof window === 'undefined') return;
@@ -143,7 +192,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (tournament?.publicToken) params.set('tournament', tournament.publicToken);
     } else if (mode === 'tournament_system') {
       const tournament = state.tournaments.find((item) => item.publicToken === currentTournament);
-      if (tournament) params.set('tournament', tournament.id);
+      if (tournament) {
+        params.set('tournament', tournament.id);
+        setSelectedTournamentIdState(tournament.id);
+      }
     }
     window.history.replaceState(null, '', `${window.location.pathname}${params.size ? `?${params}` : ''}`);
   }, [state.tournaments]);
@@ -160,6 +212,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       params.delete('settingSection');
     }
     window.history.replaceState(null, '', `${window.location.pathname}${params.size ? `?${params}` : ''}`);
+    setWorkspaceView(workspaceViewFromUrl());
   }, []);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
   const toggleSidebar = useCallback(() => setSidebarOpen((v) => !v), []);
@@ -221,13 +274,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return;
         }
         if (portalMode === 'tournament_system') {
+          let bootstrap: TournamentBootstrap;
           try {
-            await apiFetch('/api/auth/tournament/me');
+            bootstrap = await apiFetch<TournamentBootstrap>('/api/bootstrap?view=summary');
           } catch (firstError) {
             if (!(firstError instanceof ApiError) || firstError.status !== 401) throw firstError;
             await new Promise((resolve) => window.setTimeout(resolve, 250));
             try {
-              await apiFetch('/api/auth/tournament/me');
+              bootstrap = await apiFetch<TournamentBootstrap>('/api/bootstrap?view=summary');
             } catch (secondError) {
               if (secondError instanceof ApiError && secondError.status === 401) {
                 setAuthStatus('unauthenticated');
@@ -235,8 +289,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               throw secondError;
             }
           }
+          const role = bootstrap.user.Role;
+          const name = bootstrap.user.Name;
+          setState((prev) => ({
+            ...prev,
+            liveMatchFeatureEnabled: true,
+            activeUserRole: role,
+            activeUserName: name,
+            coinBalance: bootstrap.coinBalance,
+            pricing: bootstrap.pricing,
+            rolePermissions: { ...prev.rolePermissions, [role]: bootstrap.permissions },
+          }));
+          setApiActor(role, name);
+          setAuthStatus('authenticated');
+          reloadWorkspace();
+          return;
         }
-        const data = await apiFetch<SystemStatePayload>(portalMode === 'director_portal' ? '/api/director/bootstrap' : '/api/state');
+        const data = await apiFetch<SystemStatePayload>('/api/director/bootstrap');
         setState(data);
         setApiActor(data.activeUserRole, data.activeUserName);
         setAuthStatus('authenticated');
@@ -254,7 +323,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } finally {
       refreshPromiseRef.current = null;
     }
-  }, [portalMode]);
+  }, [portalMode, reloadWorkspace]);
+
+  useEffect(() => {
+    if (portalMode !== 'tournament_system' || authStatus !== 'authenticated' || !selectedTournamentId) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ tournamentId: selectedTournamentId, view: workspaceView });
+    apiFetch<TournamentWorkspace>(`/api/workspace?${params}`, { signal: controller.signal }).then((data) => {
+      if (controller.signal.aborted) return;
+      const tournament = data.tournament;
+      if (tournament?.id !== selectedTournamentId) throw new Error('ข้อมูลรายการแข่งขันไม่ตรงกัน');
+      setState((prev) => ({
+        ...prev,
+        tournaments: [...prev.tournaments.filter((item) => item.id !== tournament.id), tournament],
+        players: data.players || [],
+        umpires: data.umpires || [],
+        matches: data.matches || [],
+        drawRevisions: data.drawRevisions || [],
+        incidents: data.incidents || [],
+      }));
+      setWorkspaceResult({ key: workspaceKey, readyTarget: workspaceTarget, error: '' });
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) {
+        setWorkspaceResult((prev) => ({ ...prev, key: workspaceKey, error: error instanceof Error ? error.message : 'โหลดรายการแข่งขันไม่สำเร็จ' }));
+      }
+    });
+    return () => controller.abort();
+  }, [authStatus, portalMode, selectedTournamentId, workspaceKey, workspaceTarget, workspaceView]);
+
+  useEffect(() => {
+    if (portalMode !== 'tournament_system' || authStatus !== 'authenticated' || !selectedTournamentId) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ tournamentId: selectedTournamentId, view: 'member', summaryOnly: 'true' });
+    const timer = window.setTimeout(() => {
+      void apiFetch<WorkspaceOverview>(`/api/workspace?${params}`, { signal: controller.signal })
+        .then((data) => {
+          if (!controller.signal.aborted) setOverviewResult({ id: selectedTournamentId, data });
+        })
+        .catch(() => { /* Keep the previous totals until the next scoped refresh. */ });
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [authStatus, portalMode, selectedTournamentId, state.players, state.umpires, workspaceRevision]);
 
   useEffect(() => {
     // DirectorPortal verifies the HttpOnly session with /director/me first and
@@ -266,28 +378,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     refreshState();
+  }, [refreshState, portalMode]);
 
-    if (portalMode !== 'tournament_system') {
+  useEffect(() => {
+    if (portalMode !== 'tournament_system' || authStatus !== 'authenticated') {
       return;
     }
 
     // Staff realtime stream. Public and Director portals use their scoped streams.
-    const evtSource = new EventSource('/api/tournament/events', { withCredentials: true });
+    const eventParams = new URLSearchParams(selectedTournamentId
+      ? { tournamentId: selectedTournamentId, view: workspaceView === 'member' || workspaceView === 'approval' || workspaceView === 'setting' ? 'registration' : 'workspace' }
+      : { view: 'summary' });
+    const evtSource = new EventSource(`/api/tournament/events?${eventParams}`, { withCredentials: true });
+    let wasConnected = false;
     evtSource.addEventListener('connected', () => {
       setSseConnected(true);
-    });
-    evtSource.addEventListener('state_sync', (e) => {
-      try {
-        const next = JSON.parse((e as MessageEvent).data) as SystemStatePayload;
-        setState((prev) => ({
-          ...next,
-          // Keep current tab's selected role if user switched locally
-          activeUserRole: prev.activeUserRole,
-          activeUserName: prev.activeUserName,
-        }));
-      } catch {
-        // ignore malformed frame
-      }
+      if (wasConnected) void refreshState();
+      wasConnected = true;
     });
     evtSource.addEventListener('match_update', (e) => {
       try {
@@ -314,7 +421,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setState((prev) => {
           const current = prev[collection] as Array<{ id: string }>;
           const next = current.some((item) => item.id === entity.id)
-            ? current.map((item) => item.id === entity.id ? entity : item)
+            ? current.map((item) => item.id === entity.id ? { ...item, ...entity } : item)
             : [entity, ...current];
           return { ...prev, [collection]: next } as SystemStatePayload;
         });
@@ -386,7 +493,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       evtSource.close();
       bcRef.current?.close();
     };
-  }, [refreshState, portalMode]);
+  }, [refreshState, portalMode, authStatus, selectedTournamentId, workspaceView]);
 
   const switchRole = useCallback(
     async (role: UserRole, name: string) => {
@@ -513,6 +620,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         toggleSidebar,
         selectedTournamentId,
         setSelectedTournamentId,
+        workspaceView,
+        setWorkspaceView,
+        workspaceLoading,
+        workspaceError,
+        workspaceOverview,
+        reloadWorkspace,
         publicInitialTab,
         setPublicInitialTab,
         publicFocusMatchId,
