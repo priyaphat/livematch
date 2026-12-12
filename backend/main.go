@@ -1224,6 +1224,8 @@ func (a *app) migrate(ctx context.Context) error {
 		create index if not exists idx_booking_courts_admin on booking_courts(admin_id, active, sort_order);
 		create index if not exists idx_bookings_admin_time on bookings(admin_id, start_at, end_at);
 		create index if not exists idx_bookings_admin_status_created on bookings(admin_id,status,created_at desc,id);
+		create index if not exists idx_bookings_member_outstanding on bookings(admin_id,member_id,created_at desc)
+			where member_id is not null and (status in ('hold','pending_review') or (status='confirmed' and payment_status<>'paid'));
 		create index if not exists idx_matches_session_phase_id on matches(session_id,phase,id desc);
 		create index if not exists idx_players_session_active_id on players(session_id,active,id);
 		create index if not exists idx_payment_events_session_created on player_payment_events(session_id,created_at desc,id desc);

@@ -482,12 +482,26 @@ type bookingRecord struct {
 type publicBookingQueue struct {
 	ID               string   `json:"id"`
 	Status           string   `json:"status"`
+	PaymentStatus    string   `json:"paymentStatus"`
 	HoldExpiresAt    string   `json:"holdExpiresAt,omitempty"`
 	TotalPriceTHB    int      `json:"totalPriceThb"`
 	StartAt          string   `json:"startAt"`
 	EndAt            string   `json:"endAt"`
 	CourtNames       []string `json:"courtNames"`
 	PromptPayPayload string   `json:"promptPayPayload,omitempty"`
+}
+
+const memberNameMaxRunes = 30
+
+func memberNameChanged(current, candidate string) bool {
+	return strings.TrimSpace(current) != strings.TrimSpace(candidate)
+}
+
+func validateChangedMemberName(current, candidate string) error {
+	if memberNameChanged(current, candidate) && utf8.RuneCountInString(strings.TrimSpace(candidate)) > memberNameMaxRunes {
+		return errors.New("member_name_too_long")
+	}
+	return nil
 }
 
 func (a *app) features(ctx context.Context, adminID string) adminFeatures {
@@ -1159,6 +1173,13 @@ func (a *app) patchMember(w http.ResponseWriter, r *http.Request, adminID, membe
 	name := strings.TrimSpace(b.Name)
 	if name == "" {
 		name = current.Name
+	}
+	if err := validateChangedMemberName(current.Name, name); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"code":  "member_name_too_long",
+			"error": "ชื่อสมาชิกต้องไม่เกิน 30 ตัวอักษร",
+		})
+		return
 	}
 	phone := oldPhone
 	var err error
@@ -3091,12 +3112,16 @@ func (a *app) writePublicBookingQueues(w http.ResponseWriter, r *http.Request, a
 	}
 	rows, err := a.db.QueryContext(r.Context(), `
 		select b.id,coalesce(b.booking_batch_id,''),c.name,b.start_at,b.end_at,
-			b.total_price_thb,b.status,b.hold_expires_at
+			b.total_price_thb,b.status,b.payment_status,b.hold_expires_at
 		from bookings b
 		join booking_courts c on c.id=b.court_id
 		join members m on m.id=b.member_id
 		where b.admin_id=$1 and m.public_user_id=$2
-			and b.status='hold'
+			and (
+				(b.status='hold' and b.hold_expires_at > now())
+				or b.status='pending_review'
+				or (b.status='confirmed' and b.payment_status<>'paid')
+			)
 		order by b.created_at,b.start_at,c.sort_order
 	`, adminID, u.ID)
 	if err != nil {
@@ -3107,11 +3132,11 @@ func (a *app) writePublicBookingQueues(w http.ResponseWriter, r *http.Request, a
 	items := []publicBookingQueue{}
 	indexes := map[string]int{}
 	for rows.Next() {
-		var bookingID, batchID, courtName, status string
+		var bookingID, batchID, courtName, status, paymentStatus string
 		var start, end time.Time
 		var expires sql.NullTime
 		var total int
-		if err = rows.Scan(&bookingID, &batchID, &courtName, &start, &end, &total, &status, &expires); err != nil {
+		if err = rows.Scan(&bookingID, &batchID, &courtName, &start, &end, &total, &status, &paymentStatus, &expires); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
@@ -3121,7 +3146,7 @@ func (a *app) writePublicBookingQueues(w http.ResponseWriter, r *http.Request, a
 		}
 		index, exists := indexes[key]
 		if !exists {
-			item := publicBookingQueue{ID: key, Status: status, TotalPriceTHB: total, StartAt: start.Format(time.RFC3339), EndAt: end.Format(time.RFC3339), CourtNames: []string{courtName}}
+			item := publicBookingQueue{ID: key, Status: status, PaymentStatus: paymentStatus, TotalPriceTHB: total, StartAt: start.Format(time.RFC3339), EndAt: end.Format(time.RFC3339), CourtNames: []string{courtName}}
 			if expires.Valid {
 				item.HoldExpiresAt = expires.Time.Format(time.RFC3339)
 			}
@@ -3152,7 +3177,29 @@ func (a *app) writePublicBookingQueues(w http.ResponseWriter, r *http.Request, a
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "serverNow": time.Now().Format(time.RFC3339)})
+	blockedReason := ""
+	if len(items) > 0 {
+		blockedReason = publicBookingBlockedReason(items[0].Status, items[0].PaymentStatus)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items":            items,
+		"canCreateBooking": len(items) == 0,
+		"blockedReason":    blockedReason,
+		"serverNow":        time.Now().Format(time.RFC3339),
+	})
+}
+
+func publicBookingBlockedReason(status, paymentStatus string) string {
+	switch {
+	case status == "hold":
+		return "มีรายการจองที่รอชำระเงิน กรุณาชำระรายการเดิมก่อนจองใหม่"
+	case status == "pending_review":
+		return "มีรายการจองที่รอตรวจสอบการชำระเงิน กรุณารอผลตรวจสอบก่อนจองใหม่"
+	case status == "confirmed" && paymentStatus != "paid":
+		return "มีรายการจองที่ยังไม่ชำระเงิน กรุณาชำระหรือติดต่อผู้ดูแลก่อนจองใหม่"
+	default:
+		return ""
+	}
 }
 
 func mustBookingTime(value string) time.Time {
@@ -3491,6 +3538,43 @@ func (a *app) createPublicHold(w http.ResponseWriter, r *http.Request, adminID, 
 	defer tx.Rollback()
 	if err = a.deleteExpiredHoldsTx(r.Context(), tx, adminID); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	// Serialize hold creation per member. Without this lock two browser tabs can
+	// both pass the outstanding-booking check before either one inserts a hold.
+	if err = tx.QueryRowContext(r.Context(), `
+		select name from members
+		where id=$1 and admin_id=$2 and public_user_id=$3 and active and deleted_at is null
+		for update
+	`, memberID, adminID, u.ID).Scan(&name); err != nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "member profile required"})
+		return
+	}
+	var outstandingID, outstandingBatchID, outstandingStatus, outstandingPaymentStatus string
+	err = tx.QueryRowContext(r.Context(), `
+		select id,coalesce(booking_batch_id,''),status,payment_status
+		from bookings
+		where admin_id=$1 and member_id=$2 and (
+			(status='hold' and hold_expires_at > now())
+			or status='pending_review'
+			or (status='confirmed' and payment_status<>'paid')
+		)
+		order by created_at,id
+		limit 1
+	`, adminID, memberID).Scan(&outstandingID, &outstandingBatchID, &outstandingStatus, &outstandingPaymentStatus)
+	if err == nil {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"code":          "BOOKING_PAYMENT_REQUIRED",
+			"error":         publicBookingBlockedReason(outstandingStatus, outstandingPaymentStatus),
+			"bookingId":     outstandingID,
+			"batchId":       outstandingBatchID,
+			"status":        outstandingStatus,
+			"paymentStatus": outstandingPaymentStatus,
+		})
+		return
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 

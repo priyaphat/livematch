@@ -77,4 +77,26 @@ describe('MemberAdminPage', () => {
     await wrapper.findAll('button').find((button) => button.text() === 'ดูเพิ่มเติม').trigger('click')
     expect(wrapper.text()).toContain('ค่าลูกแบด Yonex')
   })
+
+  it('allows editing other fields on a legacy long Google name but rejects a newly changed long name', async () => {
+    const legacyName = 'ชื่อสมาชิกจาก Google ที่ยาวเกินสามสิบตัวอักษรและต้องเก็บไว้'
+    const apiRequest = vi.fn((url, options = {}) => {
+      if (url === '/api/admin/member-types') return Promise.resolve({ items: [{ id: 'general-id', code: 'general', name: 'สมาชิกทั่วไป', active: true }] })
+      if (url === '/api/admin/members/m1' && options.method === 'PATCH') return Promise.resolve({ status: 'ok' })
+      return Promise.resolve({ items: [{ id: 'm1', name: legacyName, phone: '0812345678', memberTypeId: 'general-id', active: true }], total: 1, page: 1 })
+    })
+    const wrapper = mount(MemberAdminPage, { props: { apiRequest, auth: {} } })
+    await vi.waitFor(() => expect(wrapper.text()).toContain(legacyName))
+    await wrapper.find('button[aria-label="แก้ไข"]').trigger('click')
+    const inputs = wrapper.findAll('form input')
+    await inputs.find(input => input.attributes('inputmode') === 'tel').setValue('0899999999')
+    await wrapper.find('form').trigger('submit')
+    await vi.waitFor(() => expect(apiRequest.mock.calls.some(([url, options]) => url === '/api/admin/members/m1' && options?.method === 'PATCH')).toBe(true))
+
+    await wrapper.find('button[aria-label="แก้ไข"]').trigger('click')
+    const nameInput = wrapper.find('form input:not([type="file"]):not([inputmode="tel"])')
+    await nameInput.setValue('ก'.repeat(31))
+    expect(wrapper.text()).toContain('ชื่อสมาชิกต้องไม่เกิน 30 ตัวอักษร')
+    expect(wrapper.find('form button[type="submit"], form button:not([type])').attributes('disabled')).toBeDefined()
+  })
 })
