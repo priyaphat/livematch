@@ -1223,12 +1223,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
   const timelineSteps = useMemo(() => {
     const step3Disabled = isKnockoutOnly || !hasGroupDraw;
     const step4Disabled = isKnockoutOnly || !hasGroupDraw;
-    const step5Disabled =
-      drawSystem === 'group_then_knockout'
-        ? !allGroupFinished
-        : isKnockoutOnly
-        ? !hasKoDraw
-        : !hasKoDraw && !allGroupFinished;
+    const step5Disabled = !hasKoDraw && (isKnockoutOnly || !allGroupFinished);
 
     return [
       {
@@ -1279,20 +1274,20 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
         id: 'knockout' as const,
         stepNum: 5,
         label: 'สาย Knockout',
-        statusText:
-          drawSystem === 'group_then_knockout' && !allGroupFinished
+        statusText: hasKoDraw
+          ? `${koMatches.length} คู่`
+          : step5Disabled
+          ? !isKnockoutOnly && hasGroupDraw
             ? `รอรอบวนแข่ง (${groupMatchStats.finished}/${groupMatchStats.total})`
-            : hasKoDraw
-            ? `${koMatches.length} คู่`
-            : 'พร้อมสร้างสาย',
+            : 'รอขั้นที่ 2'
+          : 'พร้อมสร้างสาย',
         completed: allKoFinished,
         disabled: step5Disabled,
-        disabledReason:
-          drawSystem === 'group_then_knockout'
-            ? hasGroupDraw
-              ? `รอแข่งรอบวนแข่งให้ครบ (เหลือ ${groupMatchStats.total - groupMatchStats.finished} คู่)`
-              : 'กรุณาสร้างสายในขั้นที่ 2 ก่อน'
-            : 'กรุณาสร้างสายในขั้นที่ 2 ก่อน',
+        disabledReason: !step5Disabled
+          ? ''
+          : !isKnockoutOnly && hasGroupDraw
+          ? 'กรุณาแข่งรอบวนแข่งให้ครบก่อนสร้างสาย Knockout'
+          : 'กรุณาสร้างสายในขั้นที่ 2 ก่อน',
       },
       {
         id: 'umpires' as const,
@@ -1321,7 +1316,6 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
     hasApplicants,
     allGroupFinished,
     allKoFinished,
-    drawSystem,
     divisionPlayers.length,
     divisionMatches,
     groupMatchStats.finished,
