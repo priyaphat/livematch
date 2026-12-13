@@ -109,6 +109,14 @@ func (a *app) migrateTournament(ctx context.Context) error {
 		create unique index if not exists idx_tournament_matches_draw_match_code
 			on tournament_matches(tournament_id,division_id,(coalesce(payload->>'format','')),match_code);
 		create index if not exists idx_tournament_matches_status on tournament_matches(tournament_id,status,updated_at);
+		create table if not exists tournament_venue_queue (
+			admin_id text not null references admin_users(id) on delete cascade,
+			tournament_id text not null references tournaments(id) on delete cascade,
+			match_id text not null references tournament_matches(id) on delete cascade,
+			position bigint not null,
+			primary key(tournament_id,match_id)
+		);
+		create index if not exists idx_tournament_venue_queue_position on tournament_venue_queue(admin_id,tournament_id,position);
 		create table if not exists tournament_match_events (
 			id bigserial primary key, match_id text not null references tournament_matches(id) on delete cascade, tournament_id text not null references tournaments(id) on delete cascade,
 			admin_id text not null references admin_users(id) on delete cascade, event_id text not null, event_type text not null, payload jsonb not null default '{}'::jsonb,

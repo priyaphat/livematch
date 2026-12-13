@@ -1,3 +1,4 @@
+import { showTournamentMatchCode, tournamentMatchLabel, tournamentTeamLabel } from '../../utils/tournamentMatchDisplay';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -197,7 +198,7 @@ export const DirectorPortal: React.FC = () => {
   const [dateFilter, setDateFilter] = useState(() =>
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
   );
-  const [statusFilter, setStatusFilter] = useState<'all' | 'upcoming' | 'live' | 'finished'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'upcoming' | 'live' | 'finished'>('upcoming');
   const [activeMatchId, setActiveMatchId] = useState<string | null>(() =>
     localStorage.getItem('lm_director_active_match')
   );
@@ -220,6 +221,11 @@ export const DirectorPortal: React.FC = () => {
   const lastTapRef = useRef<number>(0);
 
   // Bottom Sheet Drawer for Secondary Court Events & Timeline
+  const [restart, setRestart] = useState<{ match: MatchRecord; step: 1 | 2 } | null>(null);
+  const [restartReason, setRestartReason] = useState('');
+  const [restartPhrase, setRestartPhrase] = useState('');
+  const [restarting, setRestarting] = useState(false);
+  const restartInFlight = useRef(false);
   const [showToolsSheet, setShowToolsSheet] = useState(false);
 
   // Modals for Card / End Match Confirmation
@@ -320,6 +326,7 @@ export const DirectorPortal: React.FC = () => {
       }
     });
     stream.addEventListener('draw_published', () => void refreshState());
+    stream.addEventListener('tournament_update', () => void refreshState());
     return () => stream.close();
   }, [authedUmpire, applyOptimisticMatch, refreshState]);
 
@@ -422,6 +429,18 @@ export const DirectorPortal: React.FC = () => {
     [state.matches, activeMatchId]
   );
 
+  useEffect(() => {
+    if (!activeMatch?.scoreEpoch || !['scheduled', 'calling'].includes(activeMatch.status)) return;
+    setActiveMatchId(null);
+    setRestart(null);
+    setShowToolsSheet(false);
+    setStatusFilter('upcoming');
+    localStorage.removeItem('lm_director_active_match');
+  }, [activeMatch?.id, activeMatch?.scoreEpoch, activeMatch?.status]);
+
+  const showCodeFor = (match: MatchRecord) =>
+    showTournamentMatchCode(state.tournaments.find((item) => item.id === match.tournamentId));
+
   // Send score/match event with double-tap guard + optimistic UI + offline fallback
   const dispatchMatchEvent = async (
     match: MatchRecord,
@@ -451,7 +470,20 @@ export const DirectorPortal: React.FC = () => {
     }
     const activeSet = optimistic.sets[optimistic.currentSet - 1] || optimistic.sets[0];
 
-    if (type === 'point_A' || type === 'point_B') {
+    if (type === 'start_match') {
+      const serverTeam = payload?.serverTeam === 'B' ? 'B' : 'A';
+      const receiverTeam = serverTeam === 'A' ? 'B' : 'A';
+      const server = payload?.serverPlayerIndex === 1 ? 1 : 0;
+      const receiver = payload?.receiverPlayerIndex === 1 ? 1 : 0;
+      optimistic.status = 'live';
+      optimistic.servingTeam = serverTeam;
+      optimistic.servingPlayerIndex = server;
+      optimistic.courtPositions = {
+        A: [0, 1], B: [0, 1],
+        [serverTeam]: [server, 1 - server],
+        [receiverTeam]: [receiver, 1 - receiver],
+      };
+    } else if (type === 'point_A' || type === 'point_B') {
       const scoringTeam: 'A' | 'B' = type === 'point_A' ? 'A' : 'B';
       const teamName = scoringTeam === 'A' ? optimistic.teamAName : optimistic.teamBName;
       const undoSnapshot = createSnapshotForUndo(optimistic);
@@ -582,6 +614,7 @@ export const DirectorPortal: React.FC = () => {
         payload: apiPayload,
         createdAt: new Date().toISOString(),
         expectedVersion: match.version,
+        scoreEpoch: match.scoreEpoch,
       });
       setPendingCount(getOfflineScoreQueue().length);
       setSyncStatus('offline');
@@ -591,13 +624,13 @@ export const DirectorPortal: React.FC = () => {
     try {
       const res = await apiFetch<{ match: MatchRecord }>(`/api/director/matches/${match.id}/event`, {
         method: 'POST',
-        body: JSON.stringify({ eventId, type: apiType, payload: apiPayload, expectedVersion: match.version }),
+        body: JSON.stringify({ eventId, type: apiType, payload: apiPayload, expectedVersion: match.version, scoreEpoch: match.scoreEpoch }),
       });
       applyOptimisticMatch(res.match);
       return true;
     } catch (err) {
       if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
-        if (err.status === 409 && err.data.code === 'version_conflict' && err.data.match) {
+        if (err.status === 409 && ['version_conflict', 'score_epoch_conflict'].includes(String(err.data.code)) && err.data.match) {
           applyOptimisticMatch(err.data.match as MatchRecord);
           notify('warning', 'คะแนนเปลี่ยนจากอุปกรณ์อื่น ระบบโหลดสถานะล่าสุดแล้ว กรุณาตรวจสอบก่อนบันทึกอีกครั้ง');
           return false;
@@ -614,12 +647,49 @@ export const DirectorPortal: React.FC = () => {
         payload: apiPayload,
         createdAt: new Date().toISOString(),
         expectedVersion: match.version,
+        scoreEpoch: match.scoreEpoch,
       });
       setPendingCount(getOfflineScoreQueue().length);
       notify('warning', err instanceof Error ? err.message : 'บันทึกคิวออฟไลน์ชั่วคราว');
       return true;
     }
   };
+
+  async function confirmRestart() {
+    if (!restart || restart.step !== 2 || !restartReason.trim() || restartPhrase.trim() !== 'เริ่มใหม่' ||
+      restartInFlight.current || !effectiveOnline) return;
+    restartInFlight.current = true;
+    setRestarting(true);
+    const { match } = restart;
+    try {
+      const response = await apiFetch<{ match: MatchRecord }>(`/api/director/matches/${match.id}/event`, {
+        method: 'POST',
+        body: JSON.stringify({
+          eventId: crypto.randomUUID(),
+          type: 'restart_match',
+          expectedVersion: match.version,
+          scoreEpoch: match.scoreEpoch,
+          payload: { reason: restartReason.trim(), confirmation: restartPhrase.trim() },
+        }),
+      });
+      applyOptimisticMatch(response.match);
+      setRestart(null);
+      setActiveMatchId(null);
+      localStorage.removeItem('lm_director_active_match');
+      setStatusFilter('upcoming');
+      notify('success', 'แมตช์กลับไปรอเริ่มที่เซต 1 แล้ว');
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        if (error.data.match) applyOptimisticMatch(error.data.match as MatchRecord);
+        setRestart(null);
+        void refreshState();
+      }
+      notify('warning', error instanceof Error ? error.message : 'เริ่มแข่งใหม่ไม่สำเร็จ');
+    } finally {
+      restartInFlight.current = false;
+      setRestarting(false);
+    }
+  }
 
   const startAssignedMatch = async (match: MatchRecord) => {
     const enteredTeam = window.prompt(
@@ -634,7 +704,7 @@ export const DirectorPortal: React.FC = () => {
     }
     const players = serverTeam === 'A' ? match.teamAPlayers : match.teamBPlayers;
     let serverPlayerIndex: 0 | 1 = 0;
-    if (players.length > 1) {
+    if (match.format === 'doubles' && players.length > 1) {
       const enteredPlayer = window.prompt(
         `เลือกผู้เสิร์ฟคนแรกของทีม ${serverTeam}\n1 = ${players[0]}\n2 = ${players[1]}`,
         '1'
@@ -646,7 +716,22 @@ export const DirectorPortal: React.FC = () => {
       }
       serverPlayerIndex = enteredPlayer.trim() === '2' ? 1 : 0;
     }
-    await dispatchMatchEvent(match, 'start_match', { serverTeam, serverPlayerIndex });
+    const receivers = serverTeam === 'A' ? match.teamBPlayers : match.teamAPlayers;
+    let receiverPlayerIndex: 0 | 1 = 0;
+    if (match.format === 'doubles' && receivers.length > 1) {
+      const enteredReceiver = window.prompt(
+        `เลือกผู้รับเสิร์ฟคนแรก\n1 = ${receivers[0]}\n2 = ${receivers[1]}`,
+        '1',
+      );
+      if (enteredReceiver === null) return false;
+      const choice = enteredReceiver.trim();
+      if (choice !== '1' && choice !== '2') {
+        notify('warning', 'กรุณาระบุหมายเลขผู้รับเสิร์ฟ 1 หรือ 2');
+        return false;
+      }
+      receiverPlayerIndex = choice === '2' ? 1 : 0;
+    }
+    return dispatchMatchEvent(match, 'start_match', { serverTeam, serverPlayerIndex, receiverPlayerIndex });
   };
 
   // =====================================================================
@@ -1163,7 +1248,7 @@ export const DirectorPortal: React.FC = () => {
 
           <div className="min-w-0 text-center flex-1">
             <div className="text-xs font-bold truncate">
-              {courtName} · {activeMatch.matchCode}
+              {courtName} · {tournamentMatchLabel(activeMatch, showCodeFor(activeMatch))}
             </div>
             <div className="text-[10px] text-white/75 truncate">
               เซต {activeMatch.currentSet}/{effectiveSetLimit} · {divName}
@@ -1463,6 +1548,18 @@ export const DirectorPortal: React.FC = () => {
                 </div>
               </div>
 
+              {!activeMatch.locked && authedUmpire?.id === activeMatch.umpireId &&
+                ['live', 'interval', 'suspended', 'awaiting_confirmation'].includes(activeMatch.status) && (
+                <button type="button" disabled={!effectiveOnline} onClick={() => {
+                  setRestart({ match: activeMatch, step: 1 });
+                  setRestartReason('');
+                  setRestartPhrase('');
+                  setShowToolsSheet(false);
+                }} className="min-h-11 rounded-xl border border-red-600 px-3 font-semibold text-red-600 disabled:opacity-40 dark:text-red-400">
+                  เริ่มแข่งใหม่
+                </button>
+              )}
+
               {/* Timeout / Medical / Suspend Grid (All require confirmation) */}
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <button
@@ -1471,7 +1568,7 @@ export const DirectorPortal: React.FC = () => {
                   onClick={() =>
                     setPendingActionConfirm({
                       title: 'ยืนยันบันทึก Timeout ทีม A?',
-                      description: `บันทึกการใช้ Timeout ของ ${activeMatch.teamAName} (ใช้ไปแล้ว ${activeMatch.timeoutsUsed.A})`,
+                      description: `บันทึกการใช้ Timeout ของ ${tournamentTeamLabel(activeMatch, 'A', showCodeFor(activeMatch))} (ใช้ไปแล้ว ${activeMatch.timeoutsUsed.A})`,
                       confirmLabel: 'ยืนยัน Timeout A',
                       onConfirm: () => {
                         dispatchMatchEvent(activeMatch, 'timeout_A');
@@ -1489,7 +1586,7 @@ export const DirectorPortal: React.FC = () => {
                   onClick={() =>
                     setPendingActionConfirm({
                       title: 'ยืนยันบันทึก Timeout ทีม B?',
-                      description: `บันทึกการใช้ Timeout ของ ${activeMatch.teamBName} (ใช้ไปแล้ว ${activeMatch.timeoutsUsed.B})`,
+                      description: `บันทึกการใช้ Timeout ของ ${tournamentTeamLabel(activeMatch, 'B', showCodeFor(activeMatch))} (ใช้ไปแล้ว ${activeMatch.timeoutsUsed.B})`,
                       confirmLabel: 'ยืนยัน Timeout B',
                       onConfirm: () => {
                         dispatchMatchEvent(activeMatch, 'timeout_B');
@@ -1591,6 +1688,38 @@ export const DirectorPortal: React.FC = () => {
         )}
 
         {/* End-of-Set Confirmation Modal */}
+        {restart?.match.id === activeMatch.id && (
+          <div className="fixed inset-0 z-[60] grid place-items-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="restart-heading">
+            <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 dark:bg-[#131E2E]">
+              <h3 id="restart-heading" className="font-bold">เริ่มแข่งใหม่ทั้งแมตช์ ({restart.step}/2)</h3>
+              {restart.step === 1 ? (
+                <>
+                  <p className="text-sm">คะแนนเดิม {restart.match.sets.map((set) => `${set.scoreA}–${set.scoreB}`).join(' · ')}</p>
+                  <p className="text-sm">เริ่มจากเซต 1 ที่ 0–0 และตั้งผู้เสิร์ฟกับผู้รับใหม่ ระบบจะล้างการพัก ใบเตือน และจำนวนลูกของการแข่งครั้งนี้</p>
+                </>
+              ) : (
+                <div className="grid gap-3 text-sm">
+                  <label className="grid gap-1">เหตุผล
+                    <textarea value={restartReason} onChange={(event) => setRestartReason(event.target.value)} disabled={restarting} className="rounded-lg border border-current bg-transparent p-2" />
+                  </label>
+                  <label className="grid gap-1">พิมพ์ “เริ่มใหม่” เพื่อยืนยัน
+                    <input value={restartPhrase} onChange={(event) => setRestartPhrase(event.target.value)} disabled={restarting} className="rounded-lg border border-current bg-transparent p-2" />
+                  </label>
+                </div>
+              )}
+              <div className="flex justify-end gap-2">
+                <button type="button" disabled={restarting} onClick={() => setRestart(null)} className="min-h-11 rounded-lg border border-current px-3">ยกเลิก</button>
+                <button type="button" disabled={restarting || (restart.step === 2 &&
+                  (!effectiveOnline || !restartReason.trim() || restartPhrase.trim() !== 'เริ่มใหม่'))}
+                  onClick={() => restart.step === 1 ? setRestart({ ...restart, step: 2 }) : void confirmRestart()}
+                  className="min-h-11 rounded-lg bg-red-700 px-3 font-semibold text-white disabled:opacity-40">
+                  {restart.step === 1 ? 'ตรวจสอบและไปต่อ' : restarting ? 'กำลังบันทึก…' : 'ยืนยันเริ่มแข่งใหม่'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {showEndSetModal && (() => {
           const projectedWinner = suggestedSetWinner;
           const projWinsA = winsA + (projectedWinner === 'A' && !activeSet.winner ? 1 : 0);
@@ -1654,13 +1783,13 @@ export const DirectorPortal: React.FC = () => {
                 <div className="p-4 rounded-xl bg-[#F7F6F2] dark:bg-[#0B121C] border border-[#E2DFD5] dark:border-[#25354C] grid grid-cols-[1fr_auto_1fr] items-center gap-3">
                   <div className="min-w-0 flex items-center gap-2 text-left">
                     <TeamLogoBadge
-                      teamName={activeMatch.teamAName}
+                      teamName={tournamentTeamLabel(activeMatch, 'A', showCodeFor(activeMatch))}
                       logoUrl={getTeamLogo(activeMatch.teamAId, activeMatch.teamAName)}
                       size="sm"
                     />
                     <div className="min-w-0">
                       <div className="text-[10px] font-mono text-[#525C6B] dark:text-[#9AA8BC]">ทีม A</div>
-                      <div className="text-xs font-bold truncate">{activeMatch.teamAName}</div>
+                      <div className="text-xs font-bold truncate">{tournamentTeamLabel(activeMatch, 'A', showCodeFor(activeMatch))}</div>
                     </div>
                   </div>
                   <div className="text-2xl font-extrabold font-mono tabular-nums tracking-tight text-center">
@@ -1669,10 +1798,10 @@ export const DirectorPortal: React.FC = () => {
                   <div className="min-w-0 flex items-center justify-end gap-2 text-right">
                     <div className="min-w-0">
                       <div className="text-[10px] font-mono text-[#525C6B] dark:text-[#9AA8BC]">ทีม B</div>
-                      <div className="text-xs font-bold truncate">{activeMatch.teamBName}</div>
+                      <div className="text-xs font-bold truncate">{tournamentTeamLabel(activeMatch, 'B', showCodeFor(activeMatch))}</div>
                     </div>
                     <TeamLogoBadge
-                      teamName={activeMatch.teamBName}
+                      teamName={tournamentTeamLabel(activeMatch, 'B', showCodeFor(activeMatch))}
                       logoUrl={getTeamLogo(activeMatch.teamBId, activeMatch.teamBName)}
                       size="sm"
                     />
@@ -1747,8 +1876,8 @@ export const DirectorPortal: React.FC = () => {
                 onChange={(e) => setCardTeam(e.target.value as 'A' | 'B')}
                 className="w-full min-h-[44px] px-3 rounded-xl border border-[#E2DFD5] dark:border-[#25354C] bg-[#F7F6F2] dark:bg-[#0B121C]"
               >
-                <option value="A">ทีม A: {activeMatch.teamAName}</option>
-                <option value="B">ทีม B: {activeMatch.teamBName}</option>
+                <option value="A">ทีม A: {tournamentTeamLabel(activeMatch, 'A', showCodeFor(activeMatch))}</option>
+                <option value="B">ทีม B: {tournamentTeamLabel(activeMatch, 'B', showCodeFor(activeMatch))}</option>
               </select>
               <select
                 value={cardType}
@@ -1803,8 +1932,8 @@ export const DirectorPortal: React.FC = () => {
               <div className="p-3 rounded-xl bg-[#F7F6F2] dark:bg-[#0B121C] border border-[#E2DFD5] dark:border-[#25354C] space-y-1 font-mono">
                 {activeMatch.sets.map((s) => (
                   <div key={s.setNumber}>
-                    เซต {s.setNumber}: {activeMatch.teamAName} ({s.scoreA}) – ({s.scoreB}){' '}
-                    {activeMatch.teamBName}
+                    เซต {s.setNumber}: {tournamentTeamLabel(activeMatch, 'A', showCodeFor(activeMatch))} ({s.scoreA}) – ({s.scoreB}){' '}
+                    {tournamentTeamLabel(activeMatch, 'B', showCodeFor(activeMatch))}
                   </div>
                 ))}
               </div>
@@ -1836,8 +1965,8 @@ export const DirectorPortal: React.FC = () => {
                       onChange={(e) => setFinishWinner(e.target.value as 'A' | 'B')}
                       className="w-full min-h-[44px] px-2.5 rounded-xl border border-[#E2DFD5] dark:border-[#25354C] bg-[#F7F6F2] dark:bg-[#0B121C]"
                     >
-                      <option value="A">{activeMatch.teamAName}</option>
-                      <option value="B">{activeMatch.teamBName}</option>
+                      <option value="A">{tournamentTeamLabel(activeMatch, 'A', showCodeFor(activeMatch))}</option>
+                      <option value="B">{tournamentTeamLabel(activeMatch, 'B', showCodeFor(activeMatch))}</option>
                     </select>
                   )}
                 </div>
@@ -2031,8 +2160,8 @@ export const DirectorPortal: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-1 p-1 rounded-xl bg-[#EFECE4] dark:bg-[#1B293D] overflow-x-auto max-w-full">
             {[
-              { id: 'all' as const, label: 'ทั้งหมด' },
               { id: 'upcoming' as const, label: 'รอแข่ง' },
+              { id: 'all' as const, label: 'ทั้งหมด' },
               { id: 'live' as const, label: 'กำลังแข่ง' },
               { id: 'finished' as const, label: 'เสร็จแล้ว' },
             ].map((f) => (
@@ -2086,7 +2215,7 @@ export const DirectorPortal: React.FC = () => {
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-mono font-bold text-[#156143] dark:text-[#229A6B]">
-                      {courtName} · {m.matchCode} · {m.scheduledTime}
+                      {courtName} · {tournamentMatchLabel(m, showCodeFor(m))} · {m.scheduledTime}
                     </span>
                     <StatusIndicator
                       tone={
@@ -2105,25 +2234,25 @@ export const DirectorPortal: React.FC = () => {
                     <div className="space-y-1.5">
                       <div className="flex items-center gap-2 min-w-0">
                         <TeamLogoBadge
-                          teamName={m.teamAName}
+                          teamName={tournamentTeamLabel(m, 'A', showCodeFor(m))}
                           logoUrl={getTeamLogo(m.teamAId, m.teamAName)}
                           size="sm"
                           className="md:h-12 md:w-12"
                         />
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm font-bold">{m.teamAName}</div>
+                          <div className="truncate text-sm font-bold">{tournamentTeamLabel(m, 'A', showCodeFor(m))}</div>
                           <UmpireAthletePortraits athletes={getTeamAthletes(m.teamAId, m.teamAName, m.teamAPlayers)} />
                         </div>
                       </div>
                       <div className="flex items-center gap-2 min-w-0">
                         <TeamLogoBadge
-                          teamName={m.teamBName}
+                          teamName={tournamentTeamLabel(m, 'B', showCodeFor(m))}
                           logoUrl={getTeamLogo(m.teamBId, m.teamBName)}
                           size="sm"
                           className="md:h-12 md:w-12"
                         />
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm font-bold">{m.teamBName}</div>
+                          <div className="truncate text-sm font-bold">{tournamentTeamLabel(m, 'B', showCodeFor(m))}</div>
                           <UmpireAthletePortraits athletes={getTeamAthletes(m.teamBId, m.teamBName, m.teamBPlayers)} />
                         </div>
                       </div>
@@ -2136,17 +2265,15 @@ export const DirectorPortal: React.FC = () => {
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       if (needsCourtBeforeStart) {
                         setCourtPromptMatch(m);
                         setCourtPromptId('');
                         return;
                       }
+                      if ((m.status === 'scheduled' || m.status === 'calling') && !await startAssignedMatch(m)) return;
                       setActiveMatchId(m.id);
                       localStorage.setItem('lm_director_active_match', m.id);
-                      if (m.status === 'scheduled' || m.status === 'calling') {
-                        void startAssignedMatch(m);
-                      }
                     }}
                     className="w-full min-h-[50px] rounded-xl bg-[#156143] hover:bg-[#104D35] active:scale-[0.98] text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-transform"
                   >
@@ -2181,11 +2308,9 @@ export const DirectorPortal: React.FC = () => {
             });
             applyOptimisticMatch(res.match);
             setCourtPromptMatch(null);
+            if ((res.match.status === 'scheduled' || res.match.status === 'calling') && !await startAssignedMatch(res.match)) return;
             setActiveMatchId(res.match.id);
             localStorage.setItem('lm_director_active_match', res.match.id);
-            if (res.match.status === 'scheduled' || res.match.status === 'calling') {
-              await startAssignedMatch(res.match);
-            }
           } catch (err) {
             notify('error', err instanceof Error ? err.message : 'บันทึกสนามไม่สำเร็จ');
           } finally {
@@ -2214,8 +2339,8 @@ export const DirectorPortal: React.FC = () => {
                 </button>
               </div>
               <p className="text-[#525C6B] dark:text-[#9AA8BC]">
-                คู่แข่งขัน <strong>{courtPromptMatch.matchCode}</strong> ({courtPromptMatch.teamAName} vs{' '}
-                {courtPromptMatch.teamBName}) ยังไม่ได้กำหนดสนาม กรุณาเลือกหรือกรอกหมายเลขสนามที่จะทำการแข่งขัน
+                คู่แข่งขัน <strong>{tournamentMatchLabel(courtPromptMatch, showCodeFor(courtPromptMatch))}</strong> ({tournamentTeamLabel(courtPromptMatch, 'A', showCodeFor(courtPromptMatch))} vs{' '}
+                {tournamentTeamLabel(courtPromptMatch, 'B', showCodeFor(courtPromptMatch))}) ยังไม่ได้กำหนดสนาม กรุณาเลือกหรือกรอกหมายเลขสนามที่จะทำการแข่งขัน
               </p>
 
               {courts.length > 0 && (

@@ -1,3 +1,4 @@
+import { showTournamentMatchCode, tournamentMatchLabel, tournamentTeamLabel } from '../../utils/tournamentMatchDisplay';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
@@ -111,6 +112,7 @@ interface PublicStateResponse {
   matches: MatchRecord[];
   serverTime: string;
   streamCursor?: number;
+  venueMatchIds?: string[];
 }
 
 function tabLabelsForManifest(tab: PublicScoreTab) {
@@ -134,6 +136,7 @@ export const PublicLiveScoreView: React.FC = () => {
   const [tab, setTab] = useState<PublicScoreTab>(publicInitialTab);
   const [focusMatchId, setFocusMatchId] = useState<string | null>(publicFocusMatchId);
   const [publicData, setPublicData] = useState<PublicStateResponse | null>(null);
+  const [publicStreamStart, setPublicStreamStart] = useState<{ token: string; cursor: number } | null>(null);
   const [publicSseConnected, setPublicSseConnected] = useState(false);
   const [showTabPwaModal, setShowTabPwaModal] = useState(false);
   const [rosterImagePreview, setRosterImagePreview] = useState<{ url: string; alt: string } | null>(null);
@@ -148,9 +151,9 @@ export const PublicLiveScoreView: React.FC = () => {
   const [filterCourt, setFilterCourt] = useState('all');
 
   // Venue Display TV auto-rotate
-  const [tvAutoRotate, setTvAutoRotate] = useState(true);
   const [tvSlide, setTvSlide] = useState<'courts' | 'queue'>('courts');
   const [tvCourtPage, setTvCourtPage] = useState(0);
+  const [tvQueuePage, setTvQueuePage] = useState(0);
   const [tvPageSize, setTvPageSize] = useState(4);
 
   useEffect(() => {
@@ -167,15 +170,36 @@ export const PublicLiveScoreView: React.FC = () => {
 
   // Initial scrubbed bootstrap; subsequent score changes arrive as small SSE deltas.
   useEffect(() => {
+    let cancelled = false;
     apiFetch<PublicStateResponse>('/api/public/bootstrap')
-      .then((res) => setPublicData(res))
+      .then((res) => {
+        if (cancelled) return;
+        setPublicData(res);
+        setPublicStreamStart({ token: publicToken, cursor: res.streamCursor || 0 });
+      })
       .catch(() => {});
+    return () => { cancelled = true; };
   }, [publicToken]);
 
   useEffect(() => {
-    if (!publicToken) return;
-    const stream = new EventSource(`/api/public-tournament/events?token=${encodeURIComponent(publicToken)}`);
-    stream.addEventListener('connected', () => setPublicSseConnected(true));
+    if (!publicToken || publicStreamStart?.token !== publicToken) return;
+    const stream = new EventSource(`/api/public-tournament/events?token=${encodeURIComponent(publicToken)}&cursor=${publicStreamStart.cursor}`);
+    let connectedOnce = false;
+    const reload = () => void apiFetch<PublicStateResponse>('/api/public/bootstrap').then(setPublicData).catch(() => {});
+    stream.addEventListener('connected', () => {
+      if (connectedOnce) reload();
+      connectedOnce = true;
+      setPublicSseConnected(true);
+    });
+    stream.addEventListener('tournament_update', reload);
+    stream.addEventListener('venue_queue_update', (event) => {
+      try {
+        const { matchIds } = JSON.parse((event as MessageEvent).data) as { matchIds: string[] };
+        if (Array.isArray(matchIds)) setPublicData((previous) => previous ? { ...previous, venueMatchIds: matchIds } : previous);
+      } catch {
+        reload();
+      }
+    });
     stream.addEventListener('match_update', (event) => {
       try {
         const payload = JSON.parse((event as MessageEvent).data) as { match: MatchRecord };
@@ -195,7 +219,7 @@ export const PublicLiveScoreView: React.FC = () => {
     });
     stream.onerror = () => setPublicSseConnected(false);
     return () => stream.close();
-  }, [publicToken]);
+  }, [publicToken, publicStreamStart]);
 
   useEffect(() => {
     if (!publicToken) return;
@@ -214,6 +238,16 @@ export const PublicLiveScoreView: React.FC = () => {
   const tournaments = publicData?.tournaments || state.tournaments;
   const activeTournament =
     tournaments.find((t) => t.id === selectedTournamentId) || tournaments[0];
+  const showCode = showTournamentMatchCode(activeTournament);
+  const tvAutoRotate = activeTournament?.publicViewConfig?.venueAutoRotate !== false;
+  const venueMatchesById = new Map((publicData?.matches || state.matches).map((match) => [match.id, match]));
+  const venueQueue = (publicData?.venueMatchIds || [])
+    .map((id) => venueMatchesById.get(id))
+    .filter((match): match is MatchRecord => Boolean(match && match.tournamentId === activeTournament?.id &&
+      ['scheduled', 'calling', 'live', 'interval', 'suspended', 'awaiting_confirmation'].includes(match.status)));
+  const [tvQueuePageSize, setTvQueuePageSize] = useState(4);
+  const tvQueuePageCount = Math.max(1, Math.ceil(venueQueue.length / tvQueuePageSize));
+  const visibleVenueQueue = venueQueue.slice(tvQueuePage * tvQueuePageSize, (tvQueuePage + 1) * tvQueuePageSize);
   const enabledDivisions = useMemo(
     () => activeTournament?.divisions.filter((division) => division.enabled) || [],
     [activeTournament?.divisions]
@@ -222,7 +256,10 @@ export const PublicLiveScoreView: React.FC = () => {
   const visibleTvCourts = activeTournament?.courts.slice(tvCourtPage * tvPageSize, (tvCourtPage + 1) * tvPageSize) || [];
 
   useEffect(() => {
-    const updatePageSize = () => setTvPageSize(window.innerWidth < 640 || window.innerHeight < 650 ? 2 : 4);
+    const updatePageSize = () => {
+      setTvPageSize(window.innerWidth < 640 || window.innerHeight < 650 ? 2 : 4);
+      setTvQueuePageSize(Math.max(1, Math.min(8, Math.floor((window.innerHeight - 160) / 72))));
+    };
     updatePageSize();
     window.addEventListener('resize', updatePageSize);
     return () => window.removeEventListener('resize', updatePageSize);
@@ -230,22 +267,45 @@ export const PublicLiveScoreView: React.FC = () => {
 
   useEffect(() => {
     setTvCourtPage((page) => Math.min(page, tvCourtPageCount - 1));
-  }, [tvCourtPageCount]);
+    setTvQueuePage((page) => Math.min(page, tvQueuePageCount - 1));
+  }, [tvCourtPageCount, tvQueuePageCount]);
 
   useEffect(() => {
     if (!tvAutoRotate || tab !== 'venue') return;
-    const timer = window.setInterval(() => {
+    const timer = window.setTimeout(() => {
       if (tvSlide === 'courts' && tvCourtPage + 1 < tvCourtPageCount) {
-        setTvCourtPage((page) => page + 1);
+        setTvCourtPage(tvCourtPage + 1);
       } else if (tvSlide === 'courts') {
+        // The empty queue is also a slide, including when the last match finishes.
+        setTvQueuePage(0);
         setTvSlide('queue');
+      } else if (tvSlide === 'queue' && tvQueuePage + 1 < tvQueuePageCount) {
+        setTvQueuePage(tvQueuePage + 1);
       } else {
         setTvCourtPage(0);
         setTvSlide('courts');
       }
     }, 8000);
-    return () => window.clearInterval(timer);
-  }, [tvAutoRotate, tab, tvSlide, tvCourtPage, tvCourtPageCount]);
+    return () => window.clearTimeout(timer);
+  }, [tvAutoRotate, tab, tvSlide, tvCourtPage, tvCourtPageCount, tvQueuePage, tvQueuePageCount]);
+
+  function renderVenueControls() {
+    const page = tvSlide === 'courts' ? tvCourtPage : tvQueuePage;
+    const count = tvSlide === 'courts' ? tvCourtPageCount : tvQueuePageCount;
+    const setPage = tvSlide === 'courts' ? setTvCourtPage : setTvQueuePage;
+    return (
+      <div className="flex shrink-0 items-center gap-2 text-xs">
+        <button type="button" onClick={() => setTvSlide(tvSlide === 'courts' ? 'queue' : 'courts')} className="rounded border border-current px-2 py-1">
+          {tvSlide === 'courts' ? 'ดูคิว' : 'ดูสนาม'}
+        </button>
+        {count > 1 && <>
+          <button type="button" aria-label="หน้าก่อนหน้า" disabled={page === 0} onClick={() => setPage(page - 1)} className="px-2 py-1 disabled:opacity-30">‹</button>
+          <span>{page + 1} / {count}</span>
+          <button type="button" aria-label="หน้าถัดไป" disabled={page + 1 >= count} onClick={() => setPage(page + 1)} className="px-2 py-1 disabled:opacity-30">›</button>
+        </>}
+      </div>
+    );
+  }
 
   useEffect(() => {
     if (filterDiv !== 'all' && !enabledDivisions.some((division) => division.id === filterDiv)) {
@@ -333,14 +393,14 @@ export const PublicLiveScoreView: React.FC = () => {
         const hit =
           m.teamAName.toLowerCase().includes(q) ||
           m.teamBName.toLowerCase().includes(q) ||
-          m.matchCode.toLowerCase().includes(q) ||
+          tournamentMatchLabel(m, showCode).toLowerCase().includes(q) ||
           m.teamAPlayers.some((p) => p.toLowerCase().includes(q)) ||
           m.teamBPlayers.some((p) => p.toLowerCase().includes(q));
         if (!hit) return false;
       }
       return true;
     });
-  }, [allMatches, filterDiv, filterCourt, search]);
+  }, [allMatches, filterDiv, filterCourt, search, showCode]);
 
   const liveMatches = useMemo(
     () => filteredMatches.filter((m) => m.status === 'live' || m.status === 'interval'),
@@ -664,7 +724,7 @@ export const PublicLiveScoreView: React.FC = () => {
                         <div className="p-5 space-y-4">
                           <div className="flex items-center justify-between gap-2 text-xs text-white/65">
                             <span className="truncate font-medium">
-                              {courtName} · {m.matchCode} · {divName}
+                              {courtName} · {tournamentMatchLabel(m, showCode)} · {divName}
                             </span>
                             <span className="font-mono font-semibold text-[#4ADE80] shrink-0">
                               เซต {m.currentSet}
@@ -684,14 +744,14 @@ export const PublicLiveScoreView: React.FC = () => {
                                   }`}
                                 />
                                 <TeamLogoBadge
-                                  teamName={m.teamAName}
+                                  teamName={tournamentTeamLabel(m, 'A', showCode)}
                                   logoUrl={getTeamLogo(m.teamAId, m.teamAName)}
                                   size="md"
                                   highlight={m.servingTeam === 'A'}
                                 />
                                 <div className="min-w-0">
                                   <div className="text-base font-bold text-white truncate">
-                                    {m.teamAName}
+                                    {tournamentTeamLabel(m, 'A', showCode)}
                                   </div>
                                   <div className="mt-0.5 flex items-center gap-2">
                                     {renderSetsPips(m, 'A')}
@@ -723,14 +783,14 @@ export const PublicLiveScoreView: React.FC = () => {
                                   }`}
                                 />
                                 <TeamLogoBadge
-                                  teamName={m.teamBName}
+                                  teamName={tournamentTeamLabel(m, 'B', showCode)}
                                   logoUrl={getTeamLogo(m.teamBId, m.teamBName)}
                                   size="md"
                                   highlight={m.servingTeam === 'B'}
                                 />
                                 <div className="min-w-0">
                                   <div className="text-base font-bold text-white truncate">
-                                    {m.teamBName}
+                                    {tournamentTeamLabel(m, 'B', showCode)}
                                   </div>
                                   <div className="mt-0.5 flex items-center gap-2">
                                     {renderSetsPips(m, 'B')}
@@ -781,19 +841,19 @@ export const PublicLiveScoreView: React.FC = () => {
                         <div className="min-w-0 flex items-center gap-2.5">
                           <div className="flex -space-x-2 shrink-0">
                             <TeamLogoBadge
-                              teamName={m.teamAName}
+                              teamName={tournamentTeamLabel(m, 'A', showCode)}
                               logoUrl={getTeamLogo(m.teamAId, m.teamAName)}
                               size="sm"
                             />
                             <TeamLogoBadge
-                              teamName={m.teamBName}
+                              teamName={tournamentTeamLabel(m, 'B', showCode)}
                               logoUrl={getTeamLogo(m.teamBId, m.teamBName)}
                               size="sm"
                             />
                           </div>
                           <div className="min-w-0">
                             <div className="font-semibold text-sm text-white truncate">
-                              {m.matchCode} · {m.teamAName} vs {m.teamBName}
+                              {tournamentMatchLabel(m, showCode)} · {tournamentTeamLabel(m, 'A', showCode)} vs {tournamentTeamLabel(m, 'B', showCode)}
                             </div>
                             <div className="text-white/55 mt-0.5">
                               {activeTournament.courts.find((c) => c.id === m.courtId)?.name || 'รอจัดสนาม'} ·{' '}
@@ -827,19 +887,19 @@ export const PublicLiveScoreView: React.FC = () => {
                         <div className="min-w-0 flex items-center gap-2.5">
                           <div className="flex -space-x-2 shrink-0">
                             <TeamLogoBadge
-                              teamName={m.teamAName}
+                              teamName={tournamentTeamLabel(m, 'A', showCode)}
                               logoUrl={getTeamLogo(m.teamAId, m.teamAName)}
                               size="sm"
                             />
                             <TeamLogoBadge
-                              teamName={m.teamBName}
+                              teamName={tournamentTeamLabel(m, 'B', showCode)}
                               logoUrl={getTeamLogo(m.teamBId, m.teamBName)}
                               size="sm"
                             />
                           </div>
                           <div className="min-w-0">
                             <div className="font-semibold text-sm text-white truncate">
-                              {m.matchCode} · {m.teamAName} vs {m.teamBName}
+                              {tournamentMatchLabel(m, showCode)} · {tournamentTeamLabel(m, 'A', showCode)} vs {tournamentTeamLabel(m, 'B', showCode)}
                             </div>
                             <div className="text-[#4ADE80] mt-0.5 font-medium truncate">
                               {m.winner === 'draw'
@@ -880,7 +940,7 @@ export const PublicLiveScoreView: React.FC = () => {
               {/* Top Quiet Metadata Line */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3 text-xs sm:text-sm text-white/75">
                 <div className="font-medium truncate">
-                  {courtName} · {kioskFocusedMatch.matchCode} · {divName}
+                  {courtName} · {tournamentMatchLabel(kioskFocusedMatch, showCode)} · {divName}
                 </div>
                 <div className="flex items-center gap-3 font-mono shrink-0">
                   <span className="text-[#4ADE80] font-semibold lm-serve-breath">
@@ -897,14 +957,14 @@ export const PublicLiveScoreView: React.FC = () => {
                   {/* Team A */}
                   <div className="space-y-3 min-w-0 flex flex-col items-center">
                     <TeamLogoBadge
-                      teamName={kioskFocusedMatch.teamAName}
+                      teamName={tournamentTeamLabel(kioskFocusedMatch, 'A', showCode)}
                       logoUrl={getTeamLogo(kioskFocusedMatch.teamAId, kioskFocusedMatch.teamAName)}
                       size="xl"
                       highlight={kioskFocusedMatch.servingTeam === 'A'}
                     />
                     <div className="flex justify-center">{renderSetsPips(kioskFocusedMatch, 'A')}</div>
                     <h2 className="w-full text-2xl sm:text-3xl lg:text-4xl font-bold text-white tracking-tight truncate">
-                      {kioskFocusedMatch.teamAName}
+                      {tournamentTeamLabel(kioskFocusedMatch, 'A', showCode)}
                     </h2>
                     <div className="w-full text-xs sm:text-sm text-white/60 truncate">
                       {kioskFocusedMatch.teamAPlayers.join(' / ')}
@@ -941,14 +1001,14 @@ export const PublicLiveScoreView: React.FC = () => {
                   {/* Team B */}
                   <div className="space-y-3 min-w-0 flex flex-col items-center">
                     <TeamLogoBadge
-                      teamName={kioskFocusedMatch.teamBName}
+                      teamName={tournamentTeamLabel(kioskFocusedMatch, 'B', showCode)}
                       logoUrl={getTeamLogo(kioskFocusedMatch.teamBId, kioskFocusedMatch.teamBName)}
                       size="xl"
                       highlight={kioskFocusedMatch.servingTeam === 'B'}
                     />
                     <div className="flex justify-center">{renderSetsPips(kioskFocusedMatch, 'B')}</div>
                     <h2 className="w-full text-2xl sm:text-3xl lg:text-4xl font-bold text-white tracking-tight truncate">
-                      {kioskFocusedMatch.teamBName}
+                      {tournamentTeamLabel(kioskFocusedMatch, 'B', showCode)}
                     </h2>
                     <div className="w-full text-xs sm:text-sm text-white/60 truncate">
                       {kioskFocusedMatch.teamBPlayers.join(' / ')}
@@ -1032,7 +1092,7 @@ export const PublicLiveScoreView: React.FC = () => {
                 </select>
               </label>
             </div>
-            <PlacementAwareKnockoutBrackets
+            <PlacementAwareKnockoutBrackets showMatchCode={showCode}
               kioskMode
               matches={kioskBracketMatches}
               teamLogos={teamLogos}
@@ -1048,19 +1108,17 @@ export const PublicLiveScoreView: React.FC = () => {
           <div className="relative z-10 mx-auto flex min-h-0 w-full max-w-[1920px] flex-1 flex-col gap-3 overflow-hidden p-3 sm:p-4 lg:p-5">
             {/* Subtle top 8-second cycle sweep bar */}
             <div className="space-y-2">
-              <div className="h-[2px] w-full bg-white/10 overflow-hidden rounded-full">
+              {tvAutoRotate && <div className="h-[2px] w-full bg-white/10 overflow-hidden rounded-full">
                 <div
-                  key={`sweep-${tvSlide}`}
+                  key={`sweep-${tvSlide}-${tvCourtPage}-${tvQueuePage}`}
                   className="lm-progress-sweep h-full w-full bg-[#229A6B]"
                 />
-              </div>
+              </div>}
               <div className="flex items-center justify-between text-xs sm:text-sm text-white/70">
                 <span className="font-semibold text-white">
                   {tvSlide === 'courts' ? 'คะแนนสดทุกสนาม' : 'คิวคู่ถัดไป & เรียกนักกีฬา'}
                 </span>
-                <span className="font-mono text-white/50 tabular-nums">
-                  {tvSlide === 'courts' ? `${tvCourtPage + 1} / ${tvCourtPageCount}` : 'คิวแข่งขัน'}
-                </span>
+                {renderVenueControls()}
               </div>
             </div>
 
@@ -1074,7 +1132,7 @@ export const PublicLiveScoreView: React.FC = () => {
                     (item) =>
                       item.courtId === c.id && (item.status === 'live' || item.status === 'interval')
                   );
-                  const nextForCourt = allMatches.find(
+                  const nextForCourt = venueQueue.find(
                     (item) =>
                       item.courtId === c.id &&
                       (item.status === 'calling' || item.status === 'scheduled')
@@ -1091,7 +1149,7 @@ export const PublicLiveScoreView: React.FC = () => {
                           {c.name}
                         </span>
                         <span className="text-xs font-mono text-white/70 lg:text-sm">
-                          {m ? `${m.matchCode} · เซต ${m.currentSet}` : 'สนามว่าง'}
+                          {m ? `${tournamentMatchLabel(m, showCode)} · เซต ${m.currentSet}` : 'สนามว่าง'}
                         </span>
                       </div>
 
@@ -1105,14 +1163,14 @@ export const PublicLiveScoreView: React.FC = () => {
                                 }`}
                               />
                               <TeamLogoBadge
-                                teamName={m.teamAName}
+                                teamName={tournamentTeamLabel(m, 'A', showCode)}
                                 logoUrl={getTeamLogo(m.teamAId, m.teamAName)}
                                 size="md"
                                 highlight={m.servingTeam === 'A'}
                                 className="md:h-14 md:w-14 lg:h-16 lg:w-16 lg:rounded-2xl"
                               />
                               <div className="min-w-0 flex-1">
-                                <div className="truncate text-lg font-bold text-white sm:text-xl lg:text-2xl">{m.teamAName}</div>
+                                <div className="truncate text-lg font-bold text-white sm:text-xl lg:text-2xl">{tournamentTeamLabel(m, 'A', showCode)}</div>
                                 <VenuePlayerPortraits
                                   players={getTeamPlayers(m.teamAId, m.teamAName)}
                                   fallbackNames={m.teamAPlayers}
@@ -1135,14 +1193,14 @@ export const PublicLiveScoreView: React.FC = () => {
                                 }`}
                               />
                               <TeamLogoBadge
-                                teamName={m.teamBName}
+                                teamName={tournamentTeamLabel(m, 'B', showCode)}
                                 logoUrl={getTeamLogo(m.teamBId, m.teamBName)}
                                 size="md"
                                 highlight={m.servingTeam === 'B'}
                                 className="md:h-14 md:w-14 lg:h-16 lg:w-16 lg:rounded-2xl"
                               />
                               <div className="min-w-0 flex-1">
-                                <div className="truncate text-lg font-bold text-white sm:text-xl lg:text-2xl">{m.teamBName}</div>
+                                <div className="truncate text-lg font-bold text-white sm:text-xl lg:text-2xl">{tournamentTeamLabel(m, 'B', showCode)}</div>
                                 <VenuePlayerPortraits
                                   players={getTeamPlayers(m.teamBId, m.teamBName)}
                                   fallbackNames={m.teamBPlayers}
@@ -1162,24 +1220,24 @@ export const PublicLiveScoreView: React.FC = () => {
                           <div className="text-xs font-semibold text-[#FACC15] lg:text-sm">คู่ถัดไปในสนามนี้</div>
                           <div className="flex items-center justify-center gap-2 md:gap-4">
                             <TeamLogoBadge
-                              teamName={nextForCourt.teamAName}
+                              teamName={tournamentTeamLabel(nextForCourt, 'A', showCode)}
                               logoUrl={getTeamLogo(nextForCourt.teamAId, nextForCourt.teamAName)}
                               size="sm"
                               className="md:h-14 md:w-14 lg:h-16 lg:w-16"
                             />
                             <span className="text-xs text-white/45">VS</span>
                             <TeamLogoBadge
-                              teamName={nextForCourt.teamBName}
+                              teamName={tournamentTeamLabel(nextForCourt, 'B', showCode)}
                               logoUrl={getTeamLogo(nextForCourt.teamBId, nextForCourt.teamBName)}
                               size="sm"
                               className="md:h-14 md:w-14 lg:h-16 lg:w-16"
                             />
                           </div>
                           <div className="text-base font-bold text-white md:text-lg lg:text-xl">
-                            {nextForCourt.teamAName} vs {nextForCourt.teamBName}
+                            {tournamentTeamLabel(nextForCourt, 'A', showCode)} vs {tournamentTeamLabel(nextForCourt, 'B', showCode)}
                           </div>
                           <div className="text-xs font-mono text-white/55">
-                            {nextForCourt.matchCode} · {nextForCourt.estimatedStart}
+                            {tournamentMatchLabel(nextForCourt, showCode)} · {nextForCourt.estimatedStart}
                           </div>
                         </div>
                       ) : (
@@ -1199,36 +1257,36 @@ export const PublicLiveScoreView: React.FC = () => {
               >
                 <div className="flex items-center gap-2.5 text-lg sm:text-xl font-bold text-[#FACC15] border-b border-white/10 pb-3">
                   <Megaphone className="w-5 h-5" />
-                  <span>ประกาศเรียกนักกีฬา & คู่ถัดไป ({kioskUpcomingMatches.length} คู่)</span>
+                  <span>ประกาศเรียกนักกีฬา & คู่ถัดไป ({venueQueue.length} คู่)</span>
                 </div>
-                {kioskUpcomingMatches.length === 0 ? (
+                {venueQueue.length === 0 ? (
                   <div className="py-12 text-center text-sm text-white/55">
-                    ยังไม่มีคู่รอแข่งขันในขณะนี้
+                    ยังไม่มีคู่ในคิวขึ้นจอ
                   </div>
                 ) : (
                   <div className="divide-y divide-white/10">
-                    {kioskUpcomingMatches.slice(0, tvPageSize === 2 ? 4 : 8).map((m, idx) => (
+                    {visibleVenueQueue.map((m, idx) => (
                       <div
                         key={m.id}
                         style={{ animationDelay: `${idx * 45}ms` }}
-                        className="lm-card-enter py-4 flex items-center justify-between gap-4"
+                        className="lm-card-enter py-2 flex items-center justify-between gap-4"
                       >
                         <div className="min-w-0 flex items-center gap-3">
                           <div className="flex -space-x-2 shrink-0">
                             <TeamLogoBadge
-                              teamName={m.teamAName}
+                              teamName={tournamentTeamLabel(m, 'A', showCode)}
                               logoUrl={getTeamLogo(m.teamAId, m.teamAName)}
                               size="sm"
                             />
                             <TeamLogoBadge
-                              teamName={m.teamBName}
+                              teamName={tournamentTeamLabel(m, 'B', showCode)}
                               logoUrl={getTeamLogo(m.teamBId, m.teamBName)}
                               size="sm"
                             />
                           </div>
                           <div className="min-w-0">
                             <div className="text-base sm:text-lg font-bold text-white truncate">
-                              {m.matchCode}: {m.teamAName} vs {m.teamBName}
+                              {tvQueuePage * tvQueuePageSize + idx + 1}. {tournamentMatchLabel(m, showCode)} · {tournamentTeamLabel(m, 'A', showCode)} vs {tournamentTeamLabel(m, 'B', showCode)}
                             </div>
                             <div className="text-xs sm:text-sm text-white/60 mt-0.5">
                               {activeTournament.courts.find((c) => c.id === m.courtId)?.name || 'รอจัดสนาม'} ·{' '}
@@ -1243,7 +1301,7 @@ export const PublicLiveScoreView: React.FC = () => {
                               : 'bg-white/10 text-white'
                           }`}
                         >
-                          {m.status === 'calling' ? 'ขอเชิญลงสนามด่วน' : 'เตรียมตัว'}
+                          {m.status === 'calling' ? 'ขอเชิญลงสนามด่วน' : ['live', 'interval', 'suspended', 'awaiting_confirmation'].includes(m.status) ? 'กำลังแข่งขัน' : 'เตรียมตัว'}
                         </span>
                       </div>
                     ))}
@@ -1410,7 +1468,7 @@ export const PublicLiveScoreView: React.FC = () => {
                     >
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-bold">
-                          {courtName} · {m.matchCode}
+                          {courtName} · {tournamentMatchLabel(m, showCode)}
                         </span>
                         <StatusIndicator tone="live" label={`เซต ${m.currentSet}`} compact />
                       </div>
@@ -1418,14 +1476,14 @@ export const PublicLiveScoreView: React.FC = () => {
                         <div className="flex justify-between items-center gap-2">
                           <div className="flex items-center gap-2 min-w-0">
                             <TeamLogoBadge
-                              teamName={m.teamAName}
+                              teamName={tournamentTeamLabel(m, 'A', showCode)}
                               logoUrl={getTeamLogo(m.teamAId, m.teamAName)}
                               size="sm"
                               highlight={m.servingTeam === 'A'}
                             />
                             <span className="font-semibold text-sm truncate">
                               {m.servingTeam === 'A' ? '● ' : ''}
-                              {m.teamAName}
+                              {tournamentTeamLabel(m, 'A', showCode)}
                             </span>
                           </div>
                           <span className="text-2xl font-bold font-mono tabular-nums text-[#156143] dark:text-[#229A6B]">
@@ -1435,14 +1493,14 @@ export const PublicLiveScoreView: React.FC = () => {
                         <div className="flex justify-between items-center gap-2">
                           <div className="flex items-center gap-2 min-w-0">
                             <TeamLogoBadge
-                              teamName={m.teamBName}
+                              teamName={tournamentTeamLabel(m, 'B', showCode)}
                               logoUrl={getTeamLogo(m.teamBId, m.teamBName)}
                               size="sm"
                               highlight={m.servingTeam === 'B'}
                             />
                             <span className="font-semibold text-sm truncate">
                               {m.servingTeam === 'B' ? '● ' : ''}
-                              {m.teamBName}
+                              {tournamentTeamLabel(m, 'B', showCode)}
                             </span>
                           </div>
                           <span className="text-2xl font-bold font-mono tabular-nums">
@@ -1466,7 +1524,7 @@ export const PublicLiveScoreView: React.FC = () => {
                   <div key={m.id} className="py-2.5 flex items-center justify-between gap-2">
                     <div>
                       <div className="font-semibold">
-                        {m.matchCode}: {m.teamAName} vs {m.teamBName}
+                        {tournamentMatchLabel(m, showCode)}: {tournamentTeamLabel(m, 'A', showCode)} vs {tournamentTeamLabel(m, 'B', showCode)}
                       </div>
                       <div className="text-[#525C6B]">
                         {activeTournament.courts.find((c) => c.id === m.courtId)?.name} · เวลา{' '}
@@ -1490,7 +1548,7 @@ export const PublicLiveScoreView: React.FC = () => {
                   <div key={m.id} className="py-2.5 flex items-center justify-between gap-2">
                     <div>
                       <div className="font-semibold">
-                        {m.matchCode}: {m.teamAName} vs {m.teamBName}
+                        {tournamentMatchLabel(m, showCode)}: {tournamentTeamLabel(m, 'A', showCode)} vs {tournamentTeamLabel(m, 'B', showCode)}
                       </div>
                       <div className="text-[#525C6B]">
                         {m.winner === 'draw'
@@ -1520,7 +1578,7 @@ export const PublicLiveScoreView: React.FC = () => {
             >
               {allMatches.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.matchCode}: {m.teamAName} vs {m.teamBName} ({m.status})
+                  {tournamentMatchLabel(m, showCode)}: {tournamentTeamLabel(m, 'A', showCode)} vs {tournamentTeamLabel(m, 'B', showCode)} ({m.status})
                 </option>
               ))}
             </select>
@@ -1530,7 +1588,7 @@ export const PublicLiveScoreView: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs opacity-90">
               <span>
                 {activeTournament.courts.find((c) => c.id === focusedMatch.courtId)?.name} ·{' '}
-                {focusedMatch.matchCode} ·{' '}
+                {tournamentMatchLabel(focusedMatch, showCode)} ·{' '}
                 {activeTournament.divisions.find((d) => d.id === focusedMatch.divisionId)?.nameTh}
               </span>
               <span>เซตที่ {focusedMatch.currentSet}</span>
@@ -1539,12 +1597,12 @@ export const PublicLiveScoreView: React.FC = () => {
             <div className="grid grid-cols-1 md:grid-cols-3 items-center gap-6 text-center">
               <div className="space-y-2 flex flex-col items-center">
                 <TeamLogoBadge
-                  teamName={focusedMatch.teamAName}
+                  teamName={tournamentTeamLabel(focusedMatch, 'A', showCode)}
                   logoUrl={getTeamLogo(focusedMatch.teamAId, focusedMatch.teamAName)}
                   size="lg"
                   highlight={focusedMatch.servingTeam === 'A'}
                 />
-                <div className="text-lg sm:text-2xl font-bold">{focusedMatch.teamAName}</div>
+                <div className="text-lg sm:text-2xl font-bold">{tournamentTeamLabel(focusedMatch, 'A', showCode)}</div>
                 <div className="text-xs opacity-75">{focusedMatch.teamAPlayers.join(' / ')}</div>
                 {focusedMatch.servingTeam === 'A' && (
                   <span className="inline-block px-2.5 py-0.5 rounded bg-[#EAB308] text-[#142642] text-xs font-bold">
@@ -1565,12 +1623,12 @@ export const PublicLiveScoreView: React.FC = () => {
 
               <div className="space-y-2 flex flex-col items-center">
                 <TeamLogoBadge
-                  teamName={focusedMatch.teamBName}
+                  teamName={tournamentTeamLabel(focusedMatch, 'B', showCode)}
                   logoUrl={getTeamLogo(focusedMatch.teamBId, focusedMatch.teamBName)}
                   size="lg"
                   highlight={focusedMatch.servingTeam === 'B'}
                 />
-                <div className="text-lg sm:text-2xl font-bold">{focusedMatch.teamBName}</div>
+                <div className="text-lg sm:text-2xl font-bold">{tournamentTeamLabel(focusedMatch, 'B', showCode)}</div>
                 <div className="text-xs opacity-75">{focusedMatch.teamBPlayers.join(' / ')}</div>
                 {focusedMatch.servingTeam === 'B' && (
                   <span className="inline-block px-2.5 py-0.5 rounded bg-[#EAB308] text-[#142642] text-xs font-bold">
@@ -1638,7 +1696,7 @@ export const PublicLiveScoreView: React.FC = () => {
               <span>แชร์ลิงก์สาย</span>
             </button>
           </div>
-          <PlacementAwareKnockoutBrackets
+          <PlacementAwareKnockoutBrackets showMatchCode={showCode}
             matches={bracketMatches}
             teamLogos={teamLogos}
             title={`สายการแข่งขันสาธารณะ — ${
@@ -1658,27 +1716,12 @@ export const PublicLiveScoreView: React.FC = () => {
             <div className="text-sm font-bold">
               จอแสดงผลในสนาม (Venue TV Display) — {tvSlide === 'courts' ? 'คะแนนสดทุกสนาม' : 'คิวคู่ถัดไป & เรียกนักกีฬา'}
             </div>
-            <div className="flex items-center gap-2 text-xs">
-              <label className="inline-flex items-center gap-1.5">
-                <input
-                  type="checkbox"
-                  checked={tvAutoRotate}
-                  onChange={(e) => setTvAutoRotate(e.target.checked)}
-                />
-                <span>สลับหน้าจออัตโนมัติ (8 วินาที)</span>
-              </label>
-              <button
-                onClick={() => setTvSlide((s) => (s === 'courts' ? 'queue' : 'courts'))}
-                className="min-h-[36px] px-3 rounded-lg border border-[#E2DFD5] dark:border-[#25354C] font-medium"
-              >
-                สลับหน้าจอทันที
-              </button>
-            </div>
+            {renderVenueControls()}
           </div>
 
           {tvSlide === 'courts' ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {activeTournament.courts.map((c) => {
+              {visibleTvCourts.map((c) => {
                 const m = allMatches.find(
                   (item) => item.courtId === c.id && (item.status === 'live' || item.status === 'interval')
                 );
@@ -1691,7 +1734,7 @@ export const PublicLiveScoreView: React.FC = () => {
                     <div className="flex shrink-0 items-center justify-between border-b border-white/10 pb-3">
                       <span className="text-lg font-bold text-[#FACC15]">{c.name}</span>
                       <span className="text-xs font-mono opacity-80">
-                        {m ? `${m.matchCode} · เซต ${m.currentSet}` : 'สนามว่าง'}
+                        {m ? `${tournamentMatchLabel(m, showCode)} · เซต ${m.currentSet}` : 'สนามว่าง'}
                       </span>
                     </div>
                     {m ? (
@@ -1699,14 +1742,14 @@ export const PublicLiveScoreView: React.FC = () => {
                         <div className={`flex items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-lg font-bold ${m.servingTeam === 'A' ? 'bg-[#EAB308]/10' : 'bg-white/[0.03]'}`}>
                           <div className="flex min-w-0 flex-1 items-center gap-3">
                             <TeamLogoBadge
-                              teamName={m.teamAName}
+                              teamName={tournamentTeamLabel(m, 'A', showCode)}
                               logoUrl={getTeamLogo(m.teamAId, m.teamAName)}
                               size="md"
                               highlight={m.servingTeam === 'A'}
                               className="md:h-14 md:w-14 lg:h-16 lg:w-16"
                             />
                             <div className="min-w-0 flex-1">
-                              <div className="truncate">{m.servingTeam === 'A' ? '▶ ' : ''}{m.teamAName}</div>
+                              <div className="truncate">{m.servingTeam === 'A' ? '▶ ' : ''}{tournamentTeamLabel(m, 'A', showCode)}</div>
                               <VenuePlayerPortraits players={getTeamPlayers(m.teamAId, m.teamAName)} fallbackNames={m.teamAPlayers} />
                             </div>
                           </div>
@@ -1717,14 +1760,14 @@ export const PublicLiveScoreView: React.FC = () => {
                         <div className={`flex items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-lg font-bold ${m.servingTeam === 'B' ? 'bg-[#EAB308]/10' : 'bg-white/[0.03]'}`}>
                           <div className="flex min-w-0 flex-1 items-center gap-3">
                             <TeamLogoBadge
-                              teamName={m.teamBName}
+                              teamName={tournamentTeamLabel(m, 'B', showCode)}
                               logoUrl={getTeamLogo(m.teamBId, m.teamBName)}
                               size="md"
                               highlight={m.servingTeam === 'B'}
                               className="md:h-14 md:w-14 lg:h-16 lg:w-16"
                             />
                             <div className="min-w-0 flex-1">
-                              <div className="truncate">{m.servingTeam === 'B' ? '▶ ' : ''}{m.teamBName}</div>
+                              <div className="truncate">{m.servingTeam === 'B' ? '▶ ' : ''}{tournamentTeamLabel(m, 'B', showCode)}</div>
                               <VenuePlayerPortraits players={getTeamPlayers(m.teamBId, m.teamBName)} fallbackNames={m.teamBPlayers} />
                             </div>
                           </div>
@@ -1747,14 +1790,17 @@ export const PublicLiveScoreView: React.FC = () => {
             <div className="rounded-2xl bg-[#142642] text-white p-6 space-y-4">
               <div className="flex items-center gap-2 text-lg font-bold text-[#FACC15]">
                 <Megaphone className="w-5 h-5" />
-                <span>ประกาศเรียกนักกีฬา & คู่ถัดไป ({upcomingMatches.length} คู่)</span>
+                <span>ประกาศเรียกนักกีฬา & คู่ถัดไป ({venueQueue.length} คู่)</span>
               </div>
+              {venueQueue.length === 0 && (
+                <p className="py-6 text-center text-sm text-white/70">ยังไม่มีคู่ในคิวขึ้นจอ</p>
+              )}
               <div className="divide-y divide-white/15">
-                {upcomingMatches.map((m) => (
+                {visibleVenueQueue.map((m, idx) => (
                   <div key={m.id} className="py-3 flex items-center justify-between gap-4">
                     <div>
                       <div className="text-base font-bold">
-                        {m.matchCode}: {m.teamAName} vs {m.teamBName}
+                        {tvQueuePage * tvQueuePageSize + idx + 1}. {tournamentMatchLabel(m, showCode)}: {tournamentTeamLabel(m, 'A', showCode)} vs {tournamentTeamLabel(m, 'B', showCode)}
                       </div>
                       <div className="text-xs opacity-75">
                         {activeTournament.courts.find((c) => c.id === m.courtId)?.name} · เวลาคาดการณ์{' '}
@@ -1768,7 +1814,7 @@ export const PublicLiveScoreView: React.FC = () => {
                           : 'bg-white/15 text-white'
                       }`}
                     >
-                      {m.status === 'calling' ? 'ขอเชิญลงสนามด่วน' : 'เตรียมตัว'}
+                      {m.status === 'calling' ? 'ขอเชิญลงสนามด่วน' : ['live', 'interval', 'suspended', 'awaiting_confirmation'].includes(m.status) ? 'กำลังแข่งขัน' : 'เตรียมตัว'}
                     </span>
                   </div>
                 ))}

@@ -94,6 +94,8 @@ interface AppContextValue {
   workspaceError: string;
   workspaceOverview: WorkspaceOverview | null;
   reloadWorkspace: () => void;
+  venueMatchIds: string[];
+  setVenueMatchIds: (tournamentId: string, matchIds: string[]) => void;
   publicInitialTab: 'detail' | 'center' | 'live' | 'bracket' | 'venue' | 'players' | 'rules';
   setPublicInitialTab: (tab: 'detail' | 'center' | 'live' | 'bracket' | 'venue' | 'players' | 'rules') => void;
   publicFocusMatchId: string | null;
@@ -163,6 +165,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return null;
   });
   const [workspaceView, setWorkspaceView] = useState(workspaceViewFromUrl);
+  const [venueQueue, setVenueQueue] = useState<{ tournamentId: string; matchIds: string[] } | null>(null);
+  const venueMatchIds = venueQueue?.tournamentId === selectedTournamentId ? venueQueue.matchIds : [];
+  const setVenueMatchIds = useCallback((tournamentId: string, matchIds: string[]) => setVenueQueue({ tournamentId, matchIds }), []);
+  const loadVenueQueue = useCallback((tournamentId: string, signal?: AbortSignal) => {
+    return apiFetch<{ matchIds: string[] }>(`/api/venue-queue?tournamentId=${encodeURIComponent(tournamentId)}`, { signal })
+      .then((data) => { if (!signal?.aborted) setVenueMatchIds(tournamentId, data.matchIds); })
+      .catch(() => {});
+  }, [setVenueMatchIds]);
+  useEffect(() => {
+    if (workspaceView !== 'tournament' || authStatus !== 'authenticated' || !selectedTournamentId) return;
+    const controller = new AbortController();
+    void loadVenueQueue(selectedTournamentId, controller.signal);
+    return () => controller.abort();
+  }, [authStatus, selectedTournamentId, workspaceView, loadVenueQueue]);
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
   const [workspaceResult, setWorkspaceResult] = useState({ key: '', error: '', readyTarget: '' });
   const [overviewResult, setOverviewResult] = useState<{ id: string; data: WorkspaceOverview } | null>(null);
@@ -393,7 +409,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let wasConnected = false;
     evtSource.addEventListener('connected', () => {
       setSseConnected(true);
-      if (wasConnected) void refreshState();
+      if (wasConnected) {
+        void refreshState();
+        if (selectedTournamentId && workspaceView === 'tournament') void loadVenueQueue(selectedTournamentId);
+      }
       wasConnected = true;
     });
     evtSource.addEventListener('match_update', (e) => {
@@ -430,6 +449,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     };
     evtSource.addEventListener('entry_update', patchEntityEvent('players'));
+    evtSource.addEventListener('venue_queue_update', (event) => {
+      if (!selectedTournamentId) return;
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as { matchIds?: string[] };
+        if (Array.isArray(data.matchIds)) setVenueMatchIds(selectedTournamentId, data.matchIds);
+      } catch {
+        // A malformed event leaves the last rendered queue intact.
+      }
+    });
     evtSource.addEventListener('payment_update', patchEntityEvent('players'));
     evtSource.addEventListener('official_update', patchEntityEvent('umpires'));
     evtSource.addEventListener('tournament_update', patchEntityEvent('tournaments'));
@@ -457,6 +485,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return { ...prev, matches: [...existing, ...payload.matches!] };
         });
         reloadWorkspace();
+        if (selectedTournamentId) void loadVenueQueue(selectedTournamentId);
       } catch {
         // ignore malformed frame; explicit manual reload remains available
       }
@@ -497,7 +526,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       evtSource.close();
       bcRef.current?.close();
     };
-  }, [refreshState, portalMode, authStatus, selectedTournamentId, workspaceView, reloadWorkspace]);
+  }, [refreshState, portalMode, authStatus, selectedTournamentId, workspaceView, reloadWorkspace, loadVenueQueue, setVenueMatchIds]);
 
   const switchRole = useCallback(
     async (role: UserRole, name: string) => {
@@ -630,6 +659,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         workspaceError,
         workspaceOverview,
         reloadWorkspace,
+        venueMatchIds,
+        setVenueMatchIds,
         publicInitialTab,
         setPublicInitialTab,
         publicFocusMatchId,

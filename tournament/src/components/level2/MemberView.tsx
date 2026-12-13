@@ -1,3 +1,4 @@
+import { showTournamentMatchCode, tournamentMatchLabel, tournamentTeamLabel } from '../../utils/tournamentMatchDisplay';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Award,
@@ -113,6 +114,7 @@ const certificationLevelFromRecord = (umpire: DirectorUmpire) => {
 };
 
 export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament }) => {
+  const showCode = showTournamentMatchCode(tournament);
   const { state, workspaceOverview, upsertPlayer, patchPlayer, upsertUmpire, patchUmpire, hasPermission, notify, requestConfirm } = useApp();
   const enabledDivisions = useMemo(
     () => tournament.divisions.filter((division) => division.enabled),
@@ -2317,7 +2319,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                       className={`w-full p-3 text-left transition-colors ${historyMatchId === h.matchId ? 'bg-[#ECFDF3] dark:bg-[#10291E]' : 'hover:bg-[#F7F6F2] dark:hover:bg-[#1B293D]'}`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <strong className="font-mono text-[#156143] dark:text-[#4ADE80]">{h.matchCode}</strong>
+                        <strong className="font-mono text-[#156143] dark:text-[#4ADE80]">{tournamentMatchLabel(h, showCode)}</strong>
                         <span className="text-[10px] text-[#667085]">{h.date ? formatThaiDateTime(h.date) : 'ยังไม่กำหนดเวลา'}</span>
                       </div>
                       <div className="mt-1 font-semibold">{h.teamAName || 'ทีม A'} vs {h.teamBName || 'ทีม B'}</div>
@@ -2329,13 +2331,13 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                   {historyMatch ? (
                     <div className="space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div><div className="font-mono text-sm font-bold text-[#156143] dark:text-[#4ADE80]">{historyMatch.matchCode}</div><div className="mt-1 font-semibold">{historyMatch.groupName || historyMatch.stage}</div></div>
+                        <div><div className="font-mono text-sm font-bold text-[#156143] dark:text-[#4ADE80]">{tournamentMatchLabel(historyMatch, showCode)}</div><div className="mt-1 font-semibold">{historyMatch.groupName || historyMatch.stage}</div></div>
                         <StatusIndicator tone={historyMatch.winner === 'draw' ? 'neutral' : historyMatch.status === 'finished' ? 'success' : 'warning'} label={historyMatch.winner === 'draw' ? 'เสมอ' : historyMatch.status} compact />
                       </div>
                       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 rounded-xl bg-white p-4 text-center dark:bg-[#131E2E]">
-                        <div><div className="font-bold">{historyMatch.teamAName}</div><div className="mt-1 text-[11px] text-[#667085]">{historyMatch.teamAPlayers.join(' / ')}</div></div>
+                        <div><div className="font-bold">{tournamentTeamLabel(historyMatch, 'A', showCode)}</div><div className="mt-1 text-[11px] text-[#667085]">{historyMatch.teamAPlayers.join(' / ')}</div></div>
                         <div className="font-mono text-lg font-extrabold">{historyMatch.sets.filter((set) => set.winner === 'A').length}–{historyMatch.sets.filter((set) => set.winner === 'B').length}</div>
-                        <div><div className="font-bold">{historyMatch.teamBName}</div><div className="mt-1 text-[11px] text-[#667085]">{historyMatch.teamBPlayers.join(' / ')}</div></div>
+                        <div><div className="font-bold">{tournamentTeamLabel(historyMatch, 'B', showCode)}</div><div className="mt-1 text-[11px] text-[#667085]">{historyMatch.teamBPlayers.join(' / ')}</div></div>
                       </div>
                       <div className="space-y-2">
                         {historyMatch.sets.map((set) => <div key={set.setNumber} className="flex justify-between rounded-lg border border-[#E2DFD5] bg-white px-3 py-2 font-mono dark:border-[#25354C] dark:bg-[#131E2E]"><span>เซต {set.setNumber}</span><strong>{set.scoreA}–{set.scoreB}</strong></div>)}

@@ -1,24 +1,27 @@
-import { describe, expect, it } from 'vitest';
-import type { MatchRecord } from '../types/tournament';
-import { buildTournamentAnnouncementText } from './tournamentAnnouncement';
+import { afterEach, expect, it, vi } from 'vitest';
+import { apiFetchBlob } from '../services/api';
+import { playTournamentAnnouncement } from './tournamentAnnouncement';
 
-const match = {
-  matchCode: 'MD-G1-01',
-  teamAName: 'ทีมเหนือ',
-  teamBName: 'ทีมใต้',
-  teamAPlayers: ['สมชาย ใจดี', 'อนันต์ แสงทอง'],
-  teamBPlayers: ['วีระ ชนะดี', 'กิตติ พรชัย'],
-} as MatchRecord;
+vi.mock('../services/api', () => ({ apiFetchBlob: vi.fn() }));
 
-describe('buildTournamentAnnouncementText', () => {
-  it('announces every athlete and the assigned court', () => {
-    const text = buildTournamentAnnouncementText(match, 'สนาม 3');
-    for (const name of [...match.teamAPlayers, ...match.teamBPlayers]) expect(text).toContain(name);
-    expect(text).toContain('MD-G1-01');
-    expect(text).toContain('สนาม 3');
-  });
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
-  it('uses the call point when a court is not assigned', () => {
-    expect(buildTournamentAnnouncementText(match, 'รอจัดสนาม')).toContain('จุดเรียกตัวนักกีฬา');
+it('requests the server announcement for the match without supplying spoken text', async () => {
+  class TestAudio extends EventTarget {
+    play() {
+      queueMicrotask(() => this.dispatchEvent(new Event('ended')));
+      return Promise.resolve();
+    }
+  }
+  vi.stubGlobal('window', {});
+  vi.stubGlobal('Audio', TestAudio);
+  vi.mocked(apiFetchBlob).mockResolvedValueOnce(new Blob([], { type: 'audio/mpeg' }));
+
+  await expect(playTournamentAnnouncement('match-1')).resolves.toBe('google');
+  expect(apiFetchBlob).toHaveBeenCalledWith('/api/announcement-audio', {
+    method: 'POST',
+    body: JSON.stringify({ matchId: 'match-1' }),
   });
 });

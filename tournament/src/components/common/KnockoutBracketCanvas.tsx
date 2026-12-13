@@ -1,3 +1,4 @@
+import { tournamentMatchLabel, tournamentTeamLabel } from '../../utils/tournamentMatchDisplay';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Maximize2, Minimize2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import { MatchRecord, MatchStage } from '../../types/tournament';
@@ -26,7 +27,8 @@ export const KnockoutBracketCanvas: React.FC<{
   title?: string;
   kioskMode?: boolean;
   teamLogos?: Record<string, string>;
-}> = ({ matches, onSelectMatch, title, kioskMode = false, teamLogos = {} }) => {
+  showMatchCode?: boolean;
+}> = ({ matches, onSelectMatch, title, kioskMode = false, teamLogos = {}, showMatchCode = true }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -394,7 +396,7 @@ export const KnockoutBracketCanvas: React.FC<{
                 >
                   <div className="flex items-center justify-between gap-2 text-[11px]">
                     <span className="font-mono font-bold text-[#525C6B] dark:text-[#9AA8BC]">
-                      {m.matchCode} · {m.scheduledTime}
+                      {tournamentMatchLabel(m, showMatchCode)} · {m.scheduledTime}
                     </span>
                     <StatusIndicator tone={badge.tone} label={badge.label} compact />
                   </div>
@@ -407,11 +409,11 @@ export const KnockoutBracketCanvas: React.FC<{
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
                         <TeamLogoBadge
-                          teamName={m.teamAName || 'รอผู้ชนะ'}
+                          teamName={tournamentTeamLabel(m, 'A', showMatchCode) || 'รอผู้ชนะ'}
                           logoUrl={teamLogos[m.teamAId] || teamLogos[m.teamAName]}
                           size="xs"
                         />
-                        <span className="truncate">{m.teamAName || 'รอผู้ชนะ'}</span>
+                        <span className="truncate">{tournamentTeamLabel(m, 'A', showMatchCode) || 'รอผู้ชนะ'}</span>
                       </div>
                       <span className="font-mono tabular-nums shrink-0">{scoreSummary('A')}</span>
                     </div>
@@ -422,11 +424,11 @@ export const KnockoutBracketCanvas: React.FC<{
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
                         <TeamLogoBadge
-                          teamName={m.teamBName || 'รอผู้ชนะ'}
+                          teamName={tournamentTeamLabel(m, 'B', showMatchCode) || 'รอผู้ชนะ'}
                           logoUrl={teamLogos[m.teamBId] || teamLogos[m.teamBName]}
                           size="xs"
                         />
-                        <span className="truncate">{m.teamBName || 'รอผู้ชนะ'}</span>
+                        <span className="truncate">{tournamentTeamLabel(m, 'B', showMatchCode) || 'รอผู้ชนะ'}</span>
                       </div>
                       <span className="font-mono tabular-nums shrink-0">{scoreSummary('B')}</span>
                     </div>
@@ -459,6 +461,7 @@ export const PlacementAwareKnockoutBrackets: React.FC<
     <div className="space-y-4">
       {championship.length > 0 && (
         <KnockoutBracketCanvas
+          showMatchCode={props.showMatchCode}
           {...props}
           matches={championship}
           title={`${baseTitle}สายอันดับ 1 ของกลุ่ม · ชิงอันดับ 1–2`}
@@ -466,6 +469,7 @@ export const PlacementAwareKnockoutBrackets: React.FC<
       )}
       {thirdPlace.length > 0 && (
         <KnockoutBracketCanvas
+          showMatchCode={props.showMatchCode}
           {...props}
           matches={thirdPlace}
           title={`${baseTitle}สายอันดับ 2 ของกลุ่ม · ชิงอันดับ 3–4`}

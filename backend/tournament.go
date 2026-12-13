@@ -452,6 +452,10 @@ func (a *app) handleTournamentRoutesWithoutIdempotency(w http.ResponseWriter, r 
 		a.tournamentNextMatches(w, r)
 		return
 	}
+	if path == "venue-queue" {
+		a.tournamentVenueQueue(w, r)
+		return
+	}
 	if strings.HasPrefix(path, "umpires") {
 		a.tournamentOfficialRoutes(w, r, path)
 		return
@@ -485,10 +489,11 @@ func (a *app) handleTournamentRoutesWithoutIdempotency(w http.ResponseWriter, r 
 		return
 	}
 	if path == "announcement-audio" && r.Method == http.MethodPost {
-		if _, ok := a.requireTournamentPrincipal(w, r, "scoreMatch"); !ok {
+		p, ok := a.requireTournamentPrincipal(w, r, "scoreMatch")
+		if !ok {
 			return
 		}
-		a.handleAnnouncementAudio(w, r)
+		a.tournamentMatchAnnouncement(w, r, p)
 		return
 	}
 	if path == "files/stage" && r.Method == http.MethodPost {
@@ -844,7 +849,7 @@ func (a *app) tournamentGlobalSettings(w http.ResponseWriter, r *http.Request) {
 			auditPage = auditTotalPages
 		}
 	}
-	auditRows, err := a.db.QueryContext(r.Context(), `select id::text,coalesce(tournament_id,''),actor_name,actor_type,action,target_type,target_id,reason,coalesce(host(client_ip),''),to_char(created_at at time zone 'Asia/Bangkok','YYYY-MM-DD HH24:MI:SS') from tournament_audit_logs where admin_id=$1 order by created_at desc limit $2 offset $3`, p.AdminID, auditPageSize, (auditPage-1)*auditPageSize)
+	auditRows, err := a.db.QueryContext(r.Context(), `select id::text,coalesce(tournament_id,''),actor_name,actor_type,action,target_type,target_id,reason,coalesce(host(client_ip),''),coalesce(details->>'previousScore',''),to_char(created_at at time zone 'Asia/Bangkok','YYYY-MM-DD HH24:MI:SS') from tournament_audit_logs where admin_id=$1 order by created_at desc limit $2 offset $3`, p.AdminID, auditPageSize, (auditPage-1)*auditPageSize)
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
@@ -852,12 +857,12 @@ func (a *app) tournamentGlobalSettings(w http.ResponseWriter, r *http.Request) {
 	defer auditRows.Close()
 	audits := []map[string]any{}
 	for auditRows.Next() {
-		var id, tournamentID, actor, actorRole, action, targetType, targetID, reason, ipAddress, timestamp string
-		if err = auditRows.Scan(&id, &tournamentID, &actor, &actorRole, &action, &targetType, &targetID, &reason, &ipAddress, &timestamp); err != nil {
+		var id, tournamentID, actor, actorRole, action, targetType, targetID, reason, ipAddress, previousScore, timestamp string
+		if err = auditRows.Scan(&id, &tournamentID, &actor, &actorRole, &action, &targetType, &targetID, &reason, &ipAddress, &previousScore, &timestamp); err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		audits = append(audits, map[string]any{"id": id, "tournamentId": tournamentID, "actor": actor, "actorRole": actorRole, "action": action, "targetType": targetType, "targetId": targetID, "reason": reason, "ipAddress": ipAddress, "timestamp": timestamp})
+		audits = append(audits, map[string]any{"id": id, "tournamentId": tournamentID, "actor": actor, "actorRole": actorRole, "action": action, "targetType": targetType, "targetId": targetID, "reason": reason, "ipAddress": ipAddress, "previousScore": previousScore, "timestamp": timestamp})
 	}
 
 	accounts, err := a.tournamentStaffItems(r.Context(), p.AdminID)
@@ -3733,6 +3738,9 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 		next, _ := json.Marshal(state)
 		_, err = tx.ExecContext(r.Context(), `update tournament_matches set payload=$3,status=$4,locked=$5,court_id=nullif($6,''),official_id=nullif($7,''),started_at=case when $4 in ('live','finished') then coalesce(started_at,now()) else started_at end,ended_at=case when $4='finished' then coalesce(ended_at,now()) else null end,version=version+1,updated_at=now() where id=$1 and admin_id=$2`, parts[1], p.AdminID, next, status, state["locked"] == true, stringValue(state["courtId"], ""), stringValue(state["umpireId"], ""))
 		state["id"], state["version"] = parts[1], version+1
+		if err == nil {
+			err = removeFinishedVenueMatch(r.Context(), tx, p.AdminID, tournamentID, parts[1], status)
+		}
 		// Quick Score and Admin Override must advance the bracket through the
 		// same transactional path as the director's end_match event. Otherwise
 		// the result is locked but the winner never appears in the next round.
@@ -3762,7 +3770,8 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 	var b struct {
 		EventID, Type   string
 		Payload         map[string]any
-		ExpectedVersion int64 `json:"expectedVersion"`
+		ExpectedVersion int64  `json:"expectedVersion"`
+		ScoreEpoch      string `json:"scoreEpoch"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&b) != nil || b.EventID == "" {
 		writeJSON(w, 400, map[string]string{"error": "event ไม่ถูกต้อง"})
@@ -3777,7 +3786,9 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 	var tournamentID string
 	var raw []byte
 	var version int64
-	if err = tx.QueryRowContext(r.Context(), `select tournament_id,payload,version from tournament_matches where id=$1 and admin_id=$2 for update`, matchID, p.AdminID).Scan(&tournamentID, &raw, &version); err != nil {
+	var matchStatus string
+	var matchLocked bool
+	if err = tx.QueryRowContext(r.Context(), `select tournament_id,payload,version,status,locked from tournament_matches where id=$1 and admin_id=$2 for update`, matchID, p.AdminID).Scan(&tournamentID, &raw, &version, &matchStatus, &matchLocked); err != nil {
 		writeJSON(w, 404, map[string]string{"error": "ไม่พบคู่แข่งขัน"})
 		return
 	}
@@ -3805,6 +3816,42 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 		writeJSON(w, 409, map[string]any{"error": "ข้อมูลคะแนนเปลี่ยนแปลงจากอุปกรณ์อื่น", "code": "version_conflict", "match": state})
 		return
 	}
+	currentEpoch := stringValue(state["scoreEpoch"], "")
+	if currentEpoch != b.ScoreEpoch {
+		state["id"], state["version"] = matchID, version
+		writeJSON(w, 409, map[string]any{"error": "คู่นี้ถูกเริ่มแข่งใหม่แล้ว กรุณาโหลดคะแนนล่าสุด", "code": "score_epoch_conflict", "match": state})
+		return
+	}
+	if b.Type == "restart_match" {
+		if p.Role != "director" || stringValue(state["umpireId"], "") != p.ActorID {
+			writeJSON(w, 403, map[string]string{"error": "เฉพาะกรรมการที่ได้รับมอบหมายเท่านั้นที่เริ่มแข่งใหม่ได้"})
+			return
+		}
+		reason := stringValue(b.Payload["reason"], "")
+		if reason == "" || stringValue(b.Payload["confirmation"], "") != "เริ่มใหม่" || b.ExpectedVersion != version || b.ExpectedVersion <= 0 {
+			writeJSON(w, 400, map[string]string{"error": "กรุณาระบุเหตุผล พิมพ์คำยืนยัน และตรวจสอบคะแนนล่าสุดก่อนเริ่มใหม่"})
+			return
+		}
+		if !canRestartTournamentMatch(matchStatus, matchLocked || state["locked"] == true) {
+			writeJSON(w, 409, map[string]string{"error": "เริ่มใหม่ได้เฉพาะแมตช์ที่เริ่มแข่งแล้วและยังไม่ล็อกผล", "code": "restart_not_allowed"})
+			return
+		}
+		if err = restartTournamentMatchTx(r.Context(), tx, p, tournamentID, matchID, b.EventID, reason, version, state); err != nil || tx.Commit() != nil {
+			writeJSON(w, 500, map[string]string{"error": "เริ่มแข่งใหม่ไม่สำเร็จ"})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"match": state})
+		return
+	}
+	waitingToStart := matchStatus == "scheduled" || matchStatus == "calling"
+	if b.Type == "start_match" && !waitingToStart {
+		writeJSON(w, 409, map[string]string{"error": "คู่นี้เริ่มการแข่งขันแล้ว", "code": "match_already_started"})
+		return
+	}
+	if currentEpoch != "" && waitingToStart && b.Type != "start_match" {
+		writeJSON(w, 409, map[string]string{"error": "กรุณาเริ่มการแข่งขันและตั้งผู้เสิร์ฟก่อนบันทึกคะแนน", "code": "match_not_started"})
+		return
+	}
 	allowedEvents := map[string]bool{
 		"start_match": true, "point_A": true, "point_B": true, "point": true, "undo": true,
 		"end_set": true, "end_match": true, "interval": true, "timeout_A": true, "timeout_B": true,
@@ -3816,7 +3863,7 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 		writeJSON(w, 400, map[string]string{"error": "ประเภทเหตุการณ์คะแนนไม่ถูกต้อง", "code": "invalid_score_event"})
 		return
 	}
-	if locked, _ := state["locked"].(bool); locked {
+	if matchLocked || state["locked"] == true {
 		writeJSON(w, 409, map[string]string{"error": "ผลการแข่งขันถูกล็อกแล้ว", "code": "match_locked"})
 		return
 	}
@@ -3950,6 +3997,9 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 	}
 	next, _ := json.Marshal(state)
 	_, err = tx.ExecContext(r.Context(), `update tournament_matches set payload=$2,status=$3,locked=$4,started_at=case when $3='live' then coalesce(started_at,now()) else started_at end,ended_at=case when $3 in ('finished','walkover','retired','disqualified') then coalesce(ended_at,now()) else ended_at end,version=version+1,updated_at=now() where id=$1`, matchID, next, stringValue(state["status"], "scheduled"), state["locked"] == true)
+	if err == nil {
+		err = removeFinishedVenueMatch(r.Context(), tx, p.AdminID, tournamentID, matchID, stringValue(state["status"], "scheduled"))
+	}
 	if err == nil && b.Type == "end_match" {
 		err = advanceTournamentMatchTx(r.Context(), tx, p.AdminID, tournamentID, state)
 	}
@@ -4038,6 +4088,10 @@ func (a *app) tournamentEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.Role == "director" {
 		sub.directorID = p.ActorID
+		if err := a.db.QueryRowContext(r.Context(), `select tournament_id from tournament_officials where id=$1 and admin_id=$2 and active`, p.ActorID, p.AdminID).Scan(&sub.tournamentID); err != nil {
+			writeJSON(w, 403, map[string]string{"error": "ไม่พบรายการที่มอบหมายให้กรรมการ"})
+			return
+		}
 	}
 	a.serveTournamentRealtime(w, r, sub)
 }
@@ -4169,6 +4223,17 @@ func applyTournamentScoreEvent(m map[string]any, event string, payload map[strin
 		}
 		positions := tournamentCourtPositions(m)
 		positions[serverTeam] = [2]int{serverPlayer, 1 - serverPlayer}
+		receiverTeam := "B"
+		if serverTeam == "B" {
+			receiverTeam = "A"
+		}
+		if receiver, exists := payload["receiverPlayerIndex"]; exists && tournamentTeamPlayerCount(m, receiverTeam) > 1 {
+			receiverPlayer := 0
+			if intOf(receiver, 0) == 1 {
+				receiverPlayer = 1
+			}
+			positions[receiverTeam] = [2]int{receiverPlayer, 1 - receiverPlayer}
+		}
 		m["servingTeam"], m["servingPlayerIndex"] = serverTeam, serverPlayer
 		m["courtPositions"] = map[string]any{"A": []any{positions["A"][0], positions["A"][1]}, "B": []any{positions["B"][0], positions["B"][1]}}
 		if stringValue(m["actualStart"], "") == "" {
@@ -4780,12 +4845,12 @@ func (a *app) handlePublicTournamentRoutes(w http.ResponseWriter, r *http.Reques
 	}
 	if path == "events" && r.Method == http.MethodGet {
 		showLive, _ := publicConfig["showLiveScore"].(bool)
-		if !publicEnabled || !showLive {
+		if !publicEnabled {
 			writeJSON(w, 403, map[string]string{"error": "ผู้จัดปิดการแสดงคะแนนสด", "code": "public_live_disabled"})
 			return
 		}
 		showUmpire, _ := publicConfig["showUmpireName"].(bool)
-		a.serveTournamentRealtime(w, r, &tournamentRealtimeSubscription{adminID: adminID, tournamentID: tid, public: true, showUmpire: showUmpire, channel: make(chan tournamentRealtimeEvent, 128)})
+		a.serveTournamentRealtime(w, r, &tournamentRealtimeSubscription{adminID: adminID, tournamentID: tid, public: true, publicQueueOnly: !showLive, showUmpire: showUmpire, channel: make(chan tournamentRealtimeEvent, 128)})
 		return
 	}
 	if strings.HasPrefix(path, "files/") && r.Method == http.MethodGet {
@@ -4805,6 +4870,8 @@ func (a *app) handlePublicTournamentRoutes(w http.ResponseWriter, r *http.Reques
 		tournament["id"] = tid
 		tournament["registrationAvailability"] = a.tournamentRegistrationAvailability(r.Context(), adminID, tid, allTournamentSettings)
 		tournament["directorApplicationAvailability"] = tournamentDirectorApplicationAvailability(allTournamentSettings, time.Now())
+		var cursor int64
+		_ = a.db.QueryRowContext(r.Context(), `select coalesce(max(id),0) from tournament_realtime_events where admin_id=$1 and tournament_id=$2`, adminID, tid).Scan(&cursor)
 		matches, _ := a.tournamentPayloadRows(r.Context(), `select id,payload||jsonb_build_object('version',version) from tournament_matches where admin_id=$1 and tournament_id='`+strings.ReplaceAll(tid, "'", "")+`' order by created_at`, adminID)
 		showUmpire, _ := publicConfig["showUmpireName"].(bool)
 		for _, m := range matches {
@@ -4815,6 +4882,7 @@ func (a *app) handlePublicTournamentRoutes(w http.ResponseWriter, r *http.Reques
 			delete(m, "slipImage")
 			delete(m, "umpireId")
 			delete(m, "version")
+			delete(m, "scoreEpoch")
 			if !showUmpire {
 				delete(m, "umpireName")
 				if timeline, ok := m["timeline"].([]any); ok {
@@ -4826,11 +4894,10 @@ func (a *app) handlePublicTournamentRoutes(w http.ResponseWriter, r *http.Reques
 				}
 			}
 		}
-		var cursor int64
-		_ = a.db.QueryRowContext(r.Context(), `select coalesce(max(id),0) from tournament_realtime_events where admin_id=$1 and tournament_id=$2`, adminID, tid).Scan(&cursor)
 		teams := a.publicTournamentTeams(r.Context(), adminID, tid, allTournamentSettings)
 		statusSummary := a.publicTournamentPrivateStatusSummary(r.Context(), adminID, tid)
-		writeJSON(w, 200, map[string]any{"tournaments": []any{tournament}, "matches": matches, "teams": teams, "statusSummary": statusSummary, "serverTime": time.Now().UTC().Format(time.RFC3339), "streamCursor": cursor})
+		venueMatchIDs, _ := venueQueueIDs(r.Context(), a.db, adminID, tid)
+		writeJSON(w, 200, map[string]any{"tournaments": []any{tournament}, "matches": matches, "teams": teams, "statusSummary": statusSummary, "venueMatchIds": venueMatchIDs, "serverTime": time.Now().UTC().Format(time.RFC3339), "streamCursor": cursor})
 		return
 	}
 	if path == "player-status" && r.Method == http.MethodGet {
@@ -5105,7 +5172,7 @@ func scrubPublicTournamentSettings(settings map[string]any) map[string]any {
 	}
 	if config, ok := settings["publicViewConfig"].(map[string]any); ok {
 		publicConfig := map[string]any{}
-		for _, key := range []string{"enabled", "detailText", "posterFileId", "showResults", "showLiveScore", "nextMatchesCount", "showUmpireName", "showSponsors", "autoRefreshSec", "hidePersonalData"} {
+		for _, key := range []string{"enabled", "detailText", "posterFileId", "showResults", "showLiveScore", "nextMatchesCount", "showUmpireName", "showSponsors", "autoRefreshSec", "hidePersonalData", "venueAutoRotate", "showMatchCode", "announceMatchCode"} {
 			if value, exists := config[key]; exists {
 				publicConfig[key] = value
 			}

@@ -342,12 +342,16 @@ func (a *app) handleAnnouncementAudioWithLimit(w http.ResponseWriter, r *http.Re
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid announcement text", "fallback": true})
 		return
 	}
-	body.Text = strings.TrimSpace(body.Text)
-	if body.Text == "" || utf8.RuneCountInString(body.Text) > maxCharacters {
+	a.writeAnnouncementAudio(w, r, body.Text, maxCharacters)
+}
+
+func (a *app) writeAnnouncementAudio(w http.ResponseWriter, r *http.Request, text string, maxCharacters int) {
+	text = strings.TrimSpace(text)
+	if text == "" || utf8.RuneCountInString(text) > maxCharacters {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid announcement text", "code": "tts_invalid_text", "fallback": true})
 		return
 	}
-	result, err := a.tts.Synthesize(r.Context(), body.Text)
+	result, err := a.tts.Synthesize(r.Context(), text)
 	if err != nil {
 		status := http.StatusBadGateway
 		code := "tts_unavailable"

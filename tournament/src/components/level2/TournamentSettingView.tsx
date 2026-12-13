@@ -1705,12 +1705,15 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
                 { key: 'enabled' as const, label: 'เปิดใช้งานหน้า Public View (ไม่ต้อง Login)' },
                 { key: 'showLiveScore' as const, label: 'แสดงคะแนนสดแบบ Real-time' },
                 { key: 'showUmpireName' as const, label: 'แสดงชื่อกรรมการประจำสนาม' },
+                { key: 'venueAutoRotate' as const, label: 'สลับหน้าจอ Venue TV อัตโนมัติทุก 8 วินาที', defaultOn: true },
+                { key: 'showMatchCode' as const, label: 'แสดงโค้ดแมตช์', defaultOn: true },
+                { key: 'announceMatchCode' as const, label: 'อ่านโค้ดแมตช์ในเสียงประกาศ', defaultOn: true },
                 { key: 'hidePersonalData' as const, label: 'ซ่อนเบอร์โทร อีเมล วันเกิด ข้อมูลสุขภาพ และการเงิน (PDPA)' },
               ].map((opt) => (
                 <label key={opt.key} className="flex items-center gap-2">
                   <input
                     type="checkbox"
-                    checked={draft.publicViewConfig[opt.key]}
+                    checked={draft.publicViewConfig[opt.key] ?? opt.defaultOn ?? false}
                     onChange={(e) =>
                       setDraft({
                         ...draft,
@@ -1724,6 +1727,9 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
                   <span>{opt.label}</span>
                 </label>
               ))}
+              <p className="text-xs text-[#525C6B] dark:text-[#9AA8BC]">
+                กด “บันทึกการตั้งค่ารายการ” เพื่อใช้ค่านี้บนเว็บและ PWA ของ Venue TV
+              </p>
             </div>
           </div>
         )}

@@ -140,6 +140,9 @@ export interface NotificationConfig {
 }
 
 export interface PublicViewConfig {
+  venueAutoRotate?: boolean;
+  showMatchCode?: boolean;
+  announceMatchCode?: boolean;
   enabled: boolean;
   detailText?: string;
   posterFileId?: string;
@@ -465,6 +468,7 @@ export interface MatchTimelineEvent {
 }
 
 export interface MatchRecord {
+  scoreEpoch?: string;
   id: string;
   tournamentId: string;
   matchCode: string;

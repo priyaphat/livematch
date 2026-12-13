@@ -126,7 +126,7 @@ func (a *app) tournamentDrawPublishPreview(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if startedCode != "" {
-		writeJSON(w, 409, map[string]string{"error": "คู่ " + startedCode + " เริ่มแข่งหรือมีผลแล้ว ไม่สามารถ Publish สายใหม่", "code": "match_already_started", "matchCode": startedCode})
+		writeJSON(w, 409, map[string]string{"error": "มีคู่ที่เริ่มแข่งหรือมีผลแล้ว ไม่สามารถ Publish สายใหม่", "code": "match_already_started"})
 		return
 	}
 	matches, _ := snapshot["matches"].([]any)
@@ -380,7 +380,7 @@ func (a *app) tournamentDrawAdvanceKnockout(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if startedCode != "" {
-		writeJSON(w, 409, map[string]string{"error": "คู่ " + startedCode + " เริ่มแข่งหรือมีผลแล้ว ไม่สามารถสร้าง Knockout ใหม่", "code": "knockout_already_started", "matchCode": startedCode})
+		writeJSON(w, 409, map[string]string{"error": "มีคู่ที่เริ่มแข่งหรือมีผลแล้ว ไม่สามารถสร้าง Knockout ใหม่", "code": "knockout_already_started"})
 		return
 	}
 	seed := randHex(16)
@@ -990,7 +990,26 @@ func advanceTournamentMatchTx(ctx context.Context, tx *sql.Tx, adminID, tourname
 				return err
 			}
 		} else if resetID != "" {
-			_, _ = tx.ExecContext(ctx, `update tournament_matches set status='not_required',payload=jsonb_set(payload,'{status}','"not_required"'::jsonb,true),locked=true,version=version+1,updated_at=now() where id=$1 and admin_id=$2`, resetID, adminID)
+			var raw []byte
+			var version int64
+			err := tx.QueryRowContext(ctx, `update tournament_matches set status='not_required',
+				payload=payload||'{"status":"not_required","locked":true}'::jsonb,locked=true,version=version+1,updated_at=now()
+				where id=$1 and admin_id=$2 and tournament_id=$3 returning payload,version`, resetID, adminID, tournamentID).Scan(&raw, &version)
+			if err == sql.ErrNoRows {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if err = removeFinishedVenueMatch(ctx, tx, adminID, tournamentID, resetID, "not_required"); err != nil {
+				return err
+			}
+			var match map[string]any
+			if err = json.Unmarshal(raw, &match); err != nil {
+				return err
+			}
+			match["id"], match["version"] = resetID, version
+			return insertTournamentRealtimeEventTx(ctx, tx, adminID, tournamentID, resetID, "match_update", map[string]any{"match": match})
 		}
 	}
 	return nil

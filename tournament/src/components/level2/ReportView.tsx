@@ -1,3 +1,4 @@
+import { showTournamentMatchCode, tournamentMatchLabel, tournamentTeamLabel } from '../../utils/tournamentMatchDisplay';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -11,6 +12,7 @@ type ReportTab = 'applicants' | 'finance' | 'results' | 'courts' | 'umpires';
 const terminalMatchStatuses = new Set(['finished', 'walkover', 'retired', 'disqualified']);
 
 export const ReportView: React.FC<{ tournament: Tournament }> = ({ tournament }) => {
+  const showCode = showTournamentMatchCode(tournament);
   const { state } = useApp();
   const enabledDivisions = useMemo(
     () => tournament.divisions.filter((division) => division.enabled),
@@ -435,9 +437,9 @@ export const ReportView: React.FC<{ tournament: Tournament }> = ({ tournament })
                   ) : (
                     paginatedResultMatches.map((m) => (
                       <tr key={m.id}>
-                        <td className="py-3 px-4 font-mono font-bold">{m.matchCode}</td>
+                        <td className="py-3 px-4 font-mono font-bold">{tournamentMatchLabel(m, showCode)}</td>
                         <td className="py-3 px-4">
-                          {m.teamAName} vs {m.teamBName}
+                          {tournamentTeamLabel(m, 'A', showCode)} vs {tournamentTeamLabel(m, 'B', showCode)}
                         </td>
                         <td className="py-3 px-4">{m.stage}</td>
                         <td className="py-3 px-4 font-mono tabular-nums">
@@ -579,7 +581,7 @@ export const ReportView: React.FC<{ tournament: Tournament }> = ({ tournament })
                   {tIncidents.map((incident) => (
                     <div key={incident.id} className="grid gap-2 py-2.5 sm:grid-cols-[150px_100px_1fr_100px]">
                       <span className="font-mono">{incident.timestamp}</span>
-                      <span>{incident.matchCode || 'ทั้งรายการ'}</span>
+                      <span>{showCode && incident.matchCode || (incident.matchCode ? 'คู่แข่งขัน' : 'ทั้งรายการ')}</span>
                       <span>{incident.description}</span>
                       <StatusIndicator tone={incident.status === 'resolved' ? 'success' : 'warning'} label={incident.status === 'resolved' ? 'แก้ไขแล้ว' : 'เปิดอยู่'} compact />
                     </div>

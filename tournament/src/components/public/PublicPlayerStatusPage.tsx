@@ -1,3 +1,4 @@
+import { showTournamentMatchCode, tournamentMatchLabel, tournamentTeamLabel } from '../../utils/tournamentMatchDisplay';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
@@ -29,6 +30,7 @@ interface PublicPlayerStatusPayload {
   tournament: {
     id: string;
     publicToken?: string;
+    publicViewConfig?: { showMatchCode?: boolean };
     name: string;
     venue: string;
     startDate: string;
@@ -591,7 +593,7 @@ export const PublicPlayerStatusPage: React.FC = () => {
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-mono font-bold text-[#156143] dark:text-[#4ADE80]">
-                            {m.matchCode} · {courtName} · {m.scheduledTime}
+                            {tournamentMatchLabel(m, showTournamentMatchCode(data.tournament))} · {courtName} · {m.scheduledTime}
                           </span>
                           <StatusIndicator
                             tone={
@@ -614,20 +616,20 @@ export const PublicPlayerStatusPage: React.FC = () => {
                         <div className="flex flex-wrap items-center gap-1.5 text-sm font-bold">
                           <span className="inline-flex items-center gap-1.5">
                             <TeamLogoBadge
-                              teamName={m.teamAName}
+                              teamName={tournamentTeamLabel(m, 'A', showTournamentMatchCode(data.tournament))}
                               logoUrl={teamLogos[m.teamAId] || teamLogos[m.teamAName]}
                               size="xs"
                             />
-                            <span>{m.teamAName}</span>
+                            <span>{tournamentTeamLabel(m, 'A', showTournamentMatchCode(data.tournament))}</span>
                           </span>
                           <span className="font-normal text-xs text-[#525C6B]">vs</span>
                           <span className="inline-flex items-center gap-1.5">
                             <TeamLogoBadge
-                              teamName={m.teamBName}
+                              teamName={tournamentTeamLabel(m, 'B', showTournamentMatchCode(data.tournament))}
                               logoUrl={teamLogos[m.teamBId] || teamLogos[m.teamBName]}
                               size="xs"
                             />
-                            <span>{m.teamBName}</span>
+                            <span>{tournamentTeamLabel(m, 'B', showTournamentMatchCode(data.tournament))}</span>
                           </span>
                         </div>
                         {scoreStr && (
@@ -649,7 +651,7 @@ export const PublicPlayerStatusPage: React.FC = () => {
                   <CheckCircle2 className="w-4 h-4 text-[#156143]" />
                   <span>สายการแข่งขันรุ่น {division?.nameTh}</span>
                 </h3>
-                <PlacementAwareKnockoutBrackets
+                <PlacementAwareKnockoutBrackets showMatchCode={showTournamentMatchCode(data.tournament)}
                   matches={data.divisionMatches}
                   teamLogos={teamLogos}
                   title={`สายการแข่งขัน — ${division?.nameTh || ''}`}

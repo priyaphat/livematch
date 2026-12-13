@@ -119,6 +119,7 @@ export function dataUrlToBlob(dataUrl: string) {
 }
 
 export interface QueuedScoreAction {
+  scoreEpoch?: string;
   matchId: string;
   eventId: string;
   type: string;
@@ -173,6 +174,7 @@ export async function flushOfflineScoreQueue(): Promise<number> {
           type: item.type,
           payload: item.payload,
           expectedVersion: item.expectedVersion,
+          scoreEpoch: item.scoreEpoch,
         }),
       });
       flushed += 1;

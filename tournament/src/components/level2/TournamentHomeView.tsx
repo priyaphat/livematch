@@ -1,3 +1,4 @@
+import { showTournamentMatchCode, tournamentMatchLabel, tournamentTeamLabel } from '../../utils/tournamentMatchDisplay';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
@@ -15,7 +16,6 @@ import { useApp } from '../../context/AppContext';
 import { apiFetch } from '../../services/api';
 import { MatchRecord, Tournament } from '../../types/tournament';
 import {
-  buildTournamentAnnouncementText,
   playTournamentAnnouncement,
 } from '../../utils/tournamentAnnouncement';
 import { EmergencyPauseBanner, PaginationBar, StatusIndicator } from '../common/UIPrimitives';
@@ -25,6 +25,7 @@ export const TournamentHomeView: React.FC<{
   tournament: Tournament;
   onNavigate: (tab: Level2Tab) => void;
 }> = ({ tournament, onNavigate }) => {
+  const showCode = showTournamentMatchCode(tournament);
   const {
     state,
     upsertTournament,
@@ -152,12 +153,10 @@ export const TournamentHomeView: React.FC<{
 
   const handleCallAthlete = async (match: MatchRecord) => {
     if (announcingMatchId) return;
-    const courtName = tournament.courts.find((court) => court.id === match.courtId)?.name || 'รอจัดสนาม';
-    const text = buildTournamentAnnouncementText(match, courtName);
     setAnnouncingMatchId(match.id);
     // Start audio preparation inside the click gesture. This preserves playback
     // permission on mobile while the match status is saved in parallel.
-    const audioResultPromise = playTournamentAnnouncement(text);
+    const audioResultPromise = playTournamentAnnouncement(match.id);
     const updateResultPromise = apiFetch<{ match: MatchRecord }>(`/api/matches/${match.id}`, {
         method: 'PATCH',
         body: JSON.stringify({ callAthlete: true }),
@@ -172,7 +171,7 @@ export const TournamentHomeView: React.FC<{
     setAnnouncingMatchId('');
 
     if (updateResult.status === 'fulfilled' && audioResult.status === 'fulfilled') {
-      notify('success', `ประกาศเรียกนักกีฬาคู่ ${match.matchCode} แล้ว (LiveMatch Google TTS)`);
+      notify('success', `ประกาศเรียกนักกีฬาคู่ ${tournamentMatchLabel(match, showCode)} แล้ว (LiveMatch Google TTS)`);
       return;
     }
     if (updateResult.status === 'fulfilled') {
@@ -364,7 +363,7 @@ export const TournamentHomeView: React.FC<{
               >
                 <div className="flex items-center justify-between gap-2 text-xs text-[#525C6B] dark:text-[#9AA8BC]">
                   <span className="font-semibold text-[#141D2B] dark:text-[#F3F5F8]">
-                    {courtName} · {m.matchCode}
+                    {courtName} · {tournamentMatchLabel(m, showCode)}
                   </span>
                   <StatusIndicator tone="live" label={`เซต ${m.currentSet}`} compact />
                 </div>
@@ -380,7 +379,7 @@ export const TournamentHomeView: React.FC<{
                           title="ผู้เสิร์ฟ"
                         />
                       )}
-                      <span className="font-semibold text-sm truncate">{m.teamAName}</span>
+                      <span className="font-semibold text-sm truncate">{tournamentTeamLabel(m, 'A', showCode)}</span>
                     </div>
                     <div className="flex items-center gap-2 font-mono tabular-nums">
                       <span className="text-xs text-[#525C6B]">
@@ -402,7 +401,7 @@ export const TournamentHomeView: React.FC<{
                           title="ผู้เสิร์ฟ"
                         />
                       )}
-                      <span className="font-semibold text-sm truncate">{m.teamBName}</span>
+                      <span className="font-semibold text-sm truncate">{tournamentTeamLabel(m, 'B', showCode)}</span>
                     </div>
                     <div className="flex items-center gap-2 font-mono tabular-nums">
                       <span className="text-xs text-[#525C6B]">
@@ -474,10 +473,10 @@ export const TournamentHomeView: React.FC<{
                 <div className="space-y-0.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-xs font-bold text-[#156143] dark:text-[#229A6B]">
-                      {m.matchCode}
+                      {tournamentMatchLabel(m, showCode)}
                     </span>
                     <span className="text-sm font-semibold">
-                      {m.teamAName} vs {m.teamBName}
+                      {tournamentTeamLabel(m, 'A', showCode)} vs {tournamentTeamLabel(m, 'B', showCode)}
                     </span>
                     <StatusIndicator
                       tone={m.status === 'calling' ? 'warning' : 'neutral'}

@@ -32,6 +32,7 @@ interface AuditItem {
   targetId: string;
   reason?: string;
   ipAddress?: string;
+  previousScore?: string;
 }
 
 interface Pagination {
@@ -288,7 +289,7 @@ export const GlobalSettingsView: React.FC<{ accountsOnly?: boolean }> = ({ accou
             <div className="flex items-center justify-between gap-3"><div><h2 className="text-lg font-bold">Audit Log ส่วนกลาง</h2><p className="text-xs text-[#525C6B] dark:text-[#9AA8BC] mt-1">ทั้งหมด {pagination.total} รายการ · เรียงจากล่าสุด</p></div><button onClick={() => void refresh()} className="p-2 rounded-lg border border-[#E2DFD5] dark:border-[#25354C]" title="รีเฟรช"><RefreshCw className="w-4 h-4" /></button></div>
             <div className="divide-y divide-[#E2DFD5] dark:divide-[#25354C] border border-[#E2DFD5] dark:border-[#25354C] rounded-xl overflow-hidden">
               {data.audits.length === 0 && <EmptyState text="ยังไม่มี Audit Log" />}
-              {data.audits.map((item) => <div key={item.id} className="p-3.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"><div><span className="font-mono font-semibold text-[#156143] dark:text-[#229A6B]">{item.action}</span><span className="mx-1.5">·</span><span className="font-medium">{item.targetType} {item.targetId}</span>{item.reason && <p className="text-[#525C6B] dark:text-[#9AA8BC] mt-1">เหตุผล: {item.reason}</p>}</div><div className="text-[#525C6B] dark:text-[#9AA8BC] shrink-0 text-right"><div>{item.actor} ({item.actorRole}) · {item.timestamp}</div><div className="mt-1 font-mono text-[10px]">IP: {item.ipAddress || '—'}</div></div></div>)}
+              {data.audits.map((item) => <div key={item.id} className="p-3.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"><div><span className="font-mono font-semibold text-[#156143] dark:text-[#229A6B]">{item.action}</span><span className="mx-1.5">·</span><span className="font-medium">{item.targetType} {item.targetId}</span>{item.previousScore && <p className="mt-1 font-semibold">คะแนนก่อนเริ่มใหม่ {item.previousScore}</p>}{item.reason && <p className="text-[#525C6B] dark:text-[#9AA8BC] mt-1">เหตุผล: {item.reason}</p>}</div><div className="text-[#525C6B] dark:text-[#9AA8BC] shrink-0 text-right"><div>{item.actor} ({item.actorRole}) · {item.timestamp}</div><div className="mt-1 font-mono text-[10px]">IP: {item.ipAddress || '—'}</div></div></div>)}
             </div>
             <div className="flex items-center justify-between gap-3"><span className="text-xs text-[#525C6B] dark:text-[#9AA8BC]">หน้า {pagination.totalPages === 0 ? 0 : pagination.page} / {pagination.totalPages}</span><div className="flex gap-2"><button disabled={pagination.page <= 1} onClick={() => setAuditPage((page) => page - 1)} className={PAGER_CLASS}><ChevronLeft className="w-4 h-4" />ก่อนหน้า</button><button disabled={pagination.page >= pagination.totalPages} onClick={() => setAuditPage((page) => page + 1)} className={PAGER_CLASS}>ถัดไป<ChevronRight className="w-4 h-4" /></button></div></div>
           </div>

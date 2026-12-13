@@ -1,26 +1,4 @@
-import type { MatchRecord } from '../types/tournament';
 import { apiFetchBlob } from '../services/api';
-
-function spokenTeam(match: MatchRecord, team: 'A' | 'B') {
-  const teamName = team === 'A' ? match.teamAName : match.teamBName;
-  const players = team === 'A' ? match.teamAPlayers : match.teamBPlayers;
-  const names = players.map((name) => String(name || '').trim()).filter(Boolean);
-  if (names.length === 0) return `ทีม ${teamName}`;
-  return `ทีม ${teamName} นักกีฬา ${names.join(' และ ')}`;
-}
-
-export function buildTournamentAnnouncementText(match: MatchRecord, courtName: string) {
-  const destination = courtName && courtName !== 'รอจัดสนาม'
-    ? `กรุณาเตรียมความพร้อมที่ ${courtName}`
-    : 'กรุณาเตรียมความพร้อมบริเวณจุดเรียกตัวนักกีฬา';
-  return [
-    `ประกาศเรียกนักกีฬา คู่แข่งขัน ${match.matchCode}`,
-    spokenTeam(match, 'A'),
-    'พบกับ',
-    spokenTeam(match, 'B'),
-    destination,
-  ].join('\n');
-}
 
 async function playChime() {
   const AudioContextClass = window.AudioContext ||
@@ -60,10 +38,10 @@ function playAudioBlob(blob: Blob) {
   });
 }
 
-export async function playTournamentAnnouncement(text: string): Promise<'google'> {
+export async function playTournamentAnnouncement(matchId: string): Promise<'google'> {
   const cloudAudio = apiFetchBlob('/api/announcement-audio', {
     method: 'POST',
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ matchId }),
   });
   await playChime().catch(() => undefined);
   const blob = await cloudAudio;

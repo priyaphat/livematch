@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { showTournamentMatchCode, tournamentMatchLabel, tournamentTeamLabel } from '../../utils/tournamentMatchDisplay';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -259,7 +260,45 @@ function generateKnockoutMatchesFromTeams(
 }
 
 export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tournament }) => {
-  const { state, refreshState, applyOptimisticMatch, replaceTournamentMatches, hasPermission, notify, requestConfirm } = useApp();
+  const showCode = showTournamentMatchCode(tournament);
+  const { state, refreshState, applyOptimisticMatch, replaceTournamentMatches, hasPermission, notify, requestConfirm, venueMatchIds, setVenueMatchIds } = useApp();
+  const [venueQueueBusy, setVenueQueueBusy] = useState(false);
+  const venueQueueLock = useRef(false);
+  const activeVenueIds = venueMatchIds.filter((id) => state.matches.some((match) =>
+    match.id === id && !isCompletedMatch(match) && match.status !== 'not_required'));
+  async function changeVenueQueue(match: MatchRecord, action: 'add' | 'remove' | 'up' | 'down') {
+    if (venueQueueLock.current) return;
+    venueQueueLock.current = true;
+    setVenueQueueBusy(true);
+    try {
+      const result = await apiFetch<{ matchIds: string[] }>(`/api/venue-queue?tournamentId=${encodeURIComponent(tournament.id)}`, {
+        method: 'PATCH', body: JSON.stringify({ matchId: match.id, action }),
+      });
+      setVenueMatchIds(tournament.id, result.matchIds);
+    } catch (error) {
+      notify('error', error instanceof Error ? error.message : 'อัปเดตคิว Venue TV ไม่สำเร็จ');
+    } finally {
+      venueQueueLock.current = false;
+      setVenueQueueBusy(false);
+    }
+  }
+
+  function renderVenueQueueControls(match: MatchRecord) {
+    if (!hasPermission('assignUmpire') || isCompletedMatch(match) || match.status === 'not_required') return null;
+    const index = activeVenueIds.indexOf(match.id);
+    if (index < 0) {
+      return <button type="button" className="min-h-9 rounded-lg border px-2 text-xs font-semibold disabled:opacity-50"
+        title="ส่งแมตช์ที่มีทีมและกรรมการพร้อมขึ้น Venue TV"
+        disabled={venueQueueBusy || !match.umpireId || !hasResolvedMatchParticipants(match)}
+        onClick={() => void changeVenueQueue(match, 'add')}>ส่งขึ้นจอ</button>;
+    }
+    return <div className="flex items-center gap-1 text-xs">
+      <span className="font-semibold">คิวจอ {index + 1}</span>
+      <button type="button" className="min-h-9 min-w-9 rounded-lg border disabled:opacity-40" aria-label="เลื่อนคิวขึ้น" disabled={venueQueueBusy || index === 0} onClick={() => void changeVenueQueue(match, 'up')}>↑</button>
+      <button type="button" className="min-h-9 min-w-9 rounded-lg border disabled:opacity-40" aria-label="เลื่อนคิวลง" disabled={venueQueueBusy || index === activeVenueIds.length - 1} onClick={() => void changeVenueQueue(match, 'down')}>↓</button>
+      <button type="button" className="min-h-9 rounded-lg border px-2 disabled:opacity-40" disabled={venueQueueBusy} onClick={() => void changeVenueQueue(match, 'remove')}>เอาออก</button>
+    </div>;
+  }
 
   const enabledDivisions = useMemo(
     () => tournament.divisions.filter((d) => d.enabled),
@@ -759,7 +798,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
           <section class="score-sheet">
             <div class="sheet-heading">
               <div><div class="eyebrow">ใบบันทึกคะแนนการแข่งขันแบดมินตัน</div><h1>${escapeHtml(tournament.name)}</h1></div>
-              <div class="sheet-code"><span>คู่ที่</span><strong>${escapeHtml(match.matchCode)}</strong></div>
+              <div class="sheet-code"><span>คู่ที่</span><strong>${escapeHtml(tournamentMatchLabel(match, showCode))}</strong></div>
             </div>
             <div class="score-meta">
               <div><span>ประเภท / ระดับมือ</span><b>${escapeHtml(divisionName)} · ${match.format === 'singles' ? 'เดี่ยว' : 'คู่'}</b></div>
@@ -768,9 +807,9 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
               <div><span>สนาม</span><b>${escapeHtml(courtName(match.courtId))}</b></div>
             </div>
             <div class="match-summary">
-              <div class="team-box"><div class="team-tag">ทีม A</div><h2>${escapeHtml(match.teamAName || 'รอผู้ชนะ')}</h2><div class="player-list">${teamPlayers(match.teamAPlayers)}</div></div>
+              <div class="team-box"><div class="team-tag">ทีม A</div><h2>${escapeHtml(tournamentTeamLabel(match, 'A', showCode) || 'รอผู้ชนะ')}</h2><div class="player-list">${teamPlayers(match.teamAPlayers)}</div></div>
               <table class="set-summary"><thead><tr><th>เซต</th><th>A</th><th>B</th><th>ชนะ</th></tr></thead><tbody>${summaryRows}</tbody><tfoot><tr><th colspan="2">ผลแมตช์</th><td colspan="2">${match.winner === 'A' ? 'ทีม A ชนะ' : match.winner === 'B' ? 'ทีม B ชนะ' : match.winner === 'draw' ? 'เสมอ' : ''}</td></tr></tfoot></table>
-              <div class="team-box"><div class="team-tag">ทีม B</div><h2>${escapeHtml(match.teamBName || 'รอผู้ชนะ')}</h2><div class="player-list">${teamPlayers(match.teamBPlayers)}</div></div>
+              <div class="team-box"><div class="team-tag">ทีม B</div><h2>${escapeHtml(tournamentTeamLabel(match, 'B', showCode) || 'รอผู้ชนะ')}</h2><div class="player-list">${teamPlayers(match.teamBPlayers)}</div></div>
               <div class="official-box">
                 <div><span>ผู้ตัดสิน</span><b>${escapeHtml(match.umpireName || '________________________')}</b></div>
                 <div><span>เวลาเริ่ม</span><b>${escapeHtml(match.actualStart || '________')}</b></div>
@@ -793,12 +832,12 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
     } else if (kind === 'court_schedule') {
       title = `ตารางการใช้สนาม · ${divisionName}`;
       const sorted = [...divisionMatches].sort((a, b) => `${a.scheduledDate || ''} ${a.scheduledTime || a.estimatedStart || ''}`.localeCompare(`${b.scheduledDate || ''} ${b.scheduledTime || b.estimatedStart || ''}`));
-      content = `<table><thead><tr><th>วัน/เวลา</th><th>สนาม</th><th>คู่ที่</th><th>ทีม A</th><th>ทีม B</th><th>กรรมการ</th><th>สถานะ</th></tr></thead><tbody>${sorted.map((match) => `<tr><td>${escapeHtml(match.scheduledDate || '')} ${escapeHtml(match.scheduledTime || match.estimatedStart || '')}</td><td>${escapeHtml(courtName(match.courtId))}</td><td>${escapeHtml(match.matchCode)}</td><td>${escapeHtml(match.teamAName)}</td><td>${escapeHtml(match.teamBName)}</td><td>${escapeHtml(match.umpireName || '—')}</td><td>${escapeHtml(match.status)}</td></tr>`).join('')}</tbody></table>`;
+      content = `<table><thead><tr><th>วัน/เวลา</th><th>สนาม</th><th>คู่ที่</th><th>ทีม A</th><th>ทีม B</th><th>กรรมการ</th><th>สถานะ</th></tr></thead><tbody>${sorted.map((match) => `<tr><td>${escapeHtml(match.scheduledDate || '')} ${escapeHtml(match.scheduledTime || match.estimatedStart || '')}</td><td>${escapeHtml(courtName(match.courtId))}</td><td>${escapeHtml(tournamentMatchLabel(match, showCode))}</td><td>${escapeHtml(tournamentTeamLabel(match, 'A', showCode))}</td><td>${escapeHtml(tournamentTeamLabel(match, 'B', showCode))}</td><td>${escapeHtml(match.umpireName || '—')}</td><td>${escapeHtml(match.status)}</td></tr>`).join('')}</tbody></table>`;
     } else {
       title = `สายการแข่งขัน · ${divisionName}`;
       const stageOrder = ['group', 'R64', 'R32', 'R16', 'QF', 'SF', 'F', 'P3', 'LB1', 'GF', 'GF_RESET'];
       const stages = [...new Set(divisionMatches.map((match) => match.stage))].sort((a, b) => stageOrder.indexOf(a) - stageOrder.indexOf(b));
-      content = stages.map((stage) => `<section class="stage"><h2>${escapeHtml(stage === 'group' ? 'รอบแบ่งกลุ่ม' : stage)}</h2>${divisionMatches.filter((match) => match.stage === stage).map((match) => `<div class="bracket-match"><strong>${escapeHtml(match.matchCode)}</strong><span>${escapeHtml(match.teamAName)}</span><b>${escapeHtml(match.sets.map((set) => `${set.scoreA}-${set.scoreB}`).join(' · ') || '—')}</b><span>${escapeHtml(match.teamBName)}</span></div>`).join('')}</section>`).join('') || '<p>ยังไม่มีสายการแข่งขัน</p>';
+      content = stages.map((stage) => `<section class="stage"><h2>${escapeHtml(stage === 'group' ? 'รอบแบ่งกลุ่ม' : stage)}</h2>${divisionMatches.filter((match) => match.stage === stage).map((match) => `<div class="bracket-match"><strong>${escapeHtml(tournamentMatchLabel(match, showCode))}</strong><span>${escapeHtml(tournamentTeamLabel(match, 'A', showCode))}</span><b>${escapeHtml(match.sets.map((set) => `${set.scoreA}-${set.scoreB}`).join(' · ') || '—')}</b><span>${escapeHtml(tournamentTeamLabel(match, 'B', showCode))}</span></div>`).join('')}</section>`).join('') || '<p>ยังไม่มีสายการแข่งขัน</p>';
     }
 
     const pageSize = kind === 'score_sheets' ? 'A4 landscape' : 'A4';
@@ -1100,8 +1139,8 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
       notify(
         'success',
         targetStatus === 'live'
-          ? `เริ่มการแข่งขันคู่ ${selectedMatch.matchCode} แล้ว`
-          : `บันทึกผลคู่ ${selectedMatch.matchCode} และอัปเดตตารางคะแนนแล้ว`
+          ? `เริ่มการแข่งขันคู่ ${tournamentMatchLabel(selectedMatch, showCode)} แล้ว`
+          : `บันทึกผลคู่ ${tournamentMatchLabel(selectedMatch, showCode)} และอัปเดตตารางคะแนนแล้ว`
       );
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'บันทึกผลไม่สำเร็จ');
@@ -1133,7 +1172,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
       });
       applyOptimisticMatch(result.match);
       setSelectedMatch(null);
-      notify('success', `บันทึกการแก้ไขผล ${selectedMatch.matchCode} พร้อม Audit Log แล้ว`);
+      notify('success', `บันทึกการแก้ไขผล ${tournamentMatchLabel(selectedMatch, showCode)} พร้อม Audit Log แล้ว`);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'แก้ไขคะแนนไม่สำเร็จ');
     }
@@ -2124,7 +2163,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
                         <div className="space-y-1 min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-mono text-xs font-bold text-[#156143] dark:text-[#4ADE80]">
-                              {m.matchCode}
+                              {tournamentMatchLabel(m, showCode)}
                             </span>
                             <span className="px-2 py-0.5 rounded bg-[#EFECE4] dark:bg-[#1B293D] text-[11px] font-semibold">
                               {m.groupName || 'กลุ่ม A'}
@@ -2138,20 +2177,20 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
                           <div className="flex flex-wrap items-center gap-2 text-sm font-semibold">
                             <span className={`inline-flex items-center gap-1.5 ${displayOutcome === 'A' ? 'text-[#156143] dark:text-[#4ADE80]' : ''}`}>
                               <TeamLogoBadge
-                                teamName={m.teamAName}
+                                teamName={tournamentTeamLabel(m, 'A', showCode)}
                                 logoUrl={teamLogos[m.teamAId] || teamLogos[m.teamAName]}
                                 size="xs"
                               />
-                              <span>{m.teamAName}</span>
+                              <span>{tournamentTeamLabel(m, 'A', showCode)}</span>
                             </span>
                             <span className="text-xs text-[#525C6B] font-normal">vs</span>
                             <span className={`inline-flex items-center gap-1.5 ${displayOutcome === 'B' ? 'text-[#156143] dark:text-[#4ADE80]' : ''}`}>
                               <TeamLogoBadge
-                                teamName={m.teamBName}
+                                teamName={tournamentTeamLabel(m, 'B', showCode)}
                                 logoUrl={teamLogos[m.teamBId] || teamLogos[m.teamBName]}
                                 size="xs"
                               />
-                              <span>{m.teamBName}</span>
+                              <span>{tournamentTeamLabel(m, 'B', showCode)}</span>
                             </span>
                             <span className="font-mono text-xs px-2 py-0.5 rounded bg-[#F7F6F2] dark:bg-[#0B121C] border border-[#E2DFD5] dark:border-[#25354C]">
                               {scoreText}
@@ -2176,7 +2215,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
                               disabled={isFinished || !hasResolvedMatchParticipants(m)}
                               value={m.courtId || ''}
                               onChange={(e) => handleAssignCourt(m.id, e.target.value)}
-                              aria-label={`เลือกสนามคู่ ${m.matchCode}`}
+                              aria-label={`เลือกสนามคู่ ${tournamentMatchLabel(m, showCode)}`}
                               className="w-full sm:w-40 min-h-[40px] px-3 rounded-lg border border-[#E2DFD5] dark:border-[#25354C] bg-[#F7F6F2] dark:bg-[#0B121C] text-xs disabled:opacity-50 truncate"
                             >
                               <option value="">-- ไม่ระบุสนาม --</option>
@@ -2194,7 +2233,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
                               disabled={!hasPermission('assignUmpire') || isFinished || !hasResolvedMatchParticipants(m)}
                               value={m.umpireId || ''}
                               onChange={(e) => handleAssignUmpire(m.id, e.target.value)}
-                              aria-label={`เลือกกรรมการคู่ ${m.matchCode}`}
+                              aria-label={`เลือกกรรมการคู่ ${tournamentMatchLabel(m, showCode)}`}
                               className="w-full sm:w-56 min-h-[40px] px-3 rounded-lg border border-[#E2DFD5] dark:border-[#25354C] bg-[#F7F6F2] dark:bg-[#0B121C] text-xs disabled:opacity-50 truncate"
                             >
                               <option value="">-- เลือกกรรมการ --</option>
@@ -2211,6 +2250,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
                             </select>
                           </div>
 
+                          {renderVenueQueueControls(m)}
                           <button
                             onClick={() => openMatchModal(m)}
                             className={`min-h-[40px] px-3.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
@@ -2528,7 +2568,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
                 </p>
               </div>
               {championshipMatches.length > 0 && (
-                <KnockoutBracketCanvas
+                <KnockoutBracketCanvas showMatchCode={showCode}
                   matches={championshipMatches}
                   teamLogos={teamLogos}
                   onSelectMatch={openMatchModal}
@@ -2536,7 +2576,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
                 />
               )}
               {thirdPlaceMatches.length > 0 && (
-                <KnockoutBracketCanvas
+                <KnockoutBracketCanvas showMatchCode={showCode}
                   matches={thirdPlaceMatches}
                   teamLogos={teamLogos}
                   onSelectMatch={openMatchModal}
@@ -2552,7 +2592,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
                   นับ Team ID ไม่ซ้ำ และไม่นับ BYE หรือช่องรอผลรอบก่อนหน้า
                 </span>
               </div>
-              <KnockoutBracketCanvas
+              <KnockoutBracketCanvas showMatchCode={showCode}
                 matches={divisionMatches}
                 teamLogos={teamLogos}
                 onSelectMatch={openMatchModal}
@@ -2592,23 +2632,23 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
                 >
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2 text-sm font-semibold">
-                      <span className="font-mono text-xs text-[#156143]">{m.matchCode}</span>
+                      <span className="font-mono text-xs text-[#156143]">{tournamentMatchLabel(m, showCode)}</span>
                       <span className="inline-flex items-center gap-1.5">
                         <TeamLogoBadge
-                          teamName={m.teamAName}
+                          teamName={tournamentTeamLabel(m, 'A', showCode)}
                           logoUrl={teamLogos[m.teamAId] || teamLogos[m.teamAName]}
                           size="xs"
                         />
-                        <span>{m.teamAName}</span>
+                        <span>{tournamentTeamLabel(m, 'A', showCode)}</span>
                       </span>
                       <span className="text-xs font-normal text-[#525C6B]">vs</span>
                       <span className="inline-flex items-center gap-1.5">
                         <TeamLogoBadge
-                          teamName={m.teamBName}
+                          teamName={tournamentTeamLabel(m, 'B', showCode)}
                           logoUrl={teamLogos[m.teamBId] || teamLogos[m.teamBName]}
                           size="xs"
                         />
-                        <span>{m.teamBName}</span>
+                        <span>{tournamentTeamLabel(m, 'B', showCode)}</span>
                       </span>
                     </div>
                     <div className="text-xs text-[#525C6B] dark:text-[#9AA8BC]">
@@ -2629,7 +2669,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
                         disabled={isCompletedMatch(m) || !hasResolvedMatchParticipants(m)}
                         value={m.courtId || ''}
                         onChange={(e) => handleAssignCourt(m.id, e.target.value)}
-                        aria-label={`เลือกสนามคู่ ${m.matchCode}`}
+                        aria-label={`เลือกสนามคู่ ${tournamentMatchLabel(m, showCode)}`}
                         className="w-full sm:w-40 min-h-[40px] px-3 rounded-lg border border-[#E2DFD5] dark:border-[#25354C] bg-[#F7F6F2] dark:bg-[#0B121C] text-xs disabled:opacity-50 truncate"
                       >
                         <option value="">-- ไม่ระบุสนาม --</option>
@@ -2647,7 +2687,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
                         disabled={!hasPermission('assignUmpire') || isCompletedMatch(m) || !hasResolvedMatchParticipants(m)}
                         value={m.umpireId || ''}
                         onChange={(e) => handleAssignUmpire(m.id, e.target.value)}
-                        aria-label={`เลือกกรรมการคู่ ${m.matchCode}`}
+                        aria-label={`เลือกกรรมการคู่ ${tournamentMatchLabel(m, showCode)}`}
                         className="w-full sm:w-56 min-h-[40px] px-3 rounded-lg border border-[#E2DFD5] dark:border-[#25354C] bg-[#F7F6F2] dark:bg-[#0B121C] text-xs disabled:opacity-50 truncate"
                       >
                         <option value="">{hasResolvedMatchParticipants(m) ? '-- เลือกกรรมการ --' : '-- รอผู้ชนะรอบก่อนหน้า --'}</option>
@@ -2663,6 +2703,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
                         })}
                       </select>
                     </div>
+                    {renderVenueQueueControls(m)}
                   </div>
                 </div>
               ))}
@@ -2861,10 +2902,10 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
             <div className="p-4 border-b border-[#E2DFD5] dark:border-[#25354C] flex items-center justify-between">
               <div>
                 <h3 className="text-base font-bold">
-                  จัดการแข่งขัน & บันทึกผล — {selectedMatch.matchCode}
+                  จัดการแข่งขัน & บันทึกผล — {tournamentMatchLabel(selectedMatch, showCode)}
                 </h3>
                 <p className="text-xs text-[#525C6B] dark:text-[#9AA8BC]">
-                  {selectedMatch.teamAName} vs {selectedMatch.teamBName}
+                  {tournamentTeamLabel(selectedMatch, 'A', showCode)} vs {tournamentTeamLabel(selectedMatch, 'B', showCode)}
                 </p>
               </div>
               <button
@@ -2933,7 +2974,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
               {/* Score editor */}
               <div className="space-y-2">
                 <div className="text-xs font-semibold">
-                  คะแนนแต่ละเซต ({selectedMatch.teamAName} vs {selectedMatch.teamBName})
+                  คะแนนแต่ละเซต ({tournamentTeamLabel(selectedMatch, 'A', showCode)} vs {tournamentTeamLabel(selectedMatch, 'B', showCode)})
                 </div>
                 {overrideScores.map((s, idx) => (
                   <div key={idx} className="flex items-center gap-3">
@@ -2995,8 +3036,8 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
                       onChange={(e) => setOverrideWinner(e.target.value as 'A' | 'B')}
                       className="w-full min-h-[40px] px-3 rounded-lg border border-[#E2DFD5] dark:border-[#25354C] bg-[#F7F6F2] dark:bg-[#0B121C] text-xs"
                     >
-                      <option value="A">{selectedMatch.teamAName}</option>
-                      <option value="B">{selectedMatch.teamBName}</option>
+                      <option value="A">{tournamentTeamLabel(selectedMatch, 'A', showCode)}</option>
+                      <option value="B">{tournamentTeamLabel(selectedMatch, 'B', showCode)}</option>
                     </select>
                   )}
                   {tournament.scoringRules.bestOfSets === 2 && (
