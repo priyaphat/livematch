@@ -167,7 +167,9 @@ describe('BookingAdminPage', () => {
   })
 
   it('uploads and selects a bank-generated payment QR image', async () => {
+    const mediaUrl = '/api/media/mf-aabbccddeeff00112233445566778899aabbccdd'
     const apiRequest = vi.fn((url) => {
+      if (url === '/api/media/stage?kind=booking_branding') return Promise.resolve({ url: mediaUrl })
       if (url.includes('/slipok-quota')) return Promise.resolve({})
       return Promise.resolve(structuredClone(overview()))
     })
@@ -184,9 +186,12 @@ describe('BookingAdminPage', () => {
     await wrapper.findAll('button').find((button) => button.text().includes('บันทึกตั้งค่า')).trigger('click')
 
     const saveCall = apiRequest.mock.calls.find(([url, options]) => url === '/api/admin/booking/settings' && options?.method === 'PUT')
+    const uploadCall = apiRequest.mock.calls.find(([url]) => url === '/api/media/stage?kind=booking_branding')
     const payload = JSON.parse(saveCall[1].body)
+    expect(uploadCall[1].method).toBe('POST')
+    expect(uploadCall[1].body.get('file').name).toBe('payment-qr.png')
     expect(payload.paymentQrMode).toBe('uploaded')
-    expect(payload.paymentQrImage).toMatch(/^data:image\/png;base64,/)
+    expect(payload.paymentQrImage).toBe(mediaUrl)
     wrapper.unmount()
   })
 

@@ -186,6 +186,11 @@ func tournamentEventForSubscription(event tournamentRealtimeEvent, sub *tourname
 		return event
 	}
 	if event.Type == "entry_update" || event.Type == "payment_update" {
+		if sub.public {
+			event.Type = "roster_update"
+			event.Payload = json.RawMessage(`{}`)
+			return event
+		}
 		var envelope map[string]any
 		if json.Unmarshal(event.Payload, &envelope) == nil {
 			event.Payload, _ = json.Marshal(tournamentRegistrationEventPayload(envelope))
@@ -313,5 +318,12 @@ func (a *app) serveTournamentRealtime(w http.ResponseWriter, r *http.Request, su
 }
 
 func tournamentPublicRealtimeEvent(kind string, queueOnly bool) bool {
-	return (!queueOnly && kind == "match_update") || kind == "draw_published" || kind == "venue_queue_update" || kind == "tournament_update"
+	switch kind {
+	case "match_update":
+		return !queueOnly
+	case "draw_published", "venue_queue_update", "tournament_update", "entry_update", "payment_update":
+		return true
+	default:
+		return false
+	}
 }

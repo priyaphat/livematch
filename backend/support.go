@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -140,7 +139,7 @@ func (a *app) handleSupportIssues(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "แนบรูปได้สูงสุด 5 รูป"})
 		return
 	}
-	images := make([]string, 0, len(files))
+	uploads := make([][]byte, 0, len(files))
 	for _, header := range files {
 		file, err := header.Open()
 		if err != nil {
@@ -158,17 +157,33 @@ func (a *app) handleSupportIssues(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "รองรับเฉพาะรูป JPG, PNG และ WebP"})
 			return
 		}
-		images = append(images, fmt.Sprintf("data:%s;base64,%s", mimeType, base64.StdEncoding.EncodeToString(raw)))
+		uploads = append(uploads, raw)
 	}
-	imagesJSON, _ := json.Marshal(images)
 	if !a.requireRequestRate(w, r, "support", 5, time.Hour) {
 		return
 	}
 	id := "issue-" + randHex(6)
-	if _, err := a.db.ExecContext(r.Context(), `
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": "บันทึกแจ้งปัญหาไม่สำเร็จ"})
+		return
+	}
+	defer tx.Rollback()
+	images := make([]string, 0, len(uploads))
+	for _, raw := range uploads {
+		imageURL, err := writeMediaImage(r.Context(), tx, "support:"+id, "support", raw, false)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": "บันทึกรูปแนบไม่สำเร็จ"})
+			return
+		}
+		images = append(images, imageURL)
+	}
+	imagesJSON, _ := json.Marshal(images)
+	if _, err := tx.ExecContext(r.Context(), `
 		insert into support_issues (id, title, details, contact, images)
 		values ($1, $2, $3, $4, $5)
-	`, id, title, details, contact, imagesJSON); err != nil {
+	`, id, title, details, contact, imagesJSON); err != nil || tx.Commit() != nil {
+		writeJSON(w, 500, map[string]string{"error": "บันทึกแจ้งปัญหาไม่สำเร็จ"})
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
@@ -244,18 +259,18 @@ func (a *app) notifyTelegramSupportIssue(ctx context.Context, issue supportIssue
 	if len(issue.Images) == 0 {
 		return
 	}
-	if err := sendTelegramSupportMedia(ctx, client, settings, issue.Images); err != nil {
+	if err := a.sendTelegramSupportMedia(ctx, client, settings, issue); err != nil {
 		a.insertActivityLog(ctx, "system", "telegram", "telegram_support_media_failed", "support_issue", issue.ID, map[string]any{"error": err.Error(), "imageCount": len(issue.Images)})
 	}
 }
 
-func sendTelegramSupportMedia(ctx context.Context, client *http.Client, settings telegramNotifySettings, images []string) error {
+func (a *app) sendTelegramSupportMedia(ctx context.Context, client *http.Client, settings telegramNotifySettings, issue supportIssue) error {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	_ = writer.WriteField("chat_id", settings.ChatID)
-	media := make([]map[string]string, 0, len(images))
-	for index, image := range images {
-		raw, err := decodeDataURL(image)
+	media := make([]map[string]string, 0, len(issue.Images))
+	for index, image := range issue.Images {
+		raw, err := localImageBytes(ctx, a.db, "support:"+issue.ID, "support", image)
 		if err != nil {
 			return err
 		}

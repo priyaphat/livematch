@@ -26,6 +26,7 @@ import {
   buildTeamLogoMap,
   EmergencyPauseBanner,
   EmptyStateCard,
+  PaginationBar,
   QRCodeMatrix,
   StatusIndicator,
   TeamLogoBadge,
@@ -38,7 +39,7 @@ interface PublicTeamSummary {
   divisionId: string;
   format: 'singles' | 'doubles';
   waitingList?: boolean;
-  publicStatus?: 'pending_assessment' | 'waiting_list' | 'pending_payment' | 'pending_payment_review' | 'payment_rejected' | 'passed';
+  publicStatus?: 'pending_assessment' | 'waiting_list' | 'pending_payment' | 'pending_payment_review' | 'payment_rejected' | 'passed' | 'withdrawn';
   players: Array<{
     firstName: string;
     lastName: string;
@@ -143,6 +144,8 @@ export const PublicLiveScoreView: React.FC = () => {
 
   const [search, setSearch] = useState('');
   const [filterDiv, setFilterDiv] = useState('all');
+  const [rosterPage, setRosterPage] = useState(1);
+  const [rosterPageSize, setRosterPageSize] = useState(10);
   const [bracketDivisionId, setBracketDivisionId] = useState(() =>
     typeof window !== 'undefined'
       ? new URLSearchParams(window.location.search).get('division') || ''
@@ -168,6 +171,10 @@ export const PublicLiveScoreView: React.FC = () => {
     ? new URLSearchParams(window.location.search).get('tournament') || ''
     : '';
 
+  useEffect(() => {
+    setRosterPage(1);
+  }, [filterDiv, publicToken]);
+
   // Initial scrubbed bootstrap; subsequent score changes arrive as small SSE deltas.
   useEffect(() => {
     let cancelled = false;
@@ -185,7 +192,30 @@ export const PublicLiveScoreView: React.FC = () => {
     if (!publicToken || publicStreamStart?.token !== publicToken) return;
     const stream = new EventSource(`/api/public-tournament/events?token=${encodeURIComponent(publicToken)}&cursor=${publicStreamStart.cursor}`);
     let connectedOnce = false;
+    let rosterTimer: number | undefined;
+    let rosterRequest: AbortController | undefined;
     const reload = () => void apiFetch<PublicStateResponse>('/api/public/bootstrap').then(setPublicData).catch(() => {});
+    stream.addEventListener('roster_update', () => {
+      window.clearTimeout(rosterTimer);
+      rosterRequest?.abort();
+      rosterTimer = window.setTimeout(() => {
+        const request = new AbortController();
+        rosterRequest = request;
+        void apiFetch<Pick<PublicStateResponse, 'teams' | 'statusSummary'> & {
+          registrationAvailability: Tournament['registrationAvailability'];
+        }>('/api/public/roster', { signal: request.signal })
+          .then(({ teams, statusSummary, registrationAvailability }) => {
+            if (request.signal.aborted) return;
+            setPublicData((previous) => previous ? {
+              ...previous,
+              teams,
+              statusSummary,
+              tournaments: previous.tournaments.map((tournament) => ({ ...tournament, registrationAvailability })),
+            } : previous);
+          })
+          .catch(() => {});
+      }, 250);
+    });
     stream.addEventListener('connected', () => {
       if (connectedOnce) reload();
       connectedOnce = true;
@@ -218,7 +248,11 @@ export const PublicLiveScoreView: React.FC = () => {
       void apiFetch<PublicStateResponse>('/api/public/bootstrap').then(setPublicData).catch(() => {});
     });
     stream.onerror = () => setPublicSseConnected(false);
-    return () => stream.close();
+    return () => {
+      stream.close();
+      window.clearTimeout(rosterTimer);
+      rosterRequest?.abort();
+    };
   }, [publicToken, publicStreamStart]);
 
   useEffect(() => {
@@ -337,6 +371,15 @@ export const PublicLiveScoreView: React.FC = () => {
     () => publicTeams.filter((team) => filterDiv === 'all' || team.divisionId === filterDiv),
     [publicTeams, filterDiv]
   );
+  const rosterLastPage = Math.max(1, Math.ceil(filteredPublicTeams.length / rosterPageSize));
+  const safeRosterPage = Math.min(rosterPage, rosterLastPage);
+  const rosterOffset = (safeRosterPage - 1) * rosterPageSize;
+  const visibleRosterTeams = filteredPublicTeams.slice(rosterOffset, rosterOffset + rosterPageSize);
+  const rosterPlayerOffset = filteredPublicTeams.slice(0, rosterOffset)
+    .reduce((total, team) => total + team.players.length, 0);
+  useEffect(() => {
+    setRosterPage((page) => Math.min(page, rosterLastPage));
+  }, [rosterLastPage]);
   const publicRegistrationRows = useMemo(
     () => enabledDivisions.flatMap((division) =>
       division.formats
@@ -348,7 +391,7 @@ export const PublicLiveScoreView: React.FC = () => {
           const key = `${division.id}|${format}`;
           const apiAvailability = activeTournament?.registrationAvailability?.[key];
           const fallbackRegistered = publicTeams.filter(
-            (team) => team.divisionId === division.id && team.format === format && !team.waitingList
+            (team) => team.divisionId === division.id && team.format === format && !team.waitingList && team.publicStatus !== 'withdrawn'
           ).length;
           const rawQuota = format === 'doubles' ? division.quotaDoubles : division.quotaSingles;
           const unlimited = apiAvailability?.unlimited ?? rawQuota === 'unlimited';
@@ -371,18 +414,15 @@ export const PublicLiveScoreView: React.FC = () => {
   );
 
   const teamLogos = useMemo(() => {
-    const teamSrc =
-      publicData?.teams && publicData.teams.length > 0
-        ? publicData.teams
-        : state.players;
+    const teamSrc = publicToken ? publicTeams : state.players;
     return buildTeamLogoMap(teamSrc);
-  }, [publicData?.teams, state.players]);
+  }, [publicToken, publicTeams, state.players]);
 
   const getTeamLogo = (teamId: string, teamName: string) =>
     teamLogos[teamId] || teamLogos[teamName];
 
   const getTeamPlayers = (teamId: string, teamName: string) =>
-    publicTeams.find((team) => team.id === teamId || team.teamName === teamName)?.players || [];
+    (teamId ? publicTeams.find((team) => team.id === teamId) : publicTeams.find((team) => team.teamName === teamName))?.players || [];
 
   const filteredMatches = useMemo(() => {
     return allMatches.filter((m) => {
@@ -458,6 +498,7 @@ export const PublicLiveScoreView: React.FC = () => {
     pending_payment_review: { label: 'รอตรวจสอบการชำระเงิน', tone: 'warning' as const },
     payment_rejected: { label: 'ชำระเงินไม่ผ่าน', tone: 'danger' as const },
     passed: { label: 'ผ่าน', tone: 'success' as const },
+    withdrawn: { label: 'ถอนตัว', tone: 'danger' as const },
   }[status || 'pending_assessment']);
 
   const renderPublicDetail = (kiosk = false) => (
@@ -559,18 +600,18 @@ export const PublicLiveScoreView: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-current/10">
-              {filteredPublicTeams.flatMap((team) => {
+              {visibleRosterTeams.flatMap((team) => {
                 const division = activeTournament.divisions.find((item) => item.id === team.divisionId);
                 return team.players.map((player, playerIndex) => ({ team, player, playerIndex, division }));
               }).map(({ team, player, playerIndex, division }, rowIndex) => {
                 const athleteName = `${player.firstName} ${player.lastName}`.trim();
                 return (
                   <tr key={`${team.id}-${playerIndex}`} className={kiosk ? 'hover:bg-white/5' : 'hover:bg-[#FAF9F6] dark:hover:bg-[#172235]'}>
-                    <td className="px-3 py-3 text-center font-mono tabular-nums">{rowIndex + 1}</td>
+                    <td className="px-3 py-3 text-center font-mono tabular-nums">{rosterPlayerOffset + rowIndex + 1}</td>
                     <td className="px-3 py-3">
                       {player.photoUrl ? (
                         <button type="button" onClick={() => setRosterImagePreview({ url: player.photoUrl!, alt: athleteName })} className="group relative block" title="กดดูรูปขนาดใหญ่">
-                          <img src={player.photoUrl} alt={athleteName} className="h-12 w-12 rounded-lg border border-current/15 object-cover transition group-hover:scale-105" />
+                          <img src={player.photoUrl} alt={athleteName} loading="lazy" className="h-12 w-12 rounded-lg border border-current/15 object-cover transition group-hover:scale-105" />
                           <span className="sr-only">ดูรูป {athleteName}</span>
                         </button>
                       ) : (
@@ -583,7 +624,7 @@ export const PublicLiveScoreView: React.FC = () => {
                       <div className="flex min-w-[150px] items-center gap-2">
                         {team.teamLogoUrl ? (
                           <button type="button" onClick={() => setRosterImagePreview({ url: team.teamLogoUrl!, alt: `โลโก้ ${team.teamName}` })} title="กดดูโลโก้ขนาดใหญ่">
-                            <img src={team.teamLogoUrl} alt={`โลโก้ ${team.teamName}`} className="h-8 w-8 rounded-lg border border-current/15 object-cover" />
+                            <img src={team.teamLogoUrl} alt={`โลโก้ ${team.teamName}`} loading="lazy" className="h-8 w-8 rounded-lg border border-current/15 object-cover" />
                           </button>
                         ) : <TeamLogoBadge teamName={team.teamName} size="xs" />}
                         <div><div className="font-semibold">{team.teamName}</div>{team.waitingList && <span className="text-[10px] font-bold text-[#B7791F]">Waiting List</span>}</div>
@@ -601,6 +642,13 @@ export const PublicLiveScoreView: React.FC = () => {
           </table>
         </div>
       )}
+      <PaginationBar
+        page={safeRosterPage}
+        pageSize={rosterPageSize}
+        totalItems={filteredPublicTeams.length}
+        onPageChange={setRosterPage}
+        onPageSizeChange={setRosterPageSize}
+      />
       {rosterImagePreview && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4" role="dialog" aria-modal="true" aria-label={rosterImagePreview.alt} onClick={() => setRosterImagePreview(null)}>
           <div className="relative max-h-[92vh] max-w-4xl" onClick={(event) => event.stopPropagation()}>

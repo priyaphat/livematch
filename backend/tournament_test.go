@@ -873,7 +873,7 @@ func TestClampRegistrationPage(t *testing.T) {
 func TestPublicTournamentEntryStatus(t *testing.T) {
 	tests := []struct {
 		document, payment, slip string
-		waiting                 bool
+		waiting, withdrawn      bool
 		want                    string
 	}{
 		{document: "pending", want: "pending_assessment"},
@@ -882,10 +882,12 @@ func TestPublicTournamentEntryStatus(t *testing.T) {
 		{document: "approved", payment: "pending_verify", want: "pending_payment_review"},
 		{document: "approved", slip: "rejected", want: "payment_rejected"},
 		{document: "approved", payment: "paid", want: "passed"},
+		{document: "approved", payment: "unpaid", withdrawn: true, want: "withdrawn"},
+		{document: "pending", waiting: true, withdrawn: true, want: "withdrawn"},
 	}
 	for _, tc := range tests {
-		if got := publicTournamentEntryStatus(tc.document, tc.payment, tc.waiting, tc.slip); got != tc.want {
-			t.Fatalf("status(%q,%q,%v,%q)=%q want %q", tc.document, tc.payment, tc.waiting, tc.slip, got, tc.want)
+		if got := publicTournamentEntryStatus(tc.document, tc.payment, tc.waiting, tc.withdrawn, tc.slip); got != tc.want {
+			t.Fatalf("%+v: got %q", tc, got)
 		}
 	}
 }

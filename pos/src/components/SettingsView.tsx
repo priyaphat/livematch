@@ -1,3 +1,4 @@
+import { stagePOSImage } from '../api/auth';
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { usePos } from '../context/PosContext';
@@ -102,10 +103,11 @@ async function resizeQRImage(file: File): Promise<string> {
   const scale = Math.min(1, 1400 / Math.max(image.width, image.height));
   const canvas = document.createElement('canvas'); canvas.width = Math.max(1, Math.round(image.width * scale)); canvas.height = Math.max(1, Math.round(image.height * scale));
   canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height);
-  const output = canvas.toDataURL(file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.86);
-  const bytes = Math.ceil((output.split(',')[1]?.length || 0) * 3 / 4);
-  if (bytes > 2 * 1024 * 1024) throw new Error('รูป QR ต้องไม่เกิน 2 MB หลังลดขนาด');
-  return output;
+  const output = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('เตรียมรูปไม่สำเร็จ')), file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.86);
+  });
+  if (output.size > 2 * 1024 * 1024) throw new Error('รูป QR ต้องไม่เกิน 2 MB หลังลดขนาด');
+  return stagePOSImage(output);
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser }) => {

@@ -586,7 +586,7 @@ export const TeamLogoBadge: React.FC<{
   highlight?: boolean;
   className?: string;
 }> = ({ teamName, logoUrl, size = 'sm', highlight = false, className = '' }) => {
-  const [imgFailed, setImgFailed] = useState(false);
+  const [failedLogoUrl, setFailedLogoUrl] = useState<string>();
 
   if (isPlaceholderTeamName(teamName)) {
     return null;
@@ -607,7 +607,7 @@ export const TeamLogoBadge: React.FC<{
     ? 'ring-2 ring-[#EAB308] ring-offset-1 ring-offset-transparent'
     : '';
 
-  if (logoUrl && !imgFailed) {
+  if (logoUrl && logoUrl !== failedLogoUrl) {
     return (
       <div
         className={`${sizeMap[size]} ${ringClass} overflow-hidden shrink-0 border border-black/10 dark:border-white/15 bg-white shadow-xs flex items-center justify-center ${className}`}
@@ -617,7 +617,7 @@ export const TeamLogoBadge: React.FC<{
           src={logoUrl}
           alt={`โลโก้ ${teamName}`}
           referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
+          onError={() => setFailedLogoUrl(logoUrl)}
           className="w-full h-full object-cover"
         />
       </div>

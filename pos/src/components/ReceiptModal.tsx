@@ -42,7 +42,7 @@ const receiptText = (order: any, settings: any) => [
 ].filter(Boolean).join('\n');
 
 const preparePrinterLogo = (dataUrl: string) => new Promise<string>((resolve) => {
-  if (!dataUrl?.startsWith('data:image/')) {
+  if (!dataUrl || (!dataUrl.startsWith('data:image/') && !dataUrl.startsWith('/api/media/mf-'))) {
     resolve('');
     return;
   }

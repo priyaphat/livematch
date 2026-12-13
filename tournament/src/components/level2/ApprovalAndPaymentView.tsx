@@ -27,7 +27,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { apiFetch, stageTournamentFile } from '../../services/api';
+import { apiFetch, stageTournamentFile, stageTournamentImageReference } from '../../services/api';
 import { loadRegistrationDetail, normalizeRegistrationRow, useRegistrationPage } from '../../services/registrations';
 import { DirectorUmpire, PlayerRecord, Tournament, VerifyStatus } from '../../types/tournament';
 import { formatUploadBytes, optimizeTournamentImageDataUrl, TOURNAMENT_IMAGE_UPLOAD_HELP } from '../../utils/imageUpload';
@@ -271,11 +271,15 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
     e.preventDefault();
     setSubmitting(true);
     try {
+      const photoUrl = await stageTournamentImageReference(
+        `/api/files/stage?tournamentId=${encodeURIComponent(tournament.id)}`, dirForm.photoUrl, 'director_photo',
+      );
       await apiFetch('/api/umpires/apply', {
         method: 'POST',
         body: JSON.stringify({
           tournamentId: tournament.id,
           ...dirForm,
+          photoUrl,
           codeExpiresAt: `${tournament.endDate} 23:59`,
         }),
       });
@@ -722,6 +726,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                               {p.photoUrl && (
                                 <img
                                   src={p.photoUrl}
+                                  loading="lazy"
                                   alt={p.firstName}
                                   className="w-9 h-9 rounded-lg object-cover border border-[#E2DFD5] dark:border-[#25354C] bg-[#F7F6F2]"
                                 />
@@ -729,6 +734,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                               {p.format === 'doubles' && p.partnerPhotoUrl && (
                                 <img
                                   src={p.partnerPhotoUrl}
+                                  loading="lazy"
                                   alt={p.partnerName || 'Partner'}
                                   className="w-9 h-9 rounded-lg object-cover border border-white dark:border-[#131E2E] bg-[#F7F6F2]"
                                 />
@@ -1231,6 +1237,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                                 {p.photoUrl && (
                                   <img
                                     src={p.photoUrl}
+                                    loading="lazy"
                                     alt={p.firstName}
                                     className="w-10 h-10 rounded-lg object-cover border border-[#E2DFD5] dark:border-[#25354C]"
                                   />
@@ -1238,6 +1245,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                                 {p.format === 'doubles' && p.partnerPhotoUrl && (
                                   <img
                                     src={p.partnerPhotoUrl}
+                                    loading="lazy"
                                     alt={p.partnerName || 'Partner'}
                                     className="w-10 h-10 rounded-lg object-cover border border-white dark:border-[#131E2E]"
                                   />

@@ -29,6 +29,24 @@ const tournamentPaymentsScopeSQL = ` and withdrawn_at is null
 	and (source in ('online','public') or coalesce(payload->>'slipFileId','')<>'' or payment_status in ('pending_verify','partial','paid'))
 	and (payment_status<>'pending_verify' or coalesce(payload->>'slipFileId','')<>'')`
 
+const tournamentTeamLogoSourceSQL = `nullif(payload->>'teamLogoUrl','')`
+const tournamentPrimaryPhotoSourceSQL = `coalesce(nullif(payload->'members'->0->>'photoUrl',''),nullif(payload->>'photoUrl',''))`
+const tournamentPartnerPhotoSourceSQL = `coalesce(nullif(payload->'members'->1->>'photoUrl',''),nullif(payload->>'partnerPhotoUrl',''))`
+const tournamentPublicRosterFilterSQL = ` and coalesce(payload->>'pdpaConsent','false')='true'
+	and (document_status in ('pending','approved') or withdrawn_at is not null)
+	and coalesce(payload->>'mergedInto','')=''`
+
+const tournamentEntryImagesSQL = `jsonb_build_object(
+	'teamLogoUrl',case when ` + tournamentTeamLogoSourceSQL + ` ilike 'data:image/%' then
+		'/api/tournament/players/'||id||'/logo?tournamentId='||tournament_id||'&v='||version::text
+		when ` + tournamentTeamLogoSourceSQL + ` not ilike 'data:%' then ` + tournamentTeamLogoSourceSQL + ` end,
+	'photoUrl',case when ` + tournamentPrimaryPhotoSourceSQL + ` ilike 'data:image/%' then
+		'/api/tournament/players/'||id||'/photo?tournamentId='||tournament_id||'&v='||version::text
+		when ` + tournamentPrimaryPhotoSourceSQL + ` not ilike 'data:%' then ` + tournamentPrimaryPhotoSourceSQL + ` end,
+	'partnerPhotoUrl',case when ` + tournamentPartnerPhotoSourceSQL + ` ilike 'data:image/%' then
+		'/api/tournament/players/'||id||'/partner-photo?tournamentId='||tournament_id||'&v='||version::text
+		when ` + tournamentPartnerPhotoSourceSQL + ` not ilike 'data:%' then ` + tournamentPartnerPhotoSourceSQL + ` end)`
+
 const tournamentEntrySummaryFieldsSQL = `jsonb_build_object(
 	'tournamentId',tournament_id, 'divisionId',coalesce(division_id,''), 'teamName',coalesce(nullif(team_name,''),'ทีมไม่ระบุชื่อ'),
 	'groupName',group_name, 'seed',seed,
@@ -47,17 +65,28 @@ const tournamentEntrySummaryFieldsSQL = `jsonb_build_object(
 	'members',coalesce((select jsonb_agg(jsonb_build_object('firstName',coalesce(m->>'firstName',''),
 		'lastName',coalesce(m->>'lastName',''),'nickname',m->>'nickname') order by member_order)
 		from jsonb_array_elements(case when jsonb_typeof(payload->'members')='array' then payload->'members' else '[]'::jsonb end)
-		with ordinality as member(m,member_order)),'[]'::jsonb))`
+		with ordinality as member(m,member_order)),'[]'::jsonb))||` + tournamentEntryImagesSQL
 
 const tournamentEntrySummarySQL = tournamentEntrySummaryFieldsSQL + `||jsonb_build_object('hasSlip',` + tournamentSlipExistsSQL + `)`
 
-func (a *app) writeTournamentTeamLogo(w http.ResponseWriter, r *http.Request, p tournamentPrincipal, id string) {
+func (a *app) writeTournamentEntryImage(w http.ResponseWriter, r *http.Request, adminID, tournamentID, id, slot string, public bool) {
+	sourceSQL := map[string]string{"logo": tournamentTeamLogoSourceSQL, "photo": tournamentPrimaryPhotoSourceSQL, "partner-photo": tournamentPartnerPhotoSourceSQL}[slot]
+	if sourceSQL == "" {
+		http.NotFound(w, r)
+		return
+	}
 	var source string
-	err := a.db.QueryRowContext(r.Context(), `select coalesce(payload->>'teamLogoUrl','') from tournament_entries
-		where admin_id=$1 and tournament_id=$2 and id=$3`, p.AdminID, r.URL.Query().Get("tournamentId"), id).Scan(&source)
+	query := `select ` + sourceSQL + ` from tournament_entries where admin_id=$1 and tournament_id=$2 and id=$3`
+	if public {
+		query += tournamentPublicRosterFilterSQL
+	}
+	err := a.db.QueryRowContext(r.Context(), query, adminID, tournamentID, id).Scan(&source)
 	if err != nil {
 		http.NotFound(w, r)
 		return
+	}
+	if public {
+		w.Header().Set("Cache-Control", "private, no-store")
 	}
 	writeTournamentInlineImage(w, r, source)
 }
@@ -75,7 +104,9 @@ func writeTournamentInlineImage(w http.ResponseWriter, r *http.Request, source s
 		return
 	}
 	w.Header().Set("Content-Type", mime)
-	w.Header().Set("Cache-Control", "private, max-age=60")
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "private, max-age=60")
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(body)
 }
@@ -107,8 +138,10 @@ func tournamentRegistrationEventPayload(envelope map[string]any) map[string]any 
 			compact[key] = value
 		}
 	}
-	if existingLogo := stringValue(entry["teamLogoUrl"], ""); existingLogo != "" && !strings.HasPrefix(strings.ToLower(existingLogo), "data:") {
-		compact["teamLogoUrl"] = existingLogo
+	for _, key := range []string{"teamLogoUrl", "photoUrl", "partnerPhotoUrl"} {
+		if imageURL := stringValue(entry[key], ""); imageURL != "" && !strings.HasPrefix(strings.ToLower(imageURL), "data:") {
+			compact[key] = imageURL
+		}
 	}
 	return map[string]any{"entity": compact}
 }
@@ -249,9 +282,7 @@ func (a *app) tournamentWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if view == "tournament" {
-		queries["players"] = `select id,` + tournamentEntrySummaryFieldsSQL + `||jsonb_build_object('teamLogoUrl',case
-			when payload->>'teamLogoUrl' ilike 'data:image/%' then '/api/tournament/players/'||id||'/logo?tournamentId='||tournament_id||'&v='||version::text
-			when payload->>'teamLogoUrl' not ilike 'data:%' then payload->>'teamLogoUrl' end)
+		queries["players"] = `select id,` + tournamentEntrySummaryFieldsSQL + `
 			from tournament_entries where admin_id=$1 and tournament_id=$2 order by created_at,id`
 		queries["drawRevisions"] = `select id::text,snapshot from tournament_draw_revisions
 			where admin_id=$1 and tournament_id=$2 order by created_at,id`

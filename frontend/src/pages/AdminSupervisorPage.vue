@@ -221,16 +221,21 @@ onMounted(() => {
   }
 })
 
-function handleBrandLogo(event) {
+async function handleBrandLogo(event) {
   const file = event.target.files?.[0]
   event.target.value = ''
   if (!file || file.size > 2 * 1024 * 1024 || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
     props.forms.adminDefaultSettingsStatus = 'โลโก้ต้องเป็น PNG/JPEG/WebP ไม่เกิน 2 MB'
     return
   }
-  const reader = new FileReader()
-  reader.onload = () => { props.auth.branding.logoData = String(reader.result || '') }
-  reader.readAsDataURL(file)
+  const body = new FormData()
+  body.append('file', file)
+  try {
+    const uploaded = await props.apiRequest('/api/media/stage?kind=admin_branding', { method: 'POST', body })
+    props.auth.branding.logoData = uploaded.url
+  } catch (error) {
+    props.forms.adminDefaultSettingsStatus = error.message || 'บันทึกโลโก้ไม่สำเร็จ'
+  }
 }
 
 async function saveCurrentSettings() {

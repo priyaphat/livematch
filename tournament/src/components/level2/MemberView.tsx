@@ -26,7 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { apiFetch } from '../../services/api';
+import { apiFetch, stageTournamentImageReference } from '../../services/api';
 import { loadRegistrationDetail, normalizeRegistrationRow, useRegistrationPage } from '../../services/registrations';
 import { RegistrationLoadStatus } from '../common/RegistrationLoadStatus';
 import { TeamNameInput } from '../common/TeamNameInput';
@@ -54,6 +54,9 @@ import {
 } from '../common/AthleteRegistrationFields';
 
 const getPlayerPaymentPresentation = (player: PlayerRecord) => {
+  if (player.withdrawn) {
+    return { tone: 'danger' as const, label: 'ถอนตัว', canConfirm: false };
+  }
   if (player.waitingList) {
     return { tone: 'info' as const, label: 'Waiting List · ยังไม่เปิดชำระเงิน', canConfirm: false };
   }
@@ -296,9 +299,21 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
     }
   };
 
+  const stageMemberImage = (value: string | undefined, kind: string) =>
+    stageTournamentImageReference(`/api/files/stage?tournamentId=${encodeURIComponent(tournament.id)}`, value, kind);
+
   const handleUpdatePlayer = async (id: string, patch: Partial<PlayerRecord>, msg: string) => {
     try {
       const withdrawing = patch.withdrawn === true;
+      if (!withdrawing && (patch.teamLogoUrl || patch.photoUrl || patch.partnerPhotoUrl)) {
+        const [teamLogoUrl, photoUrl, partnerPhotoUrl] = await Promise.all([
+          stageMemberImage(patch.teamLogoUrl, 'team_logo'),
+          stageMemberImage(patch.photoUrl, 'player_photo'),
+          stageMemberImage(patch.partnerPhotoUrl, 'player_photo'),
+        ]);
+        patch = { ...patch, teamLogoUrl, photoUrl, partnerPhotoUrl };
+        if (patch.members) patch.members = patch.members.map((member, index) => ({ ...member, photoUrl: index === 0 ? photoUrl : partnerPhotoUrl }));
+      }
       const result = await apiFetch<{ entity?: PlayerRecord }>(`/api/players/${id}?view=summary`, {
         method: withdrawing ? 'DELETE' : 'PATCH',
         body: withdrawing ? undefined : JSON.stringify(patch),
@@ -553,12 +568,17 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
         : regForm.teamName.trim() || `${regForm.firstName} ${regForm.lastName}`.trim();
 
     try {
+      const [teamLogoUrl, photoUrl, partnerPhotoUrl] = await Promise.all([
+        stageMemberImage(regForm.teamLogoUrl, 'team_logo'),
+        stageMemberImage(regForm.photoUrl, 'player_photo'),
+        stageMemberImage(fmt === 'doubles' ? regForm.partnerPhotoUrl : undefined, 'player_photo'),
+      ]);
       const created = await apiFetch<PlayerRecord>('/api/players', {
         method: 'POST',
         body: JSON.stringify({
           tournamentId: tournament.id,
           teamName: limitTournamentTeamName(defaultTeamName),
-          teamLogoUrl: regForm.teamLogoUrl || undefined,
+          teamLogoUrl: teamLogoUrl || undefined,
           firstName: regForm.firstName,
           lastName: regForm.lastName,
           nickname: regForm.nickname,
@@ -573,13 +593,13 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
           province: regForm.province,
           divisionId: div?.id || regForm.divisionId,
           format: fmt,
-          photoUrl: regForm.photoUrl,
+          photoUrl,
           partnerName: fmt === 'doubles' ? partnerFullName : undefined,
           partnerFirstName: fmt === 'doubles' ? regForm.partnerFirstName : undefined,
           partnerLastName: fmt === 'doubles' ? regForm.partnerLastName : undefined,
           partnerNickname: fmt === 'doubles' ? regForm.partnerNickname : undefined,
           partnerPhone: fmt === 'doubles' ? regForm.partnerPhone : undefined,
-          partnerPhotoUrl: fmt === 'doubles' ? regForm.partnerPhotoUrl : undefined,
+          partnerPhotoUrl,
           skillVideoUrl: regForm.skillVideoUrl.trim() || undefined,
           shirtSize: regForm.shirtSize,
           emergencyContact: regForm.emergencyContact,
@@ -591,7 +611,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
               role: 'primary', firstName: regForm.firstName, lastName: regForm.lastName, nickname: regForm.nickname,
               gender: regForm.gender, birthDate: regForm.birthDate, nationality: regForm.nationality,
               idDocumentNo: regForm.idDocumentNo || undefined, address: regForm.address, phone: regForm.phone,
-              email: regForm.email, club: regForm.club || 'อิสระ', province: regForm.province, shirtSize: regForm.shirtSize, photoUrl: regForm.photoUrl,
+              email: regForm.email, club: regForm.club || 'อิสระ', province: regForm.province, shirtSize: regForm.shirtSize, photoUrl,
               emergencyContact: regForm.emergencyContact, healthInfo: regForm.healthInfo || undefined,
               healthConsent: regForm.healthConsent, pdpaConsent: regForm.pdpaConsent,
             },
@@ -600,7 +620,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
               nickname: regForm.partnerNickname, gender: regForm.partnerGender, birthDate: regForm.partnerBirthDate,
               nationality: regForm.partnerNationality, idDocumentNo: regForm.partnerIdDocumentNo || undefined,
               address: regForm.partnerAddress, phone: regForm.partnerPhone, email: regForm.partnerEmail,
-              club: regForm.partnerClub || 'อิสระ', province: regForm.partnerProvince, shirtSize: regForm.partnerShirtSize, photoUrl: regForm.partnerPhotoUrl,
+              club: regForm.partnerClub || 'อิสระ', province: regForm.partnerProvince, shirtSize: regForm.partnerShirtSize, photoUrl: partnerPhotoUrl,
               emergencyContact: regForm.partnerEmergencyContact, healthInfo: regForm.partnerHealthInfo || undefined,
               healthConsent: regForm.partnerHealthConsent, pdpaConsent: regForm.partnerPdpaConsent,
             }] : []),
@@ -684,6 +704,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
       matchesOfficiated: umpForm.matchesOfficiated === '' ? undefined : Number(umpForm.matchesOfficiated),
     };
     try {
+      normalizedUmpForm.photoUrl = (await stageMemberImage(normalizedUmpForm.photoUrl, 'director_photo')) || '';
       if (editingUmpire) {
         await apiFetch(`/api/umpires/${editingUmpire.id}`, {
           method: 'PATCH',
@@ -1018,6 +1039,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                               {p.photoUrl ? (
                                 <img
                                   src={p.photoUrl}
+                                  loading="lazy"
                                   alt={p.firstName}
                                   className="w-8 h-8 rounded-lg object-cover border border-[#E2DFD5] dark:border-[#25354C] bg-[#F7F6F2]"
                                 />
@@ -1030,6 +1052,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                                 (p.partnerPhotoUrl ? (
                                   <img
                                     src={p.partnerPhotoUrl}
+                                    loading="lazy"
                                     alt={p.partnerName || 'Partner'}
                                     className="w-8 h-8 rounded-lg object-cover border border-white dark:border-[#131E2E] bg-[#F7F6F2]"
                                   />

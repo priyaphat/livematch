@@ -2317,28 +2317,33 @@ watch(
   { deep: true }
 )
 
-function readImageFile(file, callback) {
+async function handleCoinSlipFile(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
   if (!file) return
-  if (!file.type.startsWith('image/')) {
-    showToast('กรุณาเลือกไฟล์รูปภาพ')
-    return
+  forms.coinSlipImage = ''
+  const body = new FormData()
+  body.append('file', file)
+  try {
+    const uploaded = await api('/api/media/stage?kind=coin_slip', { method: 'POST', body })
+    forms.coinSlipImage = uploaded.url
+  } catch (error) {
+    showToast(error.message || 'บันทึกสลิปไม่สำเร็จ')
   }
-  const reader = new FileReader()
-  reader.onload = () => callback(String(reader.result || ''))
-  reader.onerror = () => showToast('อ่านไฟล์รูปไม่สำเร็จ')
-  reader.readAsDataURL(file)
 }
 
-function handleCoinSlipFile(event) {
-  readImageFile(event.target.files?.[0], (dataUrl) => {
-    forms.coinSlipImage = dataUrl
-  })
-}
-
-function handleBackofficeQrFile(event) {
-  readImageFile(event.target.files?.[0], (dataUrl) => {
-    forms.backofficeCoinPaymentQrImage = dataUrl
-  })
+async function handleBackofficeQrFile(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+  const body = new FormData()
+  body.append('file', file)
+  try {
+    const uploaded = await api('/api/media/stage?kind=coin_qr', { method: 'POST', body })
+    forms.backofficeCoinPaymentQrImage = uploaded.url
+  } catch (error) {
+    showToast(error.message || 'บันทึกรูป QR ไม่สำเร็จ')
+  }
 }
 
 async function createSession() {

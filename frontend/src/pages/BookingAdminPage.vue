@@ -1049,17 +1049,21 @@ async function deleteCourt(court) {
   }
 }
 
-function fileData(event, key, maxSize) {
+async function fileData(event, key, maxSize) {
   const file = event.target.files?.[0];
   if (!file || file.size > maxSize) {
     state.error = "ไฟล์ใหญ่เกินกำหนด";
     return;
   }
-  const reader = new FileReader();
-  reader.onload = () => {
-    settings[key] = reader.result;
-  };
-  reader.readAsDataURL(file);
+  event.target.value = "";
+  const body = new FormData();
+  body.append("file", file);
+  try {
+    const uploaded = await props.apiRequest("/api/media/stage?kind=booking_branding", { method: "POST", body });
+    settings[key] = uploaded.url;
+  } catch (error) {
+    state.error = error.message || "บันทึกรูปไม่สำเร็จ";
+  }
 }
 
 const refreshOnFocus = () => {

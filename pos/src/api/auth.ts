@@ -55,7 +55,7 @@ async function authRequest<T>(path: string, init: RequestInit = {}): Promise<T> 
     credentials: 'include',
     headers: {
       Accept: 'application/json',
-      'Content-Type': 'application/json',
+      ...(init.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
       ...(token ? { 'X-CSRF-Token': token } : {}),
       ...(init.headers || {}),
     },
@@ -85,4 +85,11 @@ export function getCurrentAdmin() {
 
 export function logoutAdmin() {
   return authRequest<{ status: string }>('/api/auth/pos/logout', { method: 'POST' });
+}
+
+export async function stagePOSImage(file: Blob) {
+  const form = new FormData();
+  form.append('file', file, 'image');
+  const response = await authRequest<{ url: string }>('/api/media/stage?kind=pos', { method: 'POST', body: form });
+  return response.url;
 }

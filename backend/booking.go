@@ -2025,7 +2025,7 @@ func (a *app) saveBookingSettings(w http.ResponseWriter, r *http.Request, user a
 	if b.PaymentQRImage != nil {
 		paymentQRImage = *b.PaymentQRImage
 	}
-	if len(paymentQRImage) > 2_800_000 || !validImageData(paymentQRImage, true) {
+	if len(paymentQRImage) > 2_800_000 || !validManagedImage(paymentQRImage) {
 		writeJSON(w, 400, map[string]string{"error": "QR รับเงินต้องเป็น PNG/JPEG/WebP ไม่เกิน 2 MB"})
 		return
 	}
@@ -2041,7 +2041,7 @@ func (a *app) saveBookingSettings(w http.ResponseWriter, r *http.Request, user a
 	if b.PopupImage != nil {
 		popupImage = *b.PopupImage
 	}
-	if len(logoData) > 2_800_000 || !validImageData(logoData, true) {
+	if len(logoData) > 2_800_000 || !validManagedImage(logoData) {
 		writeJSON(w, 400, map[string]string{"error": "invalid logo"})
 		return
 	}
@@ -2055,7 +2055,7 @@ func (a *app) saveBookingSettings(w http.ResponseWriter, r *http.Request, user a
 			return
 		}
 	}
-	if len(popupImage) > 2_800_000 || !validImageData(popupImage, true) {
+	if len(popupImage) > 2_800_000 || !validManagedImage(popupImage) {
 		writeJSON(w, 400, map[string]string{"error": "รูป Popup ต้องเป็น PNG/JPEG/WebP ไม่เกิน 2 MB"})
 		return
 	}
@@ -2121,13 +2121,27 @@ func (a *app) saveBookingSettings(w http.ResponseWriter, r *http.Request, user a
 			return
 		}
 	}
-	_, err = a.db.ExecContext(r.Context(), `update booking_settings set open_time=$2,close_time=$3,interval_minutes=$4,allow_overnight=$5,use_same_price=$6,promptpay_type=$7,promptpay_id=$8,promptpay_receiver_name=$9,bank_account_number=$10,logo_data=$11,telegram_bot_token=$12,telegram_chat_id=$13,telegram_webhook_id=$14,telegram_secret_hash=$15,telegram_bot_fingerprint=$16,booking_acceptance_enabled=$17,booking_acceptance_open_time=nullif($18,'')::time,booking_acceptance_close_time=nullif($19,'')::time,single_slot_purchase_enabled=$20,popup_enabled=$21,popup_image=$22,popup_revision=$23,slipok_enabled=$24,slipok_branch_id=$25,slipok_api_key=$26,slipok_monthly_cap=$27,slipok_limit_enabled=$28,block_account_enabled=$29,block_ip_enabled=$30,block_duration_minutes=$31,payment_qr_mode=$32,payment_qr_image=$33,show_booker_name=$34,allow_past_booking=$35,updated_at=now() where admin_id=$1`, user.ID, b.OpenTime, b.CloseTime, b.IntervalMinutes, b.AllowOvernight, b.UseSamePrice, b.PromptPayType, b.PromptPayID, strings.TrimSpace(b.PromptPayReceiverName), b.BankAccountNumber, logoData, botEncrypted, strings.TrimSpace(b.TelegramChatID), webhookID, secretHash, botFingerprint, b.BookingAcceptanceEnabled, strings.TrimSpace(b.BookingAcceptanceOpenTime), strings.TrimSpace(b.BookingAcceptanceCloseTime), b.SingleSlotPurchaseEnabled, b.PopupEnabled, popupImage, popupRevision, b.SlipOKEnabled, normalizeSlipOKBranchID(b.SlipOKBranchID), slipOKEncrypted, b.SlipOKMonthlyCap, b.SlipOKLimitEnabled, b.BlockAccountEnabled, b.BlockIPEnabled, b.BlockDurationMinutes, b.PaymentQRMode, paymentQRImage, b.ShowBookerName, b.AllowPastBooking)
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": "บันทึกการตั้งค่าจองสนามไม่สำเร็จ"})
+		return
+	}
+	defer tx.Rollback()
+	if err = externalizeImages(r.Context(), tx, user.ID, "booking_branding", &logoData, &popupImage, &paymentQRImage); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "บันทึกรูปตั้งค่าการจองไม่สำเร็จ"})
+		return
+	}
+	_, err = tx.ExecContext(r.Context(), `update booking_settings set open_time=$2,close_time=$3,interval_minutes=$4,allow_overnight=$5,use_same_price=$6,promptpay_type=$7,promptpay_id=$8,promptpay_receiver_name=$9,bank_account_number=$10,logo_data=$11,telegram_bot_token=$12,telegram_chat_id=$13,telegram_webhook_id=$14,telegram_secret_hash=$15,telegram_bot_fingerprint=$16,booking_acceptance_enabled=$17,booking_acceptance_open_time=nullif($18,'')::time,booking_acceptance_close_time=nullif($19,'')::time,single_slot_purchase_enabled=$20,popup_enabled=$21,popup_image=$22,popup_revision=$23,slipok_enabled=$24,slipok_branch_id=$25,slipok_api_key=$26,slipok_monthly_cap=$27,slipok_limit_enabled=$28,block_account_enabled=$29,block_ip_enabled=$30,block_duration_minutes=$31,payment_qr_mode=$32,payment_qr_image=$33,show_booker_name=$34,allow_past_booking=$35,updated_at=now() where admin_id=$1`, user.ID, b.OpenTime, b.CloseTime, b.IntervalMinutes, b.AllowOvernight, b.UseSamePrice, b.PromptPayType, b.PromptPayID, strings.TrimSpace(b.PromptPayReceiverName), b.BankAccountNumber, logoData, botEncrypted, strings.TrimSpace(b.TelegramChatID), webhookID, secretHash, botFingerprint, b.BookingAcceptanceEnabled, strings.TrimSpace(b.BookingAcceptanceOpenTime), strings.TrimSpace(b.BookingAcceptanceCloseTime), b.SingleSlotPurchaseEnabled, b.PopupEnabled, popupImage, popupRevision, b.SlipOKEnabled, normalizeSlipOKBranchID(b.SlipOKBranchID), slipOKEncrypted, b.SlipOKMonthlyCap, b.SlipOKLimitEnabled, b.BlockAccountEnabled, b.BlockIPEnabled, b.BlockDurationMinutes, b.PaymentQRMode, paymentQRImage, b.ShowBookerName, b.AllowPastBooking)
 	if err != nil {
 		if strings.Contains(err.Error(), "idx_booking_settings_telegram_bot") {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "Telegram bot นี้ถูกใช้กับ admin อื่นแล้ว"})
 			return
 		}
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		writeJSON(w, 500, map[string]string{"error": "บันทึกการตั้งค่าจองสนามไม่สำเร็จ"})
 		return
 	}
 	if b.UseSamePrice {
@@ -3417,18 +3431,12 @@ func (a *app) handlePublicBooking(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "logo not found"})
 			return
 		}
-		comma := strings.IndexByte(s.LogoData, ',')
-		if comma < 0 {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "logo not found"})
-			return
-		}
-		raw, decodeErr := base64.StdEncoding.DecodeString(s.LogoData[comma+1:])
+		raw, decodeErr := localImageBytes(r.Context(), a.db, adminID, "booking_branding", s.LogoData)
 		if decodeErr != nil {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "logo not found"})
 			return
 		}
-		contentType := strings.TrimPrefix(s.LogoData[:comma], "data:")
-		contentType = strings.TrimSuffix(contentType, ";base64")
+		contentType := http.DetectContentType(raw)
 		etag := `"` + shortHash(s.LogoData) + `"`
 		w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
 		w.Header().Set("ETag", etag)
@@ -3446,17 +3454,12 @@ func (a *app) handlePublicBooking(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "payment QR not found"})
 			return
 		}
-		comma := strings.IndexByte(s.PaymentQRImage, ',')
-		if comma < 0 {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "payment QR not found"})
-			return
-		}
-		raw, decodeErr := base64.StdEncoding.DecodeString(s.PaymentQRImage[comma+1:])
+		raw, decodeErr := localImageBytes(r.Context(), a.db, adminID, "booking_branding", s.PaymentQRImage)
 		if decodeErr != nil {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "payment QR not found"})
 			return
 		}
-		contentType := strings.TrimSuffix(strings.TrimPrefix(s.PaymentQRImage[:comma], "data:"), ";base64")
+		contentType := http.DetectContentType(raw)
 		etag := `"` + shortHash(s.PaymentQRImage) + `"`
 		w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
 		w.Header().Set("ETag", etag)

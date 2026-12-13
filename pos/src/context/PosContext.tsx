@@ -528,7 +528,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     active: item.status === 'active',
     popular: Boolean(item.isPopular),
     unit: item.unit,
-    imageData: item.image.startsWith('data:image/') ? item.image : '',
+    imageData: item.image.startsWith('data:image/') || item.image.startsWith('/api/media/mf-') ? item.image : '',
     description: item.description || '',
   });
 

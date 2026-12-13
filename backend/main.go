@@ -365,10 +365,28 @@ func main() {
 	defer db.Close()
 
 	a := &app{db: db, monitoring: newAPIMonitoring()}
+	if len(os.Args) > 1 {
+		var job func(context.Context, []string) error
+		switch os.Args[1] {
+		case "media-migrate":
+			job = a.runMediaMigration
+		case "media-cleanup":
+			job = a.runMediaCleanup
+		}
+		if job != nil {
+			if err := job(context.Background(), os.Args[2:]); err != nil {
+				log.Fatal(err)
+			}
+			return
+		}
+	}
 	if err := a.migrate(context.Background()); err != nil {
 		log.Fatal(err)
 	}
 	if err := a.migrateTournament(context.Background()); err != nil {
+		log.Fatal(err)
+	}
+	if err := a.migrateMediaSchema(context.Background()); err != nil {
 		log.Fatal(err)
 	}
 	a.tournamentHub = newTournamentRealtimeHub(db)
@@ -387,7 +405,6 @@ func main() {
 	go a.runExpiredBookingHoldCleanup(context.Background())
 	go a.runBookingSlipOKRetry(context.Background())
 	go a.runRateLimitCleanup(context.Background())
-	go a.runBookingSlipCleanup(context.Background())
 	go a.refreshAdminTelegramWebhooks(context.Background())
 	a.tts = newTTSService(db)
 
@@ -405,6 +422,8 @@ func main() {
 	mux.HandleFunc("/api/public-tournament/", a.handlePublicTournamentRoutes)
 	mux.HandleFunc("/api/profile/", a.handleProfile)
 	mux.HandleFunc("/api/member-avatar/", a.serveMemberAvatar)
+	mux.HandleFunc("/api/media/", a.serveManagedImage)
+	mux.HandleFunc("/api/media/stage", a.stageManagedImage)
 	mux.HandleFunc("/api/supervisor/summary", a.handleSupervisorSummary)
 	mux.HandleFunc("/api/supervisor/session-detail", a.handleSupervisorSessionDetail)
 	mux.HandleFunc("/api/sessions/unlock", a.handleUnlockByPasscode)

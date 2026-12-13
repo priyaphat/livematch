@@ -14,7 +14,7 @@ import {
   Video,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { ApiError, apiFetch } from '../../services/api';
+import { ApiError, apiFetch, stageTournamentImageReference } from '../../services/api';
 import { PlayerRecord, Tournament } from '../../types/tournament';
 import {
   formatThaiDateTimeRange,
@@ -343,12 +343,18 @@ export const PublicRegistrationPage: React.FC = () => {
     submitLockRef.current = true;
     setSubmitting(true);
     try {
+      const stageURL = `/api/public-tournament/files/stage?token=${encodeURIComponent(tournament.publicToken || selectedTournamentId || '')}`;
+      const [teamLogoUrl, photoUrl, partnerPhotoUrl] = await Promise.all([
+        stageTournamentImageReference(stageURL, form.teamLogoUrl, 'team_logo'),
+        stageTournamentImageReference(stageURL, form.photoUrl, 'player_photo'),
+        stageTournamentImageReference(stageURL, effectiveFormat === 'doubles' ? form.partnerPhotoUrl : undefined, 'player_photo'),
+      ]);
       const created = await apiFetch<PlayerRecord>(`/api/public-tournament/register?token=${encodeURIComponent(tournament.publicToken || selectedTournamentId || '')}`, {
         method: 'POST',
         body: JSON.stringify({
           tournamentId: tournament.id,
           teamName: limitTournamentTeamName(defaultTeamName),
-          teamLogoUrl: form.teamLogoUrl || undefined,
+          teamLogoUrl: teamLogoUrl || undefined,
           firstName: form.firstName.trim(),
           lastName: form.lastName.trim(),
           nickname: form.nickname.trim(),
@@ -363,13 +369,13 @@ export const PublicRegistrationPage: React.FC = () => {
           province: form.province.trim() || 'แพร่',
           divisionId: selectedDivision?.id || divisionId,
           format: effectiveFormat,
-          photoUrl: form.photoUrl,
+          photoUrl,
           partnerName: effectiveFormat === 'doubles' ? partnerFullName : undefined,
           partnerFirstName: effectiveFormat === 'doubles' ? form.partnerFirstName.trim() : undefined,
           partnerLastName: effectiveFormat === 'doubles' ? form.partnerLastName.trim() : undefined,
           partnerNickname: effectiveFormat === 'doubles' ? form.partnerNickname.trim() : undefined,
           partnerPhone: effectiveFormat === 'doubles' ? form.partnerPhone.trim() : undefined,
-          partnerPhotoUrl: effectiveFormat === 'doubles' ? form.partnerPhotoUrl : undefined,
+          partnerPhotoUrl,
           skillVideoUrl: form.skillVideoUrl.trim() || undefined,
           shirtSize: form.shirtSize,
           emergencyContact: form.emergencyContact.trim(),

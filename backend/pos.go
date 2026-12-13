@@ -2428,7 +2428,7 @@ func (a *app) savePOSSettings(w http.ResponseWriter, r *http.Request, user admin
 		}
 	}
 	invalidStockSettings := stockTouched && (len(b.PrimaryStockName) > 80 || len(b.SecondaryStockName) > 80)
-	invalidStoreSettings := storeTouched && (b.ReceiptHeader == "" || b.DefaultLowStock < 0 || b.DefaultLowStock > 1_000_000 || len(b.ReceiptHeader) > 200 || len(b.NavbarTitle) > 80 || len(b.PromptPayReceiverName) > 200 || len(b.StorePhone) > 30 || len(b.StoreEmail) > 254 || len(b.StoreAddress) > 500 || !validEmail || !validTaxID || !posImageWithinLimit(b.LogoData, 2*1024*1024) || !validImageData(b.LogoData, true) || !posImageWithinLimit(b.NavbarIconData, 2*1024*1024) || !validImageData(b.NavbarIconData, true) || !posImageWithinLimit(b.PaymentQRImage, 2*1024*1024) || !validImageData(b.PaymentQRImage, true))
+	invalidStoreSettings := storeTouched && (b.ReceiptHeader == "" || b.DefaultLowStock < 0 || b.DefaultLowStock > 1_000_000 || len(b.ReceiptHeader) > 200 || len(b.NavbarTitle) > 80 || len(b.PromptPayReceiverName) > 200 || len(b.StorePhone) > 30 || len(b.StoreEmail) > 254 || len(b.StoreAddress) > 500 || !validEmail || !validTaxID || !posImageWithinLimit(b.LogoData, 2*1024*1024) || !validManagedImage(b.LogoData) || !posImageWithinLimit(b.NavbarIconData, 2*1024*1024) || !validManagedImage(b.NavbarIconData) || !posImageWithinLimit(b.PaymentQRImage, 2*1024*1024) || !validManagedImage(b.PaymentQRImage))
 	invalidDisplaySettings := displayTouched && (len(b.CustomerDisplayTitle) > 120 || len(b.CustomerDisplayHighlight) > 120 || len(b.CustomerDisplaySubtitle) > 300 || len(b.CustomerDisplayCardText) > 300 || len(b.CustomerDisplayCTAText) > 160)
 	invalidPrinterSettings := printerTouched && len(b.ReceiptFooter) > 500
 	invalidTaxSettings := taxTouched && (b.TaxRatePercent < 0 || b.TaxRatePercent > 100)
@@ -2493,6 +2493,10 @@ func (a *app) savePOSSettings(w http.ResponseWriter, r *http.Request, user admin
 		return
 	}
 	defer tx.Rollback()
+	if err = externalizeImages(r.Context(), tx, user.ID, "pos", &b.LogoData, &b.NavbarIconData, &b.PaymentQRImage); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "บันทึกรูป POS ไม่สำเร็จ"})
+		return
+	}
 	_, err = tx.ExecContext(r.Context(), `insert into pos_settings (admin_id,promptpay_type,promptpay_id,promptpay_receiver_name,receipt_header,receipt_footer,logo_data,default_low_stock,theme,language,tax_rate_percent,prices_include_tax,inherit_booking_promptpay,payment_qr_image,store_tax_id,store_phone,store_email,store_address,navbar_title,navbar_icon_data,customer_display_title,customer_display_highlight,customer_display_subtitle,customer_display_card_text,customer_display_cta_text,secondary_stock_enabled,primary_stock_name,secondary_stock_name,sale_stock_location) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29) on conflict (admin_id) do update set promptpay_type=excluded.promptpay_type,promptpay_id=excluded.promptpay_id,promptpay_receiver_name=excluded.promptpay_receiver_name,receipt_header=excluded.receipt_header,receipt_footer=excluded.receipt_footer,logo_data=excluded.logo_data,default_low_stock=excluded.default_low_stock,theme=excluded.theme,language=excluded.language,tax_rate_percent=excluded.tax_rate_percent,prices_include_tax=excluded.prices_include_tax,inherit_booking_promptpay=excluded.inherit_booking_promptpay,payment_qr_image=excluded.payment_qr_image,store_tax_id=excluded.store_tax_id,store_phone=excluded.store_phone,store_email=excluded.store_email,store_address=excluded.store_address,navbar_title=excluded.navbar_title,navbar_icon_data=excluded.navbar_icon_data,customer_display_title=excluded.customer_display_title,customer_display_highlight=excluded.customer_display_highlight,customer_display_subtitle=excluded.customer_display_subtitle,customer_display_card_text=excluded.customer_display_card_text,customer_display_cta_text=excluded.customer_display_cta_text,secondary_stock_enabled=excluded.secondary_stock_enabled,primary_stock_name=excluded.primary_stock_name,secondary_stock_name=excluded.secondary_stock_name,sale_stock_location=excluded.sale_stock_location,updated_at=now()`, user.ID, b.PromptPayType, b.PromptPayID, b.PromptPayReceiverName, b.ReceiptHeader, b.ReceiptFooter, b.LogoData, b.DefaultLowStock, b.Theme, b.Language, b.TaxRatePercent, b.PricesIncludeTax, b.InheritBookingPromptPay, b.PaymentQRImage, b.StoreTaxID, b.StorePhone, b.StoreEmail, b.StoreAddress, b.NavbarTitle, b.NavbarIconData, b.CustomerDisplayTitle, b.CustomerDisplayHighlight, b.CustomerDisplaySubtitle, b.CustomerDisplayCardText, b.CustomerDisplayCTAText, b.SecondaryStockEnabled, b.PrimaryStockName, b.SecondaryStockName, b.SaleStockLocation)
 	if err != nil {
 		writePOSInternalError(w, r, err)
@@ -2542,7 +2546,7 @@ func decodePOSProduct(w http.ResponseWriter, r *http.Request) (posProductRecord,
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "กรุณากรอกรหัส SKU", "code": "sku_required"})
 		return p, false
 	}
-	if p.Name == "" || len(p.Name) > 160 || len(p.SKU) > 80 || len(p.Barcode) > 100 || len(p.Description) > 1000 || len(p.Category) > 100 || len(p.Unit) > 40 || !posImageWithinLimit(p.ImageData, 2*1024*1024) || !validImageData(p.ImageData, true) || p.PriceSatang < 0 || p.PriceSatang > 1_000_000_000 || p.CostSatang < 0 || p.CostSatang > 1_000_000_000 || p.StockQuantity < 0 || p.SecondaryStockQuantity < 0 || (!p.TrackStock && (p.StockQuantity != 0 || p.SecondaryStockQuantity != 0)) || p.LowStockThreshold < 0 || p.UnitsPerPack < 0 || p.UnitsPerPack > 1_000_000 {
+	if p.Name == "" || len(p.Name) > 160 || len(p.SKU) > 80 || len(p.Barcode) > 100 || len(p.Description) > 1000 || len(p.Category) > 100 || len(p.Unit) > 40 || !posImageWithinLimit(p.ImageData, 2*1024*1024) || !validManagedImage(p.ImageData) || p.PriceSatang < 0 || p.PriceSatang > 1_000_000_000 || p.CostSatang < 0 || p.CostSatang > 1_000_000_000 || p.StockQuantity < 0 || p.SecondaryStockQuantity < 0 || (!p.TrackStock && (p.StockQuantity != 0 || p.SecondaryStockQuantity != 0)) || p.LowStockThreshold < 0 || p.UnitsPerPack < 0 || p.UnitsPerPack > 1_000_000 {
 		writeJSON(w, 400, map[string]string{"error": "invalid product"})
 		return p, false
 	}
@@ -2569,7 +2573,7 @@ func roundedBaht(satang int64) int {
 }
 
 func posImageWithinLimit(data string, maxBytes int) bool {
-	if data == "" {
+	if data == "" || managedImageID(data) != "" {
 		return true
 	}
 	comma := strings.IndexByte(data, ',')
@@ -2596,6 +2600,10 @@ func (a *app) createPOSProduct(w http.ResponseWriter, r *http.Request, user admi
 		return
 	}
 	defer tx.Rollback()
+	if err = externalizeImages(r.Context(), tx, user.ID, "pos", &p.ImageData); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "บันทึกรูป POS ไม่สำเร็จ"})
+		return
+	}
 	_, err = tx.ExecContext(r.Context(), `insert into pos_products (id,admin_id,sku,category,name,price_thb,price_satang,cost_thb,cost_satang,stock_quantity,secondary_stock_quantity,track_stock,low_stock_threshold,active,unit,units_per_pack,image_data,barcode,description,is_popular) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`, p.ID, user.ID, p.SKU, p.Category, p.Name, p.PriceTHB, p.PriceSatang, p.CostTHB, p.CostSatang, p.StockQuantity, p.SecondaryStockQuantity, p.TrackStock, p.LowStockThreshold, p.Active, p.Unit, p.UnitsPerPack, p.ImageData, p.Barcode, p.Description, p.Popular)
 	if err != nil {
 		if message, code, conflict := posProductConflict(err); conflict {
@@ -2651,6 +2659,10 @@ func (a *app) patchPOSProduct(w http.ResponseWriter, r *http.Request, user admin
 		// Hidden/default client values must not overwrite the stored average cost.
 		p.CostSatang = previous.CostSatang
 		p.CostTHB = roundedBaht(previous.CostSatang)
+	}
+	if err = externalizeImages(r.Context(), tx, user.ID, "pos", &p.ImageData); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "บันทึกรูป POS ไม่สำเร็จ"})
+		return
 	}
 	result, err := tx.ExecContext(r.Context(), `update pos_products set category=$3,name=$4,price_thb=$5,price_satang=$6,cost_thb=$7,cost_satang=$8,track_stock=$9,low_stock_threshold=$10,active=$11,unit=$12,units_per_pack=$13,image_data=$14,barcode=$15,description=$16,is_popular=$17,updated_at=now() where id=$1 and admin_id=$2 and deleted_at is null`, id, user.ID, p.Category, p.Name, p.PriceTHB, p.PriceSatang, p.CostTHB, p.CostSatang, p.TrackStock, p.LowStockThreshold, p.Active, p.Unit, p.UnitsPerPack, p.ImageData, p.Barcode, p.Description, p.Popular)
 	if err != nil {

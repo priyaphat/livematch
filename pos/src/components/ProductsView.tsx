@@ -1,3 +1,4 @@
+import { stagePOSImage } from '../api/auth';
 import React, { useEffect, useState, useRef } from 'react';
 import { usePos } from '../context/PosContext';
 import { Product, Category, UnitItem, NoteOption } from '../types';
@@ -77,14 +78,6 @@ const canvasToBlob = (canvas: HTMLCanvasElement, quality: number) =>
     );
   });
 
-const blobToDataURL = (blob: Blob) =>
-  new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์รูปภาพได้'));
-    reader.readAsDataURL(blob);
-  });
-
 const resizeProductImage = async (file: File) => {
   const sourceURL = URL.createObjectURL(file);
   try {
@@ -114,7 +107,7 @@ const resizeProductImage = async (file: File) => {
     if (result.size > MAX_PRODUCT_IMAGE_BYTES) {
       throw new Error('รูปภาพหลังย่อยังมีขนาดเกิน 2 MB กรุณาเลือกรูปอื่น');
     }
-    return blobToDataURL(result);
+    return stagePOSImage(result);
   } finally {
     URL.revokeObjectURL(sourceURL);
   }

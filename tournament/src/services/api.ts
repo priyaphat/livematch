@@ -22,7 +22,7 @@ function csrfToken() {
 
 function scopedUrl(url: string) {
   if (!url.startsWith('/api/')) return url;
-  if (url.startsWith('/api/auth/') || url.startsWith('/api/tournament/') || url.startsWith('/api/public-tournament/')) return url;
+  if (url.startsWith('/api/auth/') || url.startsWith('/api/tournament/') || url.startsWith('/api/public-tournament/') || url.startsWith('/api/media/')) return url;
   if (url.startsWith('/api/public/')) {
     const mapped = `/api/public-tournament/${url.slice('/api/public/'.length)}`;
     const token = new URLSearchParams(window.location.search).get('tournament');
@@ -38,7 +38,7 @@ const inFlightMutations = new Map<string, Promise<unknown>>();
 export function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
   const resolvedUrl = scopedUrl(url);
   const method = String(options.method || 'GET').toUpperCase();
-  const mutationKey = method === 'GET' || method === 'HEAD'
+  const mutationKey = method === 'GET' || method === 'HEAD' || options.body instanceof FormData
     ? ''
     : `${method}:${resolvedUrl}:${typeof options.body === 'string' ? options.body : options.body instanceof FormData ? 'multipart' : ''}`;
   if (mutationKey && inFlightMutations.has(mutationKey)) return inFlightMutations.get(mutationKey) as Promise<T>;
@@ -116,6 +116,19 @@ export function dataUrlToBlob(dataUrl: string) {
   const array = new Uint8Array(bytes.length);
   for (let i = 0; i < bytes.length; i += 1) array[i] = bytes.charCodeAt(i);
   return new Blob([array], { type: mime });
+}
+
+export async function stageTournamentImageReference(url: string, value: string | undefined, kind: string) {
+  if (!value?.startsWith('data:image/')) return value;
+  const staged = await stageTournamentFile(url, dataUrlToBlob(value), kind);
+  return `/api/tournament/files/${encodeURIComponent(staged.fileId)}`;
+}
+
+export async function stageCoinSlip(file: Blob) {
+  const body = new FormData();
+  body.append('file', file, 'slip');
+  const staged = await apiFetch<{ url: string }>('/api/media/stage?kind=coin_slip', { method: 'POST', body });
+  return staged.url;
 }
 
 export interface QueuedScoreAction {

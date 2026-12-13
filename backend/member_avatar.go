@@ -94,8 +94,13 @@ func (a *app) handleMemberAvatarUpload(w http.ResponseWriter, r *http.Request, a
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		imageURL, err := writeMediaImage(r.Context(), a.db, adminID, "member_avatar", data, false)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "บันทึกรูปโปรไฟล์ไม่สำเร็จ"})
+			return
+		}
 		var version int64
-		if err = a.db.QueryRowContext(r.Context(), `update members set avatar_data=$3,avatar_mime=$4,avatar_version=avatar_version+1,updated_at=now() where id=$1 and admin_id=$2 and deleted_at is null returning avatar_version`, memberID, adminID, data, mimeType).Scan(&version); err != nil {
+		if err = a.db.QueryRowContext(r.Context(), `update members set avatar_data=null,avatar_file_url=$3,avatar_mime=$4,avatar_version=avatar_version+1,updated_at=now() where id=$1 and admin_id=$2 and deleted_at is null returning avatar_version`, memberID, adminID, imageURL, mimeType).Scan(&version); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
@@ -103,7 +108,7 @@ func (a *app) handleMemberAvatarUpload(w http.ResponseWriter, r *http.Request, a
 		writeJSON(w, http.StatusOK, map[string]any{"avatarUrl": memberAvatarURL(memberID, version), "avatarVersion": version})
 	case http.MethodDelete:
 		var version int64
-		if err := a.db.QueryRowContext(r.Context(), `update members set avatar_data=null,avatar_mime='',avatar_version=avatar_version+1,updated_at=now() where id=$1 and admin_id=$2 and deleted_at is null returning avatar_version`, memberID, adminID).Scan(&version); err != nil {
+		if err := a.db.QueryRowContext(r.Context(), `update members set avatar_data=null,avatar_file_url='',avatar_mime='',avatar_version=avatar_version+1,updated_at=now() where id=$1 and admin_id=$2 and deleted_at is null returning avatar_version`, memberID, adminID).Scan(&version); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
@@ -125,9 +130,9 @@ func (a *app) serveMemberAvatar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var data []byte
-	var mimeType string
+	var mimeType, imageURL, adminID string
 	var version int64
-	err = a.db.QueryRowContext(r.Context(), `select avatar_data,avatar_mime,avatar_version from members where id=$1 and deleted_at is null and avatar_data is not null`, memberID).Scan(&data, &mimeType, &version)
+	err = a.db.QueryRowContext(r.Context(), `select avatar_data,avatar_mime,avatar_version,avatar_file_url,admin_id from members where id=$1 and deleted_at is null and (avatar_data is not null or avatar_file_url<>'')`, memberID).Scan(&data, &mimeType, &version, &imageURL, &adminID)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "avatar not found"})
 		return
@@ -140,6 +145,13 @@ func (a *app) serveMemberAvatar(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("If-None-Match") == etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
+	}
+	if imageURL != "" {
+		data, err = localImageBytes(r.Context(), a.db, adminID, "member_avatar", imageURL)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "avatar not found"})
+			return
+		}
 	}
 	w.Header().Set("Content-Type", mimeType)
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))

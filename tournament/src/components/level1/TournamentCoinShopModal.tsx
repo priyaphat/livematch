@@ -10,8 +10,8 @@ import {
   X,
 } from 'lucide-react';
 import QRCode from 'qrcode';
-import { optimizeTournamentImageDataUrl, TOURNAMENT_IMAGE_UPLOAD_HELP } from '../../utils/imageUpload';
-import { apiFetch } from '../../services/api';
+import { optimizeTournamentImage, TOURNAMENT_IMAGE_UPLOAD_HELP } from '../../utils/imageUpload';
+import { apiFetch, stageCoinSlip } from '../../services/api';
 
 interface CoinPackage {
   id: string;
@@ -205,7 +205,7 @@ export const TournamentCoinShopModal: React.FC<{
     setError('');
     setMessage('กำลังส่งสลิปและตรวจสอบ กรุณารอสักครู่…');
     try {
-      const slipImage = (await optimizeTournamentImageDataUrl(slipFile)).dataUrl;
+      const slipImage = await stageCoinSlip((await optimizeTournamentImage(slipFile)).file);
       await apiFetch('/api/coin-orders', {
         method: 'POST',
         body: JSON.stringify({ productType, packageId: selectedPackage.id, slipImage }),

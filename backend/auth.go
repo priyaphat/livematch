@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -705,12 +706,22 @@ func (a *app) handleAdminProfileBranding(w http.ResponseWriter, r *http.Request,
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "กรุณากรอกชื่อผู้ดูแล และใช้ชื่อไม่เกิน 100 ตัวอักษร"})
 		return
 	}
-	if len(body.LogoData) > 2_800_000 || !validImageData(body.LogoData, true) {
+	if len(body.LogoData) > 2_800_000 || !validManagedImage(body.LogoData) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "โลโก้ต้องเป็น PNG/JPEG/WebP ไม่เกิน 2 MB"})
 		return
 	}
-	if _, err := a.db.ExecContext(r.Context(), `update admin_users set name=$2,system_name=$3,logo_data=$4,updated_at=now() where id=$1`, user.ID, body.Name, body.SystemName, body.LogoData); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": "บันทึกโลโก้ไม่สำเร็จ"})
+		return
+	}
+	defer tx.Rollback()
+	if err := externalizeImages(r.Context(), tx, user.ID, "admin_branding", &body.LogoData); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "บันทึกโลโก้ไม่สำเร็จ"})
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(), `update admin_users set name=$2,system_name=$3,logo_data=$4,updated_at=now() where id=$1`, user.ID, body.Name, body.SystemName, body.LogoData); err != nil || tx.Commit() != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "บันทึกโลโก้ไม่สำเร็จ"})
 		return
 	}
 	user.Name = body.Name
@@ -997,7 +1008,22 @@ func (a *app) handleCreateCoinOrder(w http.ResponseWriter, r *http.Request, user
 	}
 	body.PackageID = strings.TrimSpace(body.PackageID)
 	body.SlipImage = strings.TrimSpace(body.SlipImage)
-	if (body.ProductType != "coin" && body.ProductType != "subscription") || body.PackageID == "" || body.SlipImage == "" {
+	slipReference := body.SlipImage
+	if fileID := managedImageID(slipReference); fileID != "" {
+		var key, mime string
+		if err := a.db.QueryRowContext(r.Context(), `select storage_key,mime_type from media_files
+			where id=$1 and owner_scope=$2 and kind='coin_slip' and staged_until>now()`, fileID, user.ID).Scan(&key, &mime); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "ไฟล์สลิปหมดอายุ กรุณาแนบใหม่"})
+			return
+		}
+		raw, err := readManagedImage(key)
+		if err != nil {
+			writeJSON(w, 400, map[string]string{"error": "อ่านไฟล์สลิปไม่สำเร็จ"})
+			return
+		}
+		body.SlipImage = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(raw)
+	}
+	if (body.ProductType != "coin" && body.ProductType != "subscription") || body.PackageID == "" || !validImageData(body.SlipImage, false) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "กรุณาเลือกโปรโมชันและอัปโหลดสลิป"})
 		return
 	}
@@ -1151,6 +1177,11 @@ func (a *app) handleCreateCoinOrder(w http.ResponseWriter, r *http.Request, user
 			return
 		}
 	}
+	slipURL := slipReference
+	if err = externalizeImages(r.Context(), tx, user.ID, "coin_slip", &slipURL); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "บันทึกไฟล์สลิปไม่สำเร็จ"})
+		return
+	}
 	if _, err = tx.ExecContext(r.Context(), `
 		insert into coin_purchase_orders (
 			id, admin_id, product_type, package_id, package_name, price_thb, coins, total_sessions, duration_days, slip_image, status,
@@ -1162,7 +1193,7 @@ func (a *app) handleCreateCoinOrder(w http.ResponseWriter, r *http.Request, user
 			case when $19 = 'slipok' then now() else null end,
 			case when $11 = 'approved' then now() else null end)
 	`, id, user.ID, order.ProductType, order.PackageID, order.PackageName, order.PriceTHB, order.Coins, order.TotalSessions, order.DurationDays,
-		body.SlipImage, orderStatus, slipCheck.TransRef, slipCheck.QRPayload, slipCheck.DetectedAmountTHB, slipCheck.DetectedPaidAt,
+		slipURL, orderStatus, slipCheck.TransRef, slipCheck.QRPayload, slipCheck.DetectedAmountTHB, slipCheck.DetectedPaidAt,
 		slipCheck.DetectedReceiver, slipCheck.VerificationStatus, slipCheck.VerificationNote, provider, providerStatus, providerErrorCode); err != nil {
 		if strings.Contains(err.Error(), "idx_coin_purchase_orders_pending_subscription") {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "มีรายการซื้อแพ็กเกจที่รอตรวจสอบอยู่แล้ว"})
@@ -1218,6 +1249,7 @@ func (a *app) handleCreateCoinOrder(w http.ResponseWriter, r *http.Request, user
 		return
 	}
 	order.AdminEmail = user.Email
+	order.SlipImage = slipURL
 	a.notifyTelegramCoinOrder(r.Context(), order, user)
 	a.handleAdminCoinShop(w, r, user)
 }
@@ -2088,6 +2120,11 @@ func (a *app) handleBackofficeCoinShop(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	defer tx.Rollback()
+	body.PaymentQrImage = strings.TrimSpace(body.PaymentQrImage)
+	if !validManagedImage(body.PaymentQrImage) || externalizeImages(r.Context(), tx, "coin-shop", "coin_qr", &body.PaymentQrImage) != nil {
+		writeJSON(w, 400, map[string]string{"error": "รูป QR ชำระเงินไม่ถูกต้อง"})
+		return
+	}
 	if _, err = tx.ExecContext(r.Context(), `
 		insert into system_settings (key, value)
 		values ('coinPaymentQrImage', $1)
