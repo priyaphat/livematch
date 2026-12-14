@@ -804,7 +804,7 @@ export const PublicRegistrationPage: React.FC = () => {
 
             {/* Skill Assessment Video Link */}
             <div className="rounded-2xl bg-white dark:bg-[#131E2E] border border-[#E2DFD5] dark:border-[#25354C] p-4 space-y-2">
-              <label className="font-bold text-sm flex items-center gap-1.5">
+              <label htmlFor="registration-skill-video" className="font-bold text-sm flex items-center gap-1.5">
                 <Video className="w-4 h-4 text-[#156143] dark:text-[#4ADE80]" />
                 <span>ลิงก์วิดีโอประเมินระดับมือ (Skill Assessment Video)</span>
               </label>
@@ -814,13 +814,18 @@ export const PublicRegistrationPage: React.FC = () => {
               <div className="relative">
                 <Link2 className="w-4 h-4 text-[#525C6B] absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
+                  id="registration-skill-video"
                   type="url"
+                  aria-describedby={!form.skillVideoUrl.trim() ? 'registration-skill-video-missing' : undefined}
                   value={form.skillVideoUrl}
                   onChange={(e) => setForm({ ...form, skillVideoUrl: e.target.value })}
                   placeholder="https://youtube.com/watch?v=... หรือ https://drive.google.com/..."
                   className="w-full min-h-[42px] pl-9 pr-3 rounded-xl border border-[#E2DFD5] dark:border-[#25354C] bg-[#F7F6F2] dark:bg-[#0B121C]"
                 />
               </div>
+              {!form.skillVideoUrl.trim() && (
+                <p id="registration-skill-video-missing" className="text-xs font-semibold text-red-700 dark:text-red-300">ขาดลิงก์คลิปประเมินมือ สามารถเพิ่มภายหลังได้ที่หน้าตรวจสถานะก่อนผ่านการประเมิน</p>
+              )}
               {!isVideoUrlValid && (
                 <div className="text-[11px] text-[#B91C1C] dark:text-[#F87171]">
                   ลิงก์วิดีโอต้องขึ้นต้นด้วย http:// หรือ https://

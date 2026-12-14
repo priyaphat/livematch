@@ -4687,6 +4687,10 @@ func (a *app) tournamentPromptPayForPublic(ctx context.Context, adminID string, 
 
 func (a *app) handlePublicTournamentRoutes(w http.ResponseWriter, r *http.Request) {
 	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/public-tournament/"), "/")
+	if path == "player-status/edit" || path == "player-status/edit/image" {
+		a.handlePublicPlayerEdit(w, r, path == "player-status/edit/image")
+		return
+	}
 	if path == "umpire-practice" || strings.HasPrefix(path, "umpire-practice/") {
 		a.handleUmpirePractice(w, r, path)
 		return
@@ -4846,18 +4850,21 @@ func (a *app) handlePublicTournamentRoutes(w http.ResponseWriter, r *http.Reques
 		var player map[string]any
 		_ = json.Unmarshal(raw, &player)
 		hasSlip := strings.TrimSpace(stringValue(player["slipFileId"], "")) != "" || strings.TrimSpace(stringValue(player["slipImageUrl"], "")) != ""
-		var paymentRows, publishedMatches int
+		var paymentRows int
+		var published bool
 		_ = a.db.QueryRowContext(r.Context(), `select count(*) from tournament_payments where admin_id=$1 and tournament_id=$2 and entry_id=$3`, adminID, tid, id).Scan(&paymentRows)
-		_ = a.db.QueryRowContext(r.Context(), `select count(*) from tournament_matches where admin_id=$1 and tournament_id=$2 and (payload->>'teamAId'=$3 or payload->>'teamBId'=$3)`, adminID, tid, id).Scan(&publishedMatches)
+		publishedErr := a.db.QueryRowContext(r.Context(), publicPlayerPublishedSQL, adminID, tid, id).Scan(&published)
 		amountPaid, _ := strconv.ParseFloat(fmt.Sprint(player["amountPaid"]), 64)
-		canWithdraw := !withdrawnAt.Valid && paymentStatus == "unpaid" && amountPaid <= 0 && !hasSlip && paymentRows == 0 && publishedMatches == 0
+		canWithdraw := !withdrawnAt.Valid && paymentStatus == "unpaid" && amountPaid <= 0 && !hasSlip && paymentRows == 0 && !published && publishedErr == nil
 		withdrawBlockedReason := ""
 		if withdrawnAt.Valid {
 			withdrawBlockedReason = "ใบสมัครนี้ถอนตัวแล้ว"
 		} else if paymentStatus != "unpaid" || amountPaid > 0 || hasSlip || paymentRows > 0 {
 			withdrawBlockedReason = "ส่งหลักฐานหรือมีรายการชำระเงินแล้ว กรุณาติดต่อผู้จัดเพื่อดำเนินการและจัดการเงินคืน"
-		} else if publishedMatches > 0 {
+		} else if published {
 			withdrawBlockedReason = "ทีมถูกนำไป Publish สายการแข่งขันแล้ว กรุณาติดต่อผู้จัด"
+		} else if publishedErr != nil {
+			withdrawBlockedReason = "ตรวจสอบสถานะสายการแข่งขันไม่สำเร็จ กรุณาลองใหม่"
 		}
 		for _, key := range []string{
 			"phone", "email", "birthDate", "nationality", "idDocumentNo", "address", "emergencyContact", "health", "healthInfo",
@@ -4868,8 +4875,14 @@ func (a *app) handlePublicTournamentRoutes(w http.ResponseWriter, r *http.Reques
 		}
 		if rawMembers, ok := player["members"].([]any); ok {
 			safeMembers := make([]any, 0, len(rawMembers))
-			for _, rawMember := range rawMembers {
+			for index, rawMember := range rawMembers {
 				member, _ := rawMember.(map[string]any)
+				if index < 2 {
+					field := []string{"photoUrl", "partnerPhotoUrl"}[index]
+					if photo := stringValue(member["photoUrl"], ""); photo != "" {
+						player[field] = photo
+					}
+				}
 				safeMembers = append(safeMembers, map[string]any{
 					"role": member["role"], "firstName": member["firstName"], "lastName": member["lastName"], "nickname": member["nickname"], "photoUrl": member["photoUrl"],
 				})
@@ -4879,6 +4892,12 @@ func (a *app) handlePublicTournamentRoutes(w http.ResponseWriter, r *http.Reques
 		player["id"] = id
 		player["canWithdraw"] = canWithdraw
 		player["withdrawBlockedReason"] = withdrawBlockedReason
+		editBlockedReason := publicPlayerEditBlocked(withdrawnAt.Valid, published)
+		if editBlockedReason == "" && publishedErr != nil {
+			editBlockedReason = "ตรวจสอบสถานะสายการแข่งขันไม่สำเร็จ กรุณาลองใหม่"
+		}
+		player["canEdit"] = editBlockedReason == ""
+		player["editBlockedReason"] = editBlockedReason
 		playerTournament := publicTournament
 		playerTournament["id"] = tid
 		divisionID := stringValue(player["divisionId"], "")

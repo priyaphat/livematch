@@ -25,6 +25,7 @@ import { PlacementAwareKnockoutBrackets } from '../common/KnockoutBracketCanvas'
 import { EmptyStateCard, QRCodeMatrix, StatusIndicator, TeamLogoBadge, buildTeamLogoMap } from '../common/UIPrimitives';
 import { formatThaiDateTime } from '../../utils/registration';
 import { TOURNAMENT_IMAGE_UPLOAD_HELP } from '../../utils/imageUpload';
+import { PublicPlayerEditForm, useVerifiedPlayerImage, type EditCredentials } from './PublicPlayerEditForm';
 
 interface PublicPlayerStatusPayload {
   tournament: {
@@ -78,6 +79,8 @@ interface PublicPlayerStatusPayload {
     withdrawn: boolean;
     canWithdraw?: boolean;
     withdrawBlockedReason?: string;
+    canEdit?: boolean;
+    editBlockedReason?: string;
     divisionChange?: {
       fromDivisionId: string;
       fromDivisionName: string;
@@ -115,9 +118,14 @@ export const PublicPlayerStatusPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [errMsg, setErrMsg] = useState('');
   const [data, setData] = useState<PublicPlayerStatusPayload | null>(null);
+  const [verified, setVerified] = useState<EditCredentials | null>(null);
+  const [showEdit, setShowEdit] = useState(false);
+  const logo = useVerifiedPlayerImage(verified, 'teamLogo', data?.player.teamLogoUrl?.startsWith('/api/'));
+  const primaryPhoto = useVerifiedPlayerImage(verified, 'playerPhoto', data?.player.photoUrl?.startsWith('/api/'));
+  const partnerPhoto = useVerifiedPlayerImage(verified, 'partnerPhoto', data?.player.partnerPhotoUrl?.startsWith('/api/'));
 
   const performLookup = useCallback(
-    async (codeToSearch: string) => {
+    async (codeToSearch: string, verification = verificationInput) => {
       const clean = codeToSearch.trim();
       if (!clean) {
         setErrMsg('กรุณากรอกรหัสตรวจสอบ หรือเลขที่สมัคร (เช่น PHR-2601)');
@@ -129,11 +137,12 @@ export const PublicPlayerStatusPage: React.FC = () => {
         const params = new URLSearchParams();
         if (selectedTournamentId) params.set('tournamentId', selectedTournamentId);
         params.set('code', clean);
-        params.set('verification', verificationInput.trim());
+        params.set('verification', verification.trim());
         const res = await apiFetch<PublicPlayerStatusPayload>(
           `/api/public/player-status?${params.toString()}`
         );
         setData(res);
+        setVerified({ code: res.player.registrationCode || clean, verification: verification.trim() });
         // Keep verification credentials in memory only for actions such as a
         // slip re-upload. Once verified, do not leave either code visible in
         // the form or exposed in browser history/address-bar query params.
@@ -151,6 +160,8 @@ export const PublicPlayerStatusPage: React.FC = () => {
         );
       } catch (err) {
         setData(null);
+        setVerified(null);
+        setShowEdit(false);
         setErrMsg(err instanceof Error ? err.message : 'ไม่พบข้อมูลตามรหัสนี้');
       } finally {
         setLoading(false);
@@ -302,6 +313,8 @@ export const PublicPlayerStatusPage: React.FC = () => {
               type="button"
               onClick={() => {
                 setData(null);
+                setVerified(null);
+                setShowEdit(false);
                 setCodeInput('');
                 setVerificationInput('');
                 setErrMsg('');
@@ -323,6 +336,13 @@ export const PublicPlayerStatusPage: React.FC = () => {
 
         {data && (
           <>
+            {verified && showEdit && (
+              <PublicPlayerEditForm credentials={verified} onClose={() => setShowEdit(false)} onSaved={async () => {
+                setShowEdit(false);
+                notify('success', 'บันทึกข้อมูลการสมัครแล้ว');
+                await performLookup(verified.code, verified.verification);
+              }} />
+            )}
             {data.player.divisionChange && (
               <div className="rounded-2xl border border-[#F2C94C] bg-[#FFF8E7] p-4 text-sm text-[#6B4A00] dark:border-[#8A6500] dark:bg-[#2B210E] dark:text-[#F8D37B]">
                 <div className="flex items-start gap-3">
@@ -346,7 +366,7 @@ export const PublicPlayerStatusPage: React.FC = () => {
                   <div className="flex items-center gap-3 min-w-0">
                     <TeamLogoBadge
                       teamName={data.player.teamName}
-                      logoUrl={data.player.teamLogoUrl}
+                      logoUrl={logo || (data.player.teamLogoUrl?.startsWith('/api/') ? undefined : data.player.teamLogoUrl)}
                       size="lg"
                     />
                     <div className="min-w-0">
@@ -362,6 +382,11 @@ export const PublicPlayerStatusPage: React.FC = () => {
                     </div>
                   </div>
 
+                  {data.player.canEdit && verified && (
+                    <button type="button" aria-haspopup="dialog" onClick={() => setShowEdit(true)} className="min-h-10 rounded-lg border border-[#156143] px-3 text-sm font-semibold text-[#156143] dark:text-[#4ADE80]">
+                      แก้ไขข้อมูลการสมัคร
+                    </button>
+                  )}
                   {data.player.groupName && (
                     <span className="px-2.5 py-1 rounded-lg bg-[#EFF6FF] dark:bg-[#162742] text-[#1D4ED8] dark:text-[#93C5FD] text-xs font-bold">
                       {data.player.groupName}
@@ -369,13 +394,14 @@ export const PublicPlayerStatusPage: React.FC = () => {
                     </span>
                   )}
                 </div>
+                {data.player.editBlockedReason && <p className="text-xs text-[#667085] dark:text-[#9AA8BC]">{data.player.editBlockedReason}</p>}
 
                 {/* Players & Video */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#E2DFD5] dark:border-[#25354C] text-xs">
                   <div className="flex items-center gap-2.5 p-2.5 rounded-xl bg-[#F7F6F2] dark:bg-[#0B121C]">
-                    {data.player.photoUrl && (
+                    {(primaryPhoto || (data.player.photoUrl && !data.player.photoUrl.startsWith('/api/'))) && (
                       <img
-                        src={data.player.photoUrl}
+                        src={primaryPhoto || data.player.photoUrl}
                         alt={data.player.firstName}
                         className="w-10 h-10 rounded-lg object-cover shrink-0"
                       />
@@ -391,9 +417,9 @@ export const PublicPlayerStatusPage: React.FC = () => {
 
                   {data.player.format === 'doubles' && (
                     <div className="flex items-center gap-2.5 p-2.5 rounded-xl bg-[#F7F6F2] dark:bg-[#0B121C]">
-                      {data.player.partnerPhotoUrl && (
+                      {(partnerPhoto || (data.player.partnerPhotoUrl && !data.player.partnerPhotoUrl.startsWith('/api/'))) && (
                         <img
-                          src={data.player.partnerPhotoUrl}
+                          src={partnerPhoto || data.player.partnerPhotoUrl}
                           alt={data.player.partnerName || 'Partner'}
                           className="w-10 h-10 rounded-lg object-cover shrink-0"
                         />
@@ -406,7 +432,7 @@ export const PublicPlayerStatusPage: React.FC = () => {
                   )}
                 </div>
 
-                {data.player.skillVideoUrl && (
+                {data.player.skillVideoUrl?.trim() ? (
                   <div className="p-3 rounded-xl bg-[#F7F6F2] dark:bg-[#0B121C] border border-[#E2DFD5] dark:border-[#25354C] flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2 min-w-0">
                       <Video className="w-4 h-4 text-[#156143] dark:text-[#4ADE80] shrink-0" />
@@ -422,6 +448,11 @@ export const PublicPlayerStatusPage: React.FC = () => {
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                   </div>
+                ) : (
+                  <p className="text-xs font-semibold text-red-700 dark:text-red-300">
+                    ขาดลิงก์คลิปประเมินมือ
+                    {data.player.canEdit && data.player.documentStatus !== 'approved' && ' เพิ่มได้จากปุ่มแก้ไขข้อมูลการสมัคร'}
+                  </p>
                 )}
               </div>
 

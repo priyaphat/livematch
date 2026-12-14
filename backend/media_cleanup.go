@@ -26,8 +26,7 @@ type mediaReader interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
-func loadMediaReferences(ctx context.Context, db mediaReader) (mediaReferences, error) {
-	refs := mediaReferences{booking: map[string]bool{}, ids: map[string]bool{}}
+func mediaReferenceQueries() []string {
 	// Include archived and withdrawn rows and saved snapshots with no status filter.
 	sources := []string{
 		"select slip_file_key from booking_payments where slip_file_key<>''",
@@ -47,7 +46,12 @@ func loadMediaReferences(ctx context.Context, db mediaReader) (mediaReferences, 
 		}
 		sources = append(sources, fmt.Sprintf("select %s::text from %s where %s::text ~ '(mf-|tfile-)'", column, source.table, column))
 	}
-	for i, query := range sources {
+	return sources
+}
+
+func loadMediaReferences(ctx context.Context, db mediaReader) (mediaReferences, error) {
+	refs := mediaReferences{booking: map[string]bool{}, ids: map[string]bool{}}
+	for i, query := range mediaReferenceQueries() {
 		rows, err := db.QueryContext(ctx, query)
 		if err != nil {
 			return refs, fmt.Errorf("read media references (%d): %w", i, err)
@@ -72,6 +76,15 @@ func loadMediaReferences(ctx context.Context, db mediaReader) (mediaReferences, 
 		}
 	}
 	return refs, nil
+}
+
+func hasManagedMediaReference(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
+	// Booking slip storage keys refer to a different root.
+	query := `select exists(select 1 from (` + strings.Join(mediaReferenceQueries()[1:], " union all ") +
+		`) as refs(value) where strpos(value,$1)>0)`
+	var referenced bool
+	err := tx.QueryRowContext(ctx, query, id).Scan(&referenced)
+	return referenced, err
 }
 
 type mediaCleanupRoot struct{ name, directory string }
