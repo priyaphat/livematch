@@ -3771,15 +3771,13 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 		return
 	}
 	matchID := parts[1]
-	var b struct {
-		EventID, Type   string
-		Payload         map[string]any
-		ExpectedVersion int64  `json:"expectedVersion"`
-		ScoreEpoch      string `json:"scoreEpoch"`
-	}
+	var b tournamentScoreRequest
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&b) != nil || b.EventID == "" {
 		writeJSON(w, 400, map[string]string{"error": "event ไม่ถูกต้อง"})
 		return
+	}
+	if b.Payload == nil {
+		b.Payload = map[string]any{}
 	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
@@ -3831,15 +3829,11 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 			writeJSON(w, 403, map[string]string{"error": "เฉพาะกรรมการที่ได้รับมอบหมายเท่านั้นที่เริ่มแข่งใหม่ได้"})
 			return
 		}
+		if problem := validateTournamentRestart(b, version, matchStatus, matchLocked || state["locked"] == true); problem != nil {
+			writeJSON(w, problem.status, problem.body)
+			return
+		}
 		reason := stringValue(b.Payload["reason"], "")
-		if reason == "" || stringValue(b.Payload["confirmation"], "") != "เริ่มใหม่" || b.ExpectedVersion != version || b.ExpectedVersion <= 0 {
-			writeJSON(w, 400, map[string]string{"error": "กรุณาระบุเหตุผล พิมพ์คำยืนยัน และตรวจสอบคะแนนล่าสุดก่อนเริ่มใหม่"})
-			return
-		}
-		if !canRestartTournamentMatch(matchStatus, matchLocked || state["locked"] == true) {
-			writeJSON(w, 409, map[string]string{"error": "เริ่มใหม่ได้เฉพาะแมตช์ที่เริ่มแข่งแล้วและยังไม่ล็อกผล", "code": "restart_not_allowed"})
-			return
-		}
 		if err = restartTournamentMatchTx(r.Context(), tx, p, tournamentID, matchID, b.EventID, reason, version, state); err != nil || tx.Commit() != nil {
 			writeJSON(w, 500, map[string]string{"error": "เริ่มแข่งใหม่ไม่สำเร็จ"})
 			return
@@ -3847,132 +3841,9 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 		writeJSON(w, 200, map[string]any{"match": state})
 		return
 	}
-	waitingToStart := matchStatus == "scheduled" || matchStatus == "calling"
-	if b.Type == "start_match" && !waitingToStart {
-		writeJSON(w, 409, map[string]string{"error": "คู่นี้เริ่มการแข่งขันแล้ว", "code": "match_already_started"})
+	if problem := validateTournamentScoreEvent(state, b, matchStatus, matchLocked, matchID, version); problem != nil {
+		writeJSON(w, problem.status, problem.body)
 		return
-	}
-	if currentEpoch != "" && waitingToStart && b.Type != "start_match" {
-		writeJSON(w, 409, map[string]string{"error": "กรุณาเริ่มการแข่งขันและตั้งผู้เสิร์ฟก่อนบันทึกคะแนน", "code": "match_not_started"})
-		return
-	}
-	allowedEvents := map[string]bool{
-		"start_match": true, "point_A": true, "point_B": true, "point": true, "undo": true,
-		"end_set": true, "end_match": true, "interval": true, "timeout_A": true, "timeout_B": true,
-		"medical_timeout": true, "card": true, "suspend": true, "resume": true, "change_ends": true,
-		"correction_serve": true, "toggle_server": true, "toggle_server_player": true,
-		"shuttle_add": true, "shuttle_remove": true,
-	}
-	if !allowedEvents[b.Type] {
-		writeJSON(w, 400, map[string]string{"error": "ประเภทเหตุการณ์คะแนนไม่ถูกต้อง", "code": "invalid_score_event"})
-		return
-	}
-	if matchLocked || state["locked"] == true {
-		writeJSON(w, 409, map[string]string{"error": "ผลการแข่งขันถูกล็อกแล้ว", "code": "match_locked"})
-		return
-	}
-	if b.Type == "undo" {
-		index, snapshot := tournamentUndoTarget(state)
-		if snapshot == nil {
-			state["id"], state["version"] = matchID, version
-			writeJSON(w, 409, map[string]any{"error": "ไม่มีข้อมูลแต้มก่อนหน้าในเซตนี้ที่ย้อนกลับได้", "code": "undo_unavailable", "match": state})
-			return
-		}
-		if targetID := stringValue(b.Payload["targetTimelineId"], ""); targetID != "" {
-			timeline, _ := state["timeline"].([]any)
-			target, _ := timeline[index].(map[string]any)
-			if stringValue(target["id"], "") != targetID {
-				state["id"], state["version"] = matchID, version
-				writeJSON(w, 409, map[string]any{"error": "แต้มล่าสุดเปลี่ยนแล้ว กรุณาตรวจสอบคะแนนก่อนย้อนอีกครั้ง", "code": "version_conflict", "match": state})
-				return
-			}
-		}
-	}
-	if (b.Type == "toggle_server" || b.Type == "toggle_server_player" || b.Type == "correction_serve") && tournamentDoublesSetStarted(state) {
-		writeJSON(w, 409, map[string]string{
-			"error": "เซตเริ่มแข่งขันแล้ว ไม่สามารถเปลี่ยนฝ่ายเสิร์ฟหรือตำแหน่งผู้เสิร์ฟ/ผู้รับได้ กรุณา Undo กลับเป็น 0–0 ก่อน",
-			"code":  "set_already_started",
-		})
-		return
-	}
-	if b.Type == "correction_serve" && strings.TrimSpace(stringValue(b.Payload["reason"], "")) == "" {
-		writeJSON(w, 400, map[string]string{"error": "Correction ต้องระบุเหตุผล", "code": "correction_reason_required"})
-		return
-	}
-	if b.Type == "toggle_server_player" {
-		team := strings.ToUpper(stringValue(b.Payload["team"], stringValue(state["servingTeam"], "A")))
-		if team != "B" {
-			team = "A"
-		}
-		if tournamentTeamPlayerCount(state, team) < 2 {
-			writeJSON(w, 409, map[string]string{"error": "ประเภทเดี่ยวมีผู้เล่น 1 คน ไม่สามารถสลับคนเสิร์ฟในทีมได้", "code": "singles_server_swap_not_allowed"})
-			return
-		}
-	}
-	if b.Type == "end_set" {
-		sets, _ := state["sets"].([]any)
-		if len(sets) == 0 {
-			writeJSON(w, 409, map[string]string{"error": "ยังไม่มีคะแนนในเซต", "code": "set_not_finished"})
-			return
-		}
-		current := max(1, min(len(sets), intValueForTournament(state["currentSet"], len(sets))))
-		set, _ := sets[current-1].(map[string]any)
-		if tournamentSetWinner(intValueForTournament(set["scoreA"], 0), intValueForTournament(set["scoreB"], 0), state) == "" {
-			writeJSON(w, 409, map[string]string{"error": "คะแนนยังไม่ครบตามกติกา ไม่สามารถจบเซตได้", "code": "set_not_finished"})
-			return
-		}
-		bestOf := 3
-		if rules, ok := state["scoringRules"].(map[string]any); ok {
-			bestOf = intValueForTournament(rules["bestOfSets"], bestOf)
-		}
-		if bestOf == 2 && current == 2 {
-			winsA, winsB := 0, 0
-			for index, rawSet := range sets {
-				if index > current-1 {
-					break
-				}
-				item, _ := rawSet.(map[string]any)
-				winner := strings.ToUpper(stringValue(item["winner"], ""))
-				if index == current-1 {
-					winner = tournamentSetWinner(intValueForTournament(item["scoreA"], 0), intValueForTournament(item["scoreB"], 0), state)
-				}
-				if winner == "A" {
-					winsA++
-				}
-				if winner == "B" {
-					winsB++
-				}
-			}
-			if winsA == winsB {
-				decision := strings.ToLower(strings.TrimSpace(stringValue(b.Payload["tieDecision"], "")))
-				if decision != "deciding_set" && decision != "draw" {
-					writeJSON(w, 409, map[string]string{"error": "ผลสองเซตเสมอ กรุณาเลือกแข่งเซตตัดสินหรือจบผลเสมอ", "code": "tie_decision_required"})
-					return
-				}
-			}
-		}
-	}
-	if b.Type == "end_match" {
-		status := stringValue(b.Payload["status"], "finished")
-		if status == "finished" {
-			winner := tournamentMatchWinnerFromSets(state)
-			if winner == "" {
-				writeJSON(w, 409, map[string]string{"error": "ยังไม่มีทีมชนะครบตามจำนวนเซต", "code": "match_not_finished"})
-				return
-			}
-			requested := strings.ToLower(stringValue(b.Payload["winner"], winner))
-			if requested == "a" || requested == "b" {
-				requested = strings.ToUpper(requested)
-			}
-			if requested != winner {
-				writeJSON(w, 409, map[string]string{"error": "ผู้ชนะไม่ตรงกับผลคะแนนที่บันทึก", "code": "winner_mismatch"})
-				return
-			}
-			b.Payload["winner"] = winner
-		} else if strings.TrimSpace(stringValue(b.Payload["reason"], stringValue(b.Payload["note"], ""))) == "" {
-			writeJSON(w, 400, map[string]string{"error": "การจบแมตช์แบบพิเศษต้องระบุเหตุผล", "code": "end_reason_required"})
-			return
-		}
 	}
 	payload, _ := json.Marshal(b.Payload)
 	inserted, err := tx.ExecContext(r.Context(), `insert into tournament_match_events(match_id,tournament_id,admin_id,event_id,event_type,payload,actor_type,actor_id) values($1,$2,$3,$4,$5,$6,$7,$8) on conflict(match_id,event_id) do nothing`, matchID, tournamentID, p.AdminID, b.EventID, b.Type, payload, p.Role, p.ActorID)
@@ -3990,15 +3861,7 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 		writeJSON(w, 200, map[string]any{"match": current, "replayed": true})
 		return
 	}
-	applyTournamentScoreEvent(state, b.Type, b.Payload, p.Name)
-	switch b.Type {
-	case "point", "point_A", "point_B", "toggle_server", "toggle_server_player", "correction_serve":
-		if timeline, ok := state["timeline"].([]any); ok && len(timeline) > 0 {
-			if item, ok := timeline[0].(map[string]any); ok {
-				item["id"] = b.EventID
-			}
-		}
-	}
+	recordTournamentScoreEvent(state, b, p.Name)
 	next, _ := json.Marshal(state)
 	_, err = tx.ExecContext(r.Context(), `update tournament_matches set payload=$2,status=$3,locked=$4,started_at=case when $3='live' then coalesce(started_at,now()) else started_at end,ended_at=case when $3 in ('finished','walkover','retired','disqualified') then coalesce(ended_at,now()) else ended_at end,version=version+1,updated_at=now() where id=$1`, matchID, next, stringValue(state["status"], "scheduled"), state["locked"] == true)
 	if err == nil {
@@ -4824,6 +4687,10 @@ func (a *app) tournamentPromptPayForPublic(ctx context.Context, adminID string, 
 
 func (a *app) handlePublicTournamentRoutes(w http.ResponseWriter, r *http.Request) {
 	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/public-tournament/"), "/")
+	if path == "umpire-practice" || strings.HasPrefix(path, "umpire-practice/") {
+		a.handleUmpirePractice(w, r, path)
+		return
+	}
 	token := strings.TrimSpace(r.URL.Query().Get("token"))
 	if token == "" {
 		token = strings.TrimSpace(r.URL.Query().Get("tournament"))

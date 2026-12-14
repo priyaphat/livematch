@@ -21,10 +21,11 @@ import (
 )
 
 type app struct {
-	db            *sql.DB
-	tts           *ttsService
-	monitoring    *apiMonitoring
-	tournamentHub *tournamentRealtimeHub
+	db             *sql.DB
+	tts            *ttsService
+	monitoring     *apiMonitoring
+	tournamentHub  *tournamentRealtimeHub
+	umpirePractice umpirePracticeStore
 }
 
 const defaultAnnouncementTemplate = "บุฟเฟ่ต์สนามที่ {court}\n{pause}\nคุณ{a} คุณ{b} คุณ{c} คุณ{d}"

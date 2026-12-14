@@ -58,6 +58,7 @@ import {
 } from '../../utils/badmintonRules';
 import { buildTeamLogoMap, EmptyStateCard, StatusIndicator, TeamLogoBadge } from '../common/UIPrimitives';
 import { hasResolvedMatchParticipants } from '../../utils/tournamentMatch';
+import { useUmpirePractice } from './useUmpirePractice';
 
 interface UmpireAthleteIdentity {
   name: string;
@@ -193,6 +194,10 @@ export const DirectorPortal: React.FC = () => {
   const [checkingSession, setCheckingSession] = useState(true);
   const [sessionTransientError, setSessionTransientError] = useState(false);
   const [sessionCheckNonce, setSessionCheckNonce] = useState(0);
+  const [showPracticePicker, setShowPracticePicker] = useState(false);
+  const [practiceSets, setPracticeSets] = useState<2 | 3>(3);
+  const [startingPracticeMatch, setStartingPracticeMatch] = useState(false);
+  const practiceStartInFlight = useRef(false);
 
   // Assigned list filters
   const [dateFilter, setDateFilter] = useState(() =>
@@ -258,6 +263,8 @@ export const DirectorPortal: React.FC = () => {
   } | null>(null);
 
   const effectiveOnline = isOnline && !simOffline;
+  const practice = useUmpirePractice(effectiveOnline, notify);
+  const practiceMatch = practice.data?.match;
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -344,6 +351,7 @@ export const DirectorPortal: React.FC = () => {
 
   // Auto-flush offline queue when back online
   useEffect(() => {
+    if (!authedUmpire || showPracticePicker || practiceMatch) return;
     if (!effectiveOnline) {
       setSyncStatus('offline');
       return;
@@ -364,10 +372,11 @@ export const DirectorPortal: React.FC = () => {
     } else {
       setSyncStatus('online');
     }
-  }, [effectiveOnline, refreshState, notify]);
+  }, [authedUmpire, effectiveOnline, refreshState, notify, showPracticePicker, practiceMatch]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (practice.starting || practiceMatch) return;
     setLoginError('');
     setLoginLoading(true);
     try {
@@ -424,22 +433,27 @@ export const DirectorPortal: React.FC = () => {
     });
   }, [authedUmpire, state.matches, state.tournaments, statusFilter, dateFilter]);
 
-  const activeMatch = useMemo(
+  const assignedActiveMatch = useMemo(
     () => state.matches.find((m) => m.id === activeMatchId && hasResolvedMatchParticipants(m)) || null,
     [state.matches, activeMatchId]
   );
+  const activeMatch = practiceMatch || assignedActiveMatch;
 
   useEffect(() => {
-    if (!activeMatch?.scoreEpoch || !['scheduled', 'calling'].includes(activeMatch.status)) return;
+    if (practiceMatch || !activeMatch?.scoreEpoch || !['scheduled', 'calling'].includes(activeMatch.status)) return;
     setActiveMatchId(null);
     setRestart(null);
     setShowToolsSheet(false);
     setStatusFilter('upcoming');
     localStorage.removeItem('lm_director_active_match');
-  }, [activeMatch?.id, activeMatch?.scoreEpoch, activeMatch?.status]);
+  }, [activeMatch?.id, activeMatch?.scoreEpoch, activeMatch?.status, practiceMatch]);
 
   const showCodeFor = (match: MatchRecord) =>
-    showTournamentMatchCode(state.tournaments.find((item) => item.id === match.tournamentId));
+    match.id === practiceMatch?.id || showTournamentMatchCode(state.tournaments.find((item) => item.id === match.tournamentId));
+
+  const scoringRulesFor = (match: MatchRecord) => match.id === practiceMatch?.id
+    ? practice.data?.scoringRules
+    : state.tournaments.find((item) => item.id === match.tournamentId)?.scoringRules;
 
   // Send score/match event with double-tap guard + optimistic UI + offline fallback
   const dispatchMatchEvent = async (
@@ -459,9 +473,9 @@ export const DirectorPortal: React.FC = () => {
     const eventId = `ev-${now}-${Math.random().toString(36).slice(2, 6)}`;
     const actorName = authedUmpire
       ? `${authedUmpire.firstName} ${authedUmpire.lastName}`
-      : 'Umpire';
+      : practiceMatch ? 'กรรมการฝึก' : 'Umpire';
     const timeStr = new Date().toTimeString().slice(0, 8);
-    const tourney = state.tournaments.find((t) => t.id === match.tournamentId);
+    const scoringRules = scoringRulesFor(match);
 
     const optimistic = structuredClone(match);
     if (optimistic.sets.length === 0) {
@@ -561,7 +575,7 @@ export const DirectorPortal: React.FC = () => {
       const setWinner = getSetWinnerByRules(
         activeSet.scoreA,
         activeSet.scoreB,
-        tourney?.scoringRules
+        scoringRules
       );
       if (!setWinner) {
         notify(
@@ -571,7 +585,7 @@ export const DirectorPortal: React.FC = () => {
         return false;
       }
       activeSet.winner = setWinner;
-      const bestOfSets = tourney?.scoringRules.bestOfSets || 3;
+      const bestOfSets = scoringRules?.bestOfSets || 3;
       const optWinsA = optimistic.sets.filter((s) => s.winner === 'A').length;
       const optWinsB = optimistic.sets.filter((s) => s.winner === 'B').length;
       const completedSetCount = optimistic.sets.filter((s) => Boolean(s.winner)).length;
@@ -602,6 +616,26 @@ export const DirectorPortal: React.FC = () => {
           [String(optimistic.currentSet)]: { A: false, B: false },
         };
       }
+    }
+
+    if (match.id === practiceMatch?.id) {
+      if (type === 'end_set' && payload?.tieDecision === 'draw') {
+        optimistic.status = 'finished';
+        optimistic.winner = 'draw';
+        optimistic.locked = true;
+      } else if (type === 'end_set' && optimistic.currentSet === match.currentSet) {
+        optimistic.status = 'awaiting_confirmation';
+      } else if (type === 'end_match') {
+        optimistic.status = (payload?.status as MatchRecord['status']) || 'finished';
+        optimistic.winner = payload?.winner as MatchRecord['winner'];
+        optimistic.locked = true;
+      } else if (type === 'suspend' || type === 'resume') {
+        optimistic.status = type === 'suspend' ? 'suspended' : 'live';
+      }
+      return practice.submit({
+        matchId: match.id, eventId, type: apiType, payload: apiPayload,
+        createdAt: new Date().toISOString(), expectedVersion: match.version, scoreEpoch: match.scoreEpoch,
+      }, optimistic);
     }
 
     applyOptimisticMatch(optimistic);
@@ -662,6 +696,17 @@ export const DirectorPortal: React.FC = () => {
     setRestarting(true);
     const { match } = restart;
     try {
+      if (match.id === practiceMatch?.id) {
+        if (await practice.submit({
+          matchId: match.id, eventId: crypto.randomUUID(), type: 'restart_match',
+          createdAt: new Date().toISOString(), expectedVersion: match.version, scoreEpoch: match.scoreEpoch,
+          payload: { reason: restartReason.trim(), confirmation: restartPhrase.trim() },
+        })) {
+          setRestart(null);
+          notify('success', 'แมตช์ฝึกกลับไปรอเริ่มที่เซต 1 แล้ว');
+        }
+        return;
+      }
       const response = await apiFetch<{ match: MatchRecord }>(`/api/director/matches/${match.id}/event`, {
         method: 'POST',
         body: JSON.stringify({
@@ -754,7 +799,7 @@ export const DirectorPortal: React.FC = () => {
     );
   }
 
-  if (!authedUmpire) {
+  if (!authedUmpire && !practiceMatch) {
     return (
       <div className="min-h-[100dvh] flex flex-col bg-[#F7F6F2] dark:bg-[#0B121C] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
         {/* Native Mobile App Header */}
@@ -836,12 +881,50 @@ export const DirectorPortal: React.FC = () => {
 
               <button
                 type="submit"
-                disabled={loginLoading || codeInput.replace(/\D/g, '').length < 12}
+                disabled={practice.starting || loginLoading || codeInput.replace(/\D/g, '').length < 12}
                 className="w-full min-h-[54px] rounded-xl bg-[#156143] hover:bg-[#104D35] active:scale-[0.99] text-white text-base font-bold disabled:opacity-45 transition-transform shadow-sm"
               >
                 {loginLoading ? 'กำลังตรวจสอบสิทธิ์...' : 'ยืนยันรหัสเข้าสู่ระบบ'}
               </button>
             </form>
+
+            <button
+              type="button"
+              disabled={loginLoading || practice.starting}
+              onClick={() => setShowPracticePicker((value) => !value)}
+              aria-expanded={showPracticePicker}
+              aria-controls="umpire-practice-picker"
+              className="w-full min-h-11 rounded-xl border border-[#E2DFD5] dark:border-[#25354C] hover:bg-[#EFECE4] dark:hover:bg-[#1B293D] text-sm font-bold"
+            >
+              ทดลองตัดสิน
+            </button>
+            {showPracticePicker && (
+              <section id="umpire-practice-picker" className="space-y-3" aria-label="โหมดฝึก">
+                <label className="flex items-center justify-between gap-2 text-sm font-semibold">
+                  จำนวนเซต
+                  <select
+                    value={practiceSets}
+                    disabled={practice.starting}
+                    onChange={(event) => setPracticeSets(event.target.value === '2' ? 2 : 3)}
+                    className="min-h-10 rounded-lg border border-[#E2DFD5] bg-white px-2 dark:border-[#25354C] dark:bg-[#0B121C]"
+                  >
+                    <option value={3}>ชนะ 2 ใน 3 เซต</option>
+                    <option value={2}>2 เซต (ฝึกกรณีเสมอ 1–1)</option>
+                  </select>
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {(['singles', 'doubles'] as const).map((format) => (
+                    <button key={format} type="button" disabled={practice.starting}
+                      onClick={() => { setSimOffline(false); void practice.start(format, practiceSets); }}
+                      className="min-h-11 rounded-xl bg-[#156143] px-2 text-sm font-bold text-white disabled:opacity-50">
+                      {format === 'singles' ? 'ฝึกประเภทเดี่ยว' : 'ฝึกประเภทคู่'}
+                    </button>
+                  ))}
+                </div>
+                {practice.starting && <p role="status" className="text-xs">กำลังเปิดแมตช์ฝึก…</p>}
+                {practice.error && <p role="alert" className="text-xs text-[#B91C1C] dark:text-[#F87171]">{practice.error}</p>}
+              </section>
+            )}
 
             {import.meta.env.VITE_SHOW_DEMO_CREDENTIALS === 'true' && (
             <div className="pt-4 border-t border-[#E2DFD5] dark:border-[#25354C] space-y-2.5">
@@ -876,6 +959,10 @@ export const DirectorPortal: React.FC = () => {
   // VIEW 2: FULLSCREEN MOBILE-APP LIVE SCORING VIEW (100dvh, Thumb-First)
   // =====================================================================
   if (activeMatch) {
+    const inPractice = activeMatch.id === practiceMatch?.id;
+    const practiceNeedsStart = inPractice && activeMatch.status === 'scheduled';
+    const displayedPending = inPractice ? practice.pending : pendingCount;
+    const displayedSync = inPractice ? practice.syncing ? 'syncing' : effectiveOnline && !practice.pending ? 'online' : 'offline' : syncStatus;
     const activeSet = activeMatch.sets[activeMatch.currentSet - 1] || {
       setNumber: activeMatch.currentSet || 1,
       scoreA: 0,
@@ -888,20 +975,22 @@ export const DirectorPortal: React.FC = () => {
       tourney?.courts.find((c) => c.id === activeMatch.courtId)?.name ||
       activeMatch.courtId ||
       'ไม่ระบุสนาม';
-    const divName = tourney?.divisions.find((d) => d.id === activeMatch.divisionId)?.nameTh || '';
-    const bestOfSets = tourney?.scoringRules.bestOfSets || 3;
+    const divName = inPractice ? (activeMatch.format === 'singles' ? 'ประเภทเดี่ยว' : 'ประเภทคู่')
+      : tourney?.divisions.find((d) => d.id === activeMatch.divisionId)?.nameTh || '';
+    const scoringRules = scoringRulesFor(activeMatch);
+    const bestOfSets = scoringRules?.bestOfSets || 3;
     const effectiveSetLimit = Math.max(bestOfSets, activeMatch.sets.length);
     const completedSets = activeMatch.sets.filter((set) => Boolean(set.winner));
     const normalOutcome: 'A' | 'B' | 'draw' | '' =
-      getMatchOutcomeByRules(activeMatch.sets, tourney?.scoringRules, activeMatch.stage) || '';
+      getMatchOutcomeByRules(activeMatch.sets, scoringRules, activeMatch.stage) || '';
     const canFinishNormally = normalOutcome !== '';
-    const intervalAt = tourney?.scoringRules.intervalAt || 11;
+    const intervalAt = scoringRules?.intervalAt || 11;
 
     const courtState = getActiveCourtState(activeMatch);
     const suggestedSetWinner = getSetWinnerByRules(
       activeSet.scoreA,
       activeSet.scoreB,
-      tourney?.scoringRules
+      scoringRules
     );
     const servingPlayers = getEffectiveTeamPlayers(activeMatch, courtState.servingTeam);
     const doublesServeSetupOpen = canConfigureDoublesServe(activeMatch);
@@ -1231,10 +1320,19 @@ export const DirectorPortal: React.FC = () => {
             type="button"
             onClick={() =>
               setPendingActionConfirm({
-                title: 'กลับไปหน้ารายการคู่แข่งขัน?',
-                description: 'ข้อมูลคะแนนปัจจุบันจะถูกบันทึกไว้ สามารถกลับเข้ามาตัดสินต่อได้ตลอดเวลา',
-                confirmLabel: 'กลับรายการคู่',
+                title: inPractice ? 'ออกจากแมตช์ฝึก?' : 'กลับไปหน้ารายการคู่แข่งขัน?',
+                description: inPractice ? 'เมื่อออกแล้วสามารถเลือกประเภทเพื่อเริ่มแมตช์ฝึกใหม่ได้' : 'ข้อมูลคะแนนปัจจุบันจะถูกบันทึกไว้ สามารถกลับเข้ามาตัดสินต่อได้ตลอดเวลา',
+                confirmLabel: inPractice ? 'ออกจากแมตช์ฝึก' : 'กลับรายการคู่',
                 onConfirm: () => {
+                  if (inPractice) {
+                    practice.leave();
+                    setSimOffline(false);
+                    setUmpireNote('');
+                    setCardTeam('A');
+                    setCardType('yellow');
+                    setCardReason('ถ่วงเวลาการแข่งขัน');
+                    return;
+                  }
                   setActiveMatchId(null);
                   localStorage.removeItem('lm_director_active_match');
                 },
@@ -1243,7 +1341,7 @@ export const DirectorPortal: React.FC = () => {
             className="min-h-[38px] px-2 sm:px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span className="hidden xs:inline sm:inline">รายการคู่</span>
+            <span className={inPractice ? '' : 'hidden xs:inline sm:inline'}>{inPractice ? 'กลับ' : 'รายการคู่'}</span>
           </button>
 
           <div className="min-w-0 text-center flex-1">
@@ -1251,6 +1349,7 @@ export const DirectorPortal: React.FC = () => {
               {courtName} · {tournamentMatchLabel(activeMatch, showCodeFor(activeMatch))}
             </div>
             <div className="text-[10px] text-white/75 truncate">
+              {inPractice && <span className="mr-1 rounded bg-[#FACC15] px-1.5 font-bold text-[#142642]">โหมดฝึก</span>}
               เซต {activeMatch.currentSet}/{effectiveSetLimit} · {divName}
             </div>
           </div>
@@ -1271,22 +1370,22 @@ export const DirectorPortal: React.FC = () => {
               }
               title="สลับโหมด Online / ทดสอบ Offline"
               className={`min-h-[38px] px-2 sm:px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
-                syncStatus === 'online'
+                displayedSync === 'online'
                   ? 'bg-[#156143] text-white'
-                  : syncStatus === 'syncing'
+                  : displayedSync === 'syncing'
                   ? 'bg-[#2563EB] text-white'
                   : 'bg-[#EAB308] text-[#142642]'
               }`}
             >
               {effectiveOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
               <span className="hidden sm:inline">
-                {syncStatus === 'online'
+                {displayedSync === 'online'
                   ? 'Online'
-                  : syncStatus === 'syncing'
+                  : displayedSync === 'syncing'
                   ? 'Sync...'
-                  : `ค้าง ${pendingCount}`}
+                  : `ค้าง ${displayedPending}`}
               </span>
-              {!effectiveOnline && pendingCount > 0 && <span className="sm:hidden">{pendingCount}</span>}
+              {displayedPending > 0 && <span className="sm:hidden">{displayedPending}</span>}
             </button>
 
             <button
@@ -1345,13 +1444,33 @@ export const DirectorPortal: React.FC = () => {
         </div>
 
         {/* Main Split Court Scoreboard (Always horizontal Left vs Right side-by-side) */}
-        <main className="mx-auto grid min-h-0 w-full max-w-[1600px] flex-1 grid-cols-2 gap-1.5 p-1.5 sm:gap-2.5 sm:p-2.5 lg:gap-5 lg:p-4 xl:px-6">
+        <main inert={practiceNeedsStart} className="mx-auto grid min-h-0 w-full max-w-[1600px] flex-1 grid-cols-2 gap-1.5 p-1.5 sm:gap-2.5 sm:p-2.5 lg:gap-5 lg:p-4 xl:px-6">
           {renderCourtPanel(leftSide, 'ซ้าย')}
           {renderCourtPanel(rightSide, 'ขวา')}
         </main>
 
         {/* Ergonomic Bottom Thumb Dock (Horizontal single-row controls on landscape sm+, ALL non-point buttons require confirmation) */}
-        <footer className="sticky bottom-0 z-20 sm:static bg-white dark:bg-[#131E2E] border-t border-[#E2DFD5] dark:border-[#25354C] px-2 sm:px-3 lg:px-4 py-1.5 sm:py-2 space-y-1.5 shrink-0">
+        {practiceNeedsStart && (
+          <div className="sticky bottom-0 z-20 shrink-0 border-t border-[#E2DFD5] bg-white p-3 dark:border-[#25354C] dark:bg-[#131E2E]">
+            <button type="button" disabled={startingPracticeMatch}
+              onClick={async () => {
+                if (practiceStartInFlight.current) return;
+                practiceStartInFlight.current = true;
+                setStartingPracticeMatch(true);
+                try {
+                  await startAssignedMatch(activeMatch);
+                } finally {
+                  practiceStartInFlight.current = false;
+                  setStartingPracticeMatch(false);
+                }
+              }}
+              className="mx-auto flex min-h-11 w-full max-w-sm items-center justify-center gap-2 rounded-xl bg-[#156143] font-bold text-white disabled:opacity-50">
+              <Play className="h-4 w-4" />
+              {startingPracticeMatch ? 'กำลังเริ่มแข่ง…' : 'เริ่มแข่ง'}
+            </button>
+          </div>
+        )}
+        {!practiceNeedsStart && <footer className="sticky bottom-0 z-20 sm:static bg-white dark:bg-[#131E2E] border-t border-[#E2DFD5] dark:border-[#25354C] px-2 sm:px-3 lg:px-4 py-1.5 sm:py-2 space-y-1.5 shrink-0">
           <div className="mx-auto max-w-[1600px] space-y-1.5">
             {/* Row 1: All Court, Serve, Interval, Card & Extra Tools (4+3 on portrait, 7-across single horizontal row on landscape sm+) */}
             <div className={`grid grid-cols-12 gap-1 sm:gap-1.5 ${activeMatch.format === 'singles' ? 'sm:grid-cols-6' : 'sm:grid-cols-7'}`}>
@@ -1494,7 +1613,7 @@ export const DirectorPortal: React.FC = () => {
               </div>
             )}
           </div>
-        </footer>
+        </footer>}
 
         {/* Bottom Sheet Drawer: Timeouts, Medical, Suspend & Point-by-Point Timeline */}
         {showToolsSheet && (
@@ -1548,7 +1667,7 @@ export const DirectorPortal: React.FC = () => {
                 </div>
               </div>
 
-              {!activeMatch.locked && authedUmpire?.id === activeMatch.umpireId &&
+              {!activeMatch.locked && (inPractice || authedUmpire?.id === activeMatch.umpireId) &&
                 ['live', 'interval', 'suspended', 'awaiting_confirmation'].includes(activeMatch.status) && (
                 <button type="button" disabled={!effectiveOnline} onClick={() => {
                   setRestart({ match: activeMatch, step: 1 });
@@ -1813,8 +1932,8 @@ export const DirectorPortal: React.FC = () => {
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>
                       คะแนน {activeSet.scoreA}–{activeSet.scoreB} ยังไม่ครบเงื่อนไขจบเซต
-                      ตามกติกา {tourney?.scoringRules.pointsPerSet || 21} แต้ม
-                      {tourney?.scoringRules.winByTwo ? ' และต้องชนะห่าง 2 แต้ม' : ''}
+                      ตามกติกา {scoringRules?.pointsPerSet || 21} แต้ม
+                      {scoringRules?.winByTwo ? ' และต้องชนะห่าง 2 แต้ม' : ''}
                     </span>
                   </div>
                 ) : (
@@ -2098,6 +2217,7 @@ export const DirectorPortal: React.FC = () => {
   // =====================================================================
   // VIEW 3: POST-AUTH ASSIGNED MATCHES LOBBY (Mobile App Shell)
   // =====================================================================
+  if (!authedUmpire) return null;
   return (
     <div className="min-h-[100dvh] flex flex-col bg-[#F7F6F2] dark:bg-[#0B121C] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       {/* App Header */}
