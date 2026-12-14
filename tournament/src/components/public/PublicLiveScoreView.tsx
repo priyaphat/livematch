@@ -1,5 +1,5 @@
 import { showTournamentMatchCode, tournamentMatchLabel, tournamentTeamLabel } from '../../utils/tournamentMatchDisplay';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BookOpen,
@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { PWAInstallButton } from '../../hooks/usePWAInstall';
-import { apiFetch } from '../../services/api';
+import { ApiError, apiFetch } from '../../services/api';
 import { MatchRecord, Tournament } from '../../types/tournament';
 import { PlacementAwareKnockoutBrackets } from '../common/KnockoutBracketCanvas';
 import {
@@ -125,8 +125,6 @@ const isPublicCompletedMatch = (match: MatchRecord) =>
 
 export const PublicLiveScoreView: React.FC = () => {
   const {
-    state,
-    selectedTournamentId,
     publicInitialTab,
     setPublicInitialTab,
     publicFocusMatchId,
@@ -137,6 +135,8 @@ export const PublicLiveScoreView: React.FC = () => {
   const [tab, setTab] = useState<PublicScoreTab>(publicInitialTab);
   const [focusMatchId, setFocusMatchId] = useState<string | null>(publicFocusMatchId);
   const [publicData, setPublicData] = useState<PublicStateResponse | null>(null);
+  const [publicLoadError, setPublicLoadError] = useState('');
+  const [publicLoadAttempt, setPublicLoadAttempt] = useState(0);
   const [publicStreamStart, setPublicStreamStart] = useState<{ token: string; cursor: number } | null>(null);
   const [publicSseConnected, setPublicSseConnected] = useState(false);
   const [showTabPwaModal, setShowTabPwaModal] = useState(false);
@@ -146,6 +146,7 @@ export const PublicLiveScoreView: React.FC = () => {
   const [filterDiv, setFilterDiv] = useState('all');
   const [rosterPage, setRosterPage] = useState(1);
   const [rosterPageSize, setRosterPageSize] = useState(10);
+  const rosterTableRef = useRef<HTMLDivElement>(null);
   const [bracketDivisionId, setBracketDivisionId] = useState(() =>
     typeof window !== 'undefined'
       ? new URLSearchParams(window.location.search).get('division') || ''
@@ -177,16 +178,32 @@ export const PublicLiveScoreView: React.FC = () => {
 
   // Initial scrubbed bootstrap; subsequent score changes arrive as small SSE deltas.
   useEffect(() => {
-    let cancelled = false;
-    apiFetch<PublicStateResponse>('/api/public/bootstrap')
+    setPublicLoadError('');
+    if (!publicToken) {
+      setPublicLoadError('ลิงก์นี้ไม่มีรหัสรายการแข่งขัน');
+      return;
+    }
+    const controller = new AbortController();
+    apiFetch<PublicStateResponse>('/api/public/bootstrap', { signal: controller.signal })
       .then((res) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
+        if (!res.tournaments?.length) {
+          setPublicLoadError('ไม่พบรายการแข่งขันสำหรับลิงก์นี้');
+          return;
+        }
         setPublicData(res);
         setPublicStreamStart({ token: publicToken, cursor: res.streamCursor || 0 });
       })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [publicToken]);
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+          setPublicLoadError(error.message);
+        } else {
+          setPublicLoadError('เชื่อมต่อคะแนนสดไม่สำเร็จ กรุณาลองใหม่');
+        }
+      });
+    return () => controller.abort();
+  }, [publicToken, publicLoadAttempt]);
 
   useEffect(() => {
     if (!publicToken || publicStreamStart?.token !== publicToken) return;
@@ -257,6 +274,11 @@ export const PublicLiveScoreView: React.FC = () => {
 
   useEffect(() => {
     if (!publicToken) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('tab') !== tab) {
+      params.set('tab', tab);
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}?${params}`);
+    }
     let manifest = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
     if (!manifest) {
       manifest = document.createElement('link');
@@ -269,12 +291,10 @@ export const PublicLiveScoreView: React.FC = () => {
     if (appleTitle) appleTitle.content = tabLabelsForManifest(tab);
   }, [publicToken, tab]);
 
-  const tournaments = publicData?.tournaments || state.tournaments;
-  const activeTournament =
-    tournaments.find((t) => t.id === selectedTournamentId) || tournaments[0];
+  const activeTournament = publicData?.tournaments[0];
   const showCode = showTournamentMatchCode(activeTournament);
   const tvAutoRotate = activeTournament?.publicViewConfig?.venueAutoRotate !== false;
-  const venueMatchesById = new Map((publicData?.matches || state.matches).map((match) => [match.id, match]));
+  const venueMatchesById = new Map((publicData?.matches || []).map((match) => [match.id, match]));
   const venueQueue = (publicData?.venueMatchIds || [])
     .map((id) => venueMatchesById.get(id))
     .filter((match): match is MatchRecord => Boolean(match && match.tournamentId === activeTournament?.id &&
@@ -358,25 +378,26 @@ export const PublicLiveScoreView: React.FC = () => {
     setBracketDivisionId(divisionId);
     const params = new URLSearchParams(window.location.search);
     params.set('division', divisionId);
-    window.history.replaceState(null, '', `${window.location.pathname}?${params.toString()}`);
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}?${params.toString()}`);
   };
 
   const allMatches = useMemo(() => {
-    const src = publicData?.matches || state.matches;
+    const src = publicData?.matches || [];
     return src.filter((m) => m.tournamentId === activeTournament?.id);
-  }, [publicData, state.matches, activeTournament?.id]);
+  }, [publicData?.matches, activeTournament?.id]);
 
   const publicTeams = useMemo(() => publicData?.teams || [], [publicData?.teams]);
   const filteredPublicTeams = useMemo(
     () => publicTeams.filter((team) => filterDiv === 'all' || team.divisionId === filterDiv),
     [publicTeams, filterDiv]
   );
-  const rosterLastPage = Math.max(1, Math.ceil(filteredPublicTeams.length / rosterPageSize));
+  const rosterRows = useMemo(() => filteredPublicTeams.flatMap((team) =>
+    team.players.map((player, playerIndex) => ({ team, player, playerIndex }))
+  ), [filteredPublicTeams]);
+  const rosterLastPage = Math.max(1, Math.ceil(rosterRows.length / rosterPageSize));
   const safeRosterPage = Math.min(rosterPage, rosterLastPage);
   const rosterOffset = (safeRosterPage - 1) * rosterPageSize;
-  const visibleRosterTeams = filteredPublicTeams.slice(rosterOffset, rosterOffset + rosterPageSize);
-  const rosterPlayerOffset = filteredPublicTeams.slice(0, rosterOffset)
-    .reduce((total, team) => total + team.players.length, 0);
+  const visibleRosterRows = rosterRows.slice(rosterOffset, rosterOffset + rosterPageSize);
   useEffect(() => {
     setRosterPage((page) => Math.min(page, rosterLastPage));
   }, [rosterLastPage]);
@@ -413,10 +434,7 @@ export const PublicLiveScoreView: React.FC = () => {
     [activeTournament?.registrationAvailability, enabledDivisions, publicTeams]
   );
 
-  const teamLogos = useMemo(() => {
-    const teamSrc = publicToken ? publicTeams : state.players;
-    return buildTeamLogoMap(teamSrc);
-  }, [publicToken, publicTeams, state.players]);
+  const teamLogos = useMemo(() => buildTeamLogoMap(publicTeams), [publicTeams]);
 
   const getTeamLogo = (teamId: string, teamName: string) =>
     teamLogos[teamId] || teamLogos[teamName];
@@ -472,11 +490,11 @@ export const PublicLiveScoreView: React.FC = () => {
 
   if (!activeTournament) {
     return (
-      <div className="max-w-4xl mx-auto p-6">
-        <EmptyStateCard
-          title="ไม่พบรายการแข่งขันสาธารณะที่เปิดแสดง"
-          description="ผู้จัดอาจปิด Public View ชั่วคราว"
-        />
+      <div className="max-w-4xl mx-auto p-6 text-sm" role={publicLoadError ? 'alert' : 'status'}>
+        {publicLoadError || 'กำลังโหลดคะแนนสด...'}
+        {publicLoadError && publicToken && (
+          <button type="button" className="ml-3 underline" onClick={() => setPublicLoadAttempt((attempt) => attempt + 1)}>ลองใหม่</button>
+        )}
       </div>
     );
   }
@@ -540,7 +558,7 @@ export const PublicLiveScoreView: React.FC = () => {
           <h2 className="text-base font-bold">รายชื่อนักกีฬา ({filteredPublicTeams.length} ทีม)</h2>
           <p className={`mt-1 text-xs ${kiosk ? 'text-white/60' : 'text-[#667085] dark:text-[#9AA8BC]'}`}>แสดงตามระดับมือและประเภทที่ลงสมัคร โดยไม่เปิดเผยข้อมูลติดต่อ</p>
         </div>
-        <select value={filterDiv} onChange={(event) => setFilterDiv(event.target.value)} className={`min-h-[42px] rounded-lg border px-3 text-xs font-semibold ${kiosk ? 'border-white/15 bg-[#0D1826] text-white' : 'border-[#E2DFD5] bg-white dark:border-[#25354C] dark:bg-[#131E2E]'}`}>
+        <select aria-label="กรองระดับมือ" value={filterDiv} onChange={(event) => setFilterDiv(event.target.value)} className={`min-h-[42px] rounded-lg border px-3 text-xs font-semibold ${kiosk ? 'border-white/15 bg-[#0D1826] text-white' : 'border-[#E2DFD5] bg-white dark:border-[#25354C] dark:bg-[#131E2E]'}`}>
           <option value="all">ทุกระดับมือ</option>
           {enabledDivisions.map((division) => <option key={division.id} value={division.id}>{division.nameTh}</option>)}
         </select>
@@ -580,7 +598,17 @@ export const PublicLiveScoreView: React.FC = () => {
           </tbody>
         </table>
       </div>
-      {filteredPublicTeams.length === 0 ? (
+      {rosterRows.length > 0 && <div ref={rosterTableRef} className="scroll-mt-4">
+        <PaginationBar
+          page={safeRosterPage}
+          pageSize={rosterPageSize}
+          totalItems={rosterRows.length}
+          itemLabel="คน"
+          onPageChange={setRosterPage}
+          onPageSizeChange={setRosterPageSize}
+        />
+      </div>}
+      {rosterRows.length === 0 ? (
         <EmptyStateCard title="ยังไม่มีรายชื่อนักกีฬาในระดับนี้" description="รายชื่อจะแสดงหลังผู้จัดอนุมัติใบสมัคร" />
       ) : (
         <div className={`overflow-x-auto rounded-xl border ${kiosk ? 'border-white/10 bg-[#0D1826]/90' : 'border-[#E2DFD5] bg-white dark:border-[#25354C] dark:bg-[#131E2E]'}`}>
@@ -600,14 +628,12 @@ export const PublicLiveScoreView: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-current/10">
-              {visibleRosterTeams.flatMap((team) => {
+              {visibleRosterRows.map(({ team, player, playerIndex }, rowIndex) => {
                 const division = activeTournament.divisions.find((item) => item.id === team.divisionId);
-                return team.players.map((player, playerIndex) => ({ team, player, playerIndex, division }));
-              }).map(({ team, player, playerIndex, division }, rowIndex) => {
                 const athleteName = `${player.firstName} ${player.lastName}`.trim();
                 return (
                   <tr key={`${team.id}-${playerIndex}`} className={kiosk ? 'hover:bg-white/5' : 'hover:bg-[#FAF9F6] dark:hover:bg-[#172235]'}>
-                    <td className="px-3 py-3 text-center font-mono tabular-nums">{rosterPlayerOffset + rowIndex + 1}</td>
+                    <td className="px-3 py-3 text-center font-mono tabular-nums">{rosterOffset + rowIndex + 1}</td>
                     <td className="px-3 py-3">
                       {player.photoUrl ? (
                         <button type="button" onClick={() => setRosterImagePreview({ url: player.photoUrl!, alt: athleteName })} className="group relative block" title="กดดูรูปขนาดใหญ่">
@@ -642,13 +668,16 @@ export const PublicLiveScoreView: React.FC = () => {
           </table>
         </div>
       )}
-      <PaginationBar
+      {rosterLastPage > 1 && <PaginationBar
         page={safeRosterPage}
         pageSize={rosterPageSize}
-        totalItems={filteredPublicTeams.length}
-        onPageChange={setRosterPage}
-        onPageSizeChange={setRosterPageSize}
-      />
+        totalItems={rosterRows.length}
+        itemLabel="คน"
+        onPageChange={(page) => {
+          setRosterPage(page);
+          rosterTableRef.current?.scrollIntoView({ block: 'start' });
+        }}
+      />}
       {rosterImagePreview && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4" role="dialog" aria-modal="true" aria-label={rosterImagePreview.alt} onClick={() => setRosterImagePreview(null)}>
           <div className="relative max-h-[92vh] max-w-4xl" onClick={(event) => event.stopPropagation()}>

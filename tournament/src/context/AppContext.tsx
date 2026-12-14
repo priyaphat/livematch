@@ -160,7 +160,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [selectedTournamentId, setSelectedTournamentIdState] = useState<string | null>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
-      return params.get('tournament') || null;
+      return params.get('mode') === 'public' ? null : params.get('tournament') || null;
     }
     return null;
   });
@@ -192,6 +192,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPortalModeState(mode);
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
+    const fromPublic = params.get('mode') === 'public';
+    if (mode === 'tournament_system' && fromPublic) {
+      const returnRoute = window.history.state?.tournamentReturn;
+      const search = returnRoute?.token === params.get('tournament') && typeof returnRoute?.search === 'string'
+        ? returnRoute.search : '';
+      window.history.replaceState(null, '', `${window.location.pathname}${search}`);
+      setSelectedTournamentIdState(new URLSearchParams(search).get('tournament'));
+      setWorkspaceView(workspaceViewFromUrl());
+      return;
+    }
     const modeParam: Partial<Record<AppPortalMode, string>> = {
       director_portal: 'umpire',
       public_live: 'public',
@@ -202,19 +212,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const value = modeParam[mode];
     if (value) params.set('mode', value);
     else params.delete('mode');
-    const currentTournament = params.get('tournament');
-    if (mode === 'public_live') {
-      const tournament = state.tournaments.find((item) => item.id === currentTournament || item.publicToken === currentTournament);
-      if (tournament?.publicToken) params.set('tournament', tournament.publicToken);
-    } else if (mode === 'tournament_system') {
-      const tournament = state.tournaments.find((item) => item.publicToken === currentTournament);
-      if (tournament) {
-        params.set('tournament', tournament.id);
-        setSelectedTournamentIdState(tournament.id);
-      }
+    if (mode === 'public_live' && !fromPublic) {
+      const token = state.tournaments.find((item) => item.id === selectedTournamentId)?.publicToken || '';
+      const publicParams = new URLSearchParams({ mode: 'public' });
+      if (token) publicParams.set('tournament', token);
+      window.history.replaceState(
+        { tournamentReturn: { token: token || null, search: window.location.search } },
+        '',
+        `${window.location.pathname}?${publicParams}`,
+      );
+      return;
     }
     window.history.replaceState(null, '', `${window.location.pathname}${params.size ? `?${params}` : ''}`);
-  }, [state.tournaments]);
+  }, [selectedTournamentId, state.tournaments]);
   const setSelectedTournamentId = useCallback((id: string | null) => {
     setSelectedTournamentIdState(id);
     if (typeof window === 'undefined') return;

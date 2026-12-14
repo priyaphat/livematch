@@ -411,6 +411,7 @@ export const PaginationBar: React.FC<{
   onPageChange: (nextPage: number) => void;
   onPageSizeChange?: (nextSize: number) => void;
   pageSizeOptions?: number[];
+  itemLabel?: string;
 }> = ({
   page,
   pageSize,
@@ -418,6 +419,7 @@ export const PaginationBar: React.FC<{
   onPageChange,
   onPageSizeChange,
   pageSizeOptions = [10, 20, 50],
+  itemLabel = 'รายการ',
 }) => {
   if (totalItems === 0) return null;
 
@@ -444,7 +446,7 @@ export const PaginationBar: React.FC<{
       <div className="flex flex-wrap items-center gap-3 text-[#525C6B] dark:text-[#9AA8BC]">
         <span className="tabular-nums">
           แสดง <strong className="text-[#141D2B] dark:text-[#F3F5F8]">{startIdx}–{endIdx}</strong> จากทั้งหมด{' '}
-          <strong className="text-[#141D2B] dark:text-[#F3F5F8]">{totalItems}</strong> รายการ
+          <strong className="text-[#141D2B] dark:text-[#F3F5F8]">{totalItems}</strong> {itemLabel}
         </span>
         {onPageSizeChange && (
           <label className="inline-flex items-center gap-1.5">
