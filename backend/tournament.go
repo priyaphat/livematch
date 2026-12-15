@@ -1831,7 +1831,7 @@ func (a *app) tournamentRegistrationCounts(ctx context.Context, query string, ar
 		return nil, err
 	}
 	defer rows.Close()
-	counts := map[string]int{"all": 0, "pending": 0, "approved": 0, "rejected": 0, "pending_verify": 0, "paid": 0, "partial": 0, "awaiting_slip": 0}
+	counts := map[string]int{"all": 0, "pending": 0, "approved": 0, "rejected": 0, "withdrawn": 0, "pending_verify": 0, "paid": 0, "partial": 0, "awaiting_slip": 0}
 	total := 0
 	for rows.Next() {
 		var bucket string
@@ -1900,21 +1900,23 @@ func (a *app) tournamentRegistrationList(w http.ResponseWriter, r *http.Request)
 		division := stringValue(r.URL.Query().Get("division"), "all")
 		payment := stringValue(r.URL.Query().Get("payment"), "all")
 		checkIn := stringValue(r.URL.Query().Get("checkIn"), "all")
-		withdrawnScope := ` and withdrawn_at is null`
-		if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("includeWithdrawn")), "true") {
-			withdrawnScope = ``
-		}
+		includeWithdrawn := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("includeWithdrawn")), "true")
 		paymentPredicate := `($5='all' or payment_status=$5 or ($5='rejected' and payload->>'slipStatus'='rejected'))`
 		bucket, countPayment, countStatus, selectedBucket := "document_status", payment, "all", status
+		statusBucket := "document_status"
+		if kind == "players" {
+			statusBucket = tournamentPlayerRegistrationBucketSQL
+			bucket = statusBucket
+		}
 		if kind == "payments" {
 			paymentPredicate = `($5='all' or (` + tournamentPaymentBucketSQL + `)=$5)`
 		}
-		base := ` from tournament_entries where admin_id=$1 and tournament_id=$2` + withdrawnScope + `
+		base := ` from tournament_entries where admin_id=$1 and tournament_id=$2
 			and ($3='' or team_name ilike '%'||$3||'%' or registration_code ilike '%'||$3||'%' or coalesce(payload->>'firstName','') ilike '%'||$3||'%' or coalesce(payload->>'lastName','') ilike '%'||$3||'%' or coalesce(payload->>'club','') ilike '%'||$3||'%' or coalesce(payload->>'slipTransferRef','') ilike '%'||$3||'%')
 			and ($4='all' or division_id=$4)
 			and ` + paymentPredicate + `
 			and ($6='all' or ($6='yes' and checked_in) or ($6='no' and not checked_in))
-			and ($7='all' or document_status=$7)
+			and ($7='all' or (` + statusBucket + `)=$7)
 			and ($8='all' or ($8='online' and source in ('online','public')) or source=$8)`
 		if kind == "payments" {
 			// Payment review is evidence-driven. Staff-created entries must appear
@@ -1925,6 +1927,14 @@ func (a *app) tournamentRegistrationList(w http.ResponseWriter, r *http.Request)
 		}
 		counts, err = a.tournamentRegistrationCounts(r.Context(), `select `+bucket+`,count(*)`+base+` group by 1`, []any{p.AdminID, tournamentID, search, division, countPayment, checkIn, countStatus, source})
 		if err == nil {
+			if kind == "players" && !includeWithdrawn {
+				// Every approval tab needs the withdrawn badge count. The active
+				// list and its pagination still exclude those entries.
+				counts["all"] -= counts["withdrawn"]
+				if status != "withdrawn" {
+					base += ` and withdrawn_at is null`
+				}
+			}
 			total = counts[selectedBucket]
 			var offset int
 			page, offset, totalPages = clampRegistrationPage(page, pageSize, total)
@@ -4599,7 +4609,7 @@ func (a *app) publicTournamentTeams(ctx context.Context, adminID, tournamentID, 
 		eventDate = parsed
 	}
 	rows, err := a.db.QueryContext(ctx, `select id,team_name,coalesce(division_id,''),format,document_status,payment_status,waiting_list,withdrawn_at is not null,version,payload
-		from tournament_entries where admin_id=$1 and tournament_id=$2`+tournamentPublicRosterFilterSQL+` order by division_id,team_name,id`, adminID, tournamentID)
+		from tournament_entries where admin_id=$1 and tournament_id=$2 and withdrawn_at is null`+tournamentPublicRosterFilterSQL+` order by division_id,team_name,id`, adminID, tournamentID)
 	if err != nil {
 		return []map[string]any{}
 	}

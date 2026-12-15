@@ -388,7 +388,7 @@ export const PublicLiveScoreView: React.FC = () => {
 
   const publicTeams = useMemo(() => publicData?.teams || [], [publicData?.teams]);
   const filteredPublicTeams = useMemo(
-    () => publicTeams.filter((team) => filterDiv === 'all' || team.divisionId === filterDiv),
+    () => publicTeams.filter((team) => team.publicStatus !== 'withdrawn' && (filterDiv === 'all' || team.divisionId === filterDiv)),
     [publicTeams, filterDiv]
   );
   const rosterRows = useMemo(() => filteredPublicTeams.flatMap((team) =>
@@ -510,10 +510,10 @@ export const PublicLiveScoreView: React.FC = () => {
   };
 
   const publicStatusMeta = (status: PublicTeamSummary['publicStatus']) => ({
-    pending_assessment: { label: 'รอประเมินมือ', tone: 'warning' as const },
+    pending_assessment: { label: 'รอประเมินมือ', tone: 'neutral' as const },
     waiting_list: { label: 'Waiting List', tone: 'info' as const },
     pending_payment: { label: 'รอชำระเงิน', tone: 'warning' as const },
-    pending_payment_review: { label: 'รอตรวจสอบการชำระเงิน', tone: 'warning' as const },
+    pending_payment_review: { label: 'รอตรวจสอบการชำระเงิน', tone: 'review' as const },
     payment_rejected: { label: 'ชำระเงินไม่ผ่าน', tone: 'danger' as const },
     passed: { label: 'ผ่าน', tone: 'success' as const },
     withdrawn: { label: 'ถอนตัว', tone: 'danger' as const },

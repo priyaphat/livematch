@@ -36,6 +36,7 @@ import { RegistrationLoadStatus } from '../common/RegistrationLoadStatus';
 
 type SubTab = 'players' | 'directors' | 'payments';
 type StatusFilter = 'pending' | 'all' | 'approved' | 'rejected';
+type PlayerStatusFilter = StatusFilter | 'withdrawn';
 type PaymentFilter = 'pending_verify' | 'all' | 'rejected' | 'awaiting_slip' | 'partial' | 'paid';
 
 const REJECT_SLIP_PRESETS = [
@@ -51,7 +52,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
   const [subTab, setSubTab] = useState<SubTab>('players');
 
   // Player Approval filters
-  const [playerStatusFilter, setPlayerStatusFilter] = useState<StatusFilter>('pending');
+  const [playerStatusFilter, setPlayerStatusFilter] = useState<PlayerStatusFilter>('pending');
   const [playerSourceFilter, setPlayerSourceFilter] = useState<'all' | 'online' | 'staff'>('all');
   const [playerSearch, setPlayerSearch] = useState('');
   const [selectedPlayerIds, setSelectedPlayerIds] = useState<string[]>([]);
@@ -107,6 +108,8 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
     search: paymentSearch, payment: paymentFilter,
   }).toString() : null, state.players, paymentRefreshTick);
   const playerCounts = playerRequest.page?.counts || {};
+  const withdrawnCount = playerCounts.withdrawn;
+  const viewingWithdrawn = playerStatusFilter === 'withdrawn';
   const directorCounts = directorRequest.page?.counts || {};
   const paymentCounts = paymentRequest.page?.counts || {};
   const activeRequest = { players: playerRequest, directors: directorRequest, payments: paymentRequest }[subTab];
@@ -186,7 +189,9 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
     return () => controller.abort();
   }, [subTab, tournament.id, detailPlayerId, activePaymentPlayerId, detailRetry, paymentRefreshTick]);
 
-  const paginatedPlayers = (playerRequest.page?.items || []).map(normalizeRegistrationRow);
+  const paginatedPlayers = (playerRequest.page?.items || [])
+    .filter((player) => Boolean(player.withdrawn) === viewingWithdrawn)
+    .map(normalizeRegistrationRow);
   const paginatedDirectors = directorRequest.page?.items || [];
   const paginatedPaymentPlayers = (paymentRequest.page?.items || []).map(normalizeRegistrationRow);
   const listedPlayerTotal = playerRequest.page?.pagination.total || 0;
@@ -200,6 +205,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
     reason?: string,
     divisionId?: string
   ) => {
+    if (player.withdrawn) return;
     setSubmitting(true);
     try {
       const result = await apiFetch<{ waitingList?: boolean; divisionId?: string }>(`/api/players/${player.id}/review-approval`, {
@@ -583,14 +589,17 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                   { id: 'pending', label: `รออนุมัติ (${counts.pendingPlayers})` },
                   { id: 'approved', label: 'อนุมัติแล้ว' },
                   { id: 'rejected', label: 'ปฏิเสธ' },
+                  { id: 'withdrawn', label: withdrawnCount === undefined ? 'ถอนตัว' : `ถอนตัว (${withdrawnCount})` },
                   { id: 'all', label: 'ทั้งหมด' },
-                ] as { id: StatusFilter; label: string }[]
+                ] as { id: PlayerStatusFilter; label: string }[]
               ).map((f) => (
                 <button
                   key={f.id}
                   type="button"
+                  aria-pressed={playerStatusFilter === f.id}
                   onClick={() => {
                     setPlayerStatusFilter(f.id);
+                    setPlayerPage(1);
                     setSelectedPlayerIds([]);
                   }}
                   className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors ${
@@ -644,7 +653,9 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
             </div>
           )}
 
-          {activeRequest.loading || activeRequest.error ? <RegistrationLoadStatus {...activeRequest} /> : paginatedPlayers.length === 0 ? (
+          {activeRequest.loading || activeRequest.error ? <RegistrationLoadStatus {...activeRequest} /> : viewingWithdrawn && withdrawnCount === undefined ? (
+            <EmptyStateCard title="เซิร์ฟเวอร์ยังไม่รองรับแท็บถอนตัว" description="ต้องอัปเดตบริการ Backend เพื่อแสดงรายการถอนตัว" />
+          ) : paginatedPlayers.length === 0 ? (
             <EmptyStateCard
               title="ไม่มีรายการนักกีฬาในสถานะนี้"
               description="ลองสลับตัวกรองเป็น 'ทั้งหมด' เพื่อดูรายการที่อนุมัติแล้ว"
@@ -660,7 +671,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                     className="rounded-xl border border-[#E2DFD5] dark:border-[#25354C] bg-white dark:bg-[#131E2E] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                   >
                     <div className="flex items-start gap-3 min-w-0">
-                      <input
+                      {!p.withdrawn && <input
                         type="checkbox"
                         checked={selectedPlayerIds.includes(p.id)}
                         onChange={(e) =>
@@ -670,7 +681,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                         }
                         className="mt-1.5"
                         aria-label={`เลือก ${p.teamName}`}
-                      />
+                      />}
                       <div className="min-w-0 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-mono text-xs font-bold text-[#156143] dark:text-[#229A6B]">
@@ -696,14 +707,14 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                           </span>
                           <StatusIndicator
                             tone={
-                              p.documentStatus === 'approved'
+                              p.withdrawn ? 'danger' : p.documentStatus === 'approved'
                                 ? 'success'
                                 : p.documentStatus === 'rejected'
                                 ? 'danger'
                                 : 'warning'
                             }
                             label={
-                              p.documentStatus === 'approved'
+                              p.withdrawn ? 'ถอนตัว' : p.documentStatus === 'approved'
                                 ? 'อนุมัติแล้ว'
                                 : p.documentStatus === 'rejected'
                                 ? 'ปฏิเสธ'
@@ -809,9 +820,9 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                         className="min-h-[38px] px-3 rounded-lg border border-[#B9D8CB] text-[#156143] dark:border-[#24533F] dark:text-[#86E0B4] hover:bg-[#F1FAF6] dark:hover:bg-[#10291E] text-xs font-semibold inline-flex items-center gap-1.5"
                       >
                         <Eye className="w-3.5 h-3.5" />
-                        <span>ดูข้อมูล / ประเมินมือ</span>
+                        <span>{p.withdrawn ? 'ดูข้อมูล' : 'ดูข้อมูล / ประเมินมือ'}</span>
                       </button>
-                      {p.paymentStatus === 'pending_verify' && (
+                      {!p.withdrawn && p.paymentStatus === 'pending_verify' && (
                         <button
                           type="button"
                           onClick={() => {
@@ -826,7 +837,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                         </button>
                       )}
 
-                      {hasPermission('approveRegistration') && p.documentStatus !== 'approved' && (
+                      {!p.withdrawn && hasPermission('approveRegistration') && p.documentStatus !== 'approved' && (
                         <button
                           type="button"
                           disabled={submitting}
@@ -838,7 +849,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                         </button>
                       )}
 
-                      {hasPermission('approveRegistration') && p.documentStatus !== 'rejected' && (
+                      {!p.withdrawn && hasPermission('approveRegistration') && p.documentStatus !== 'rejected' && (
                         <button
                           type="button"
                           disabled={submitting}
@@ -1454,11 +1465,13 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
             <div className="flex items-start justify-between gap-3 border-b border-[#E2DFD5] p-4 dark:border-[#25354C]">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded bg-[#F1FAF6] px-2 py-1 text-[11px] font-bold text-[#156143] dark:bg-[#10291E] dark:text-[#86E0B4]">อนุมัติครั้งที่ 1</span>
+                  {detailPlayer.withdrawn
+                    ? <StatusIndicator label="ถอนตัว" tone="danger" compact />
+                    : <span className="rounded bg-[#F1FAF6] px-2 py-1 text-[11px] font-bold text-[#156143] dark:bg-[#10291E] dark:text-[#86E0B4]">อนุมัติครั้งที่ 1</span>}
                   <span className="font-mono text-xs font-bold">{detailPlayer.registrationCode}</span>
                 </div>
-                <h3 className="mt-1 text-base font-bold">ตรวจข้อมูลและประเมินมือ · {detailPlayer.teamName}</h3>
-                <p className="mt-1 text-xs text-[#667085] dark:text-[#9AA8BC]">ตรวจรูป ข้อมูลผู้สมัครทุกคน คลิปประเมินมือ และระดับที่สมัคร ก่อนให้ผ่านเข้าสู่ขั้นตอนชำระเงิน</p>
+                <h3 className="mt-1 text-base font-bold">{detailPlayer.withdrawn ? 'รายละเอียดใบสมัคร' : 'ตรวจข้อมูลและประเมินมือ'} · {detailPlayer.teamName}</h3>
+                {!detailPlayer.withdrawn && <p className="mt-1 text-xs text-[#667085] dark:text-[#9AA8BC]">ตรวจรูป ข้อมูลผู้สมัครทุกคน คลิปประเมินมือ และระดับที่สมัคร ก่อนให้ผ่านเข้าสู่ขั้นตอนชำระเงิน</p>}
               </div>
               <button type="button" onClick={() => setDetailPlayer(null)} className="flex min-h-10 min-w-10 items-center justify-center rounded-lg hover:bg-[#EFECE4] dark:hover:bg-[#1B293D]"><X className="h-4 w-4" /></button>
             </div>
@@ -1496,7 +1509,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                       <div><span className="text-[#667085]">สโมสร:</span><strong className="ml-1">{detailPlayer.club || '-'}</strong></div>
                     </section>
 
-                    <section className="rounded-xl border border-[#B9D8CB] bg-[#F1FAF6] p-4 dark:border-[#24533F] dark:bg-[#10291E]">
+                    {!detailPlayer.withdrawn && <section className="rounded-xl border border-[#B9D8CB] bg-[#F1FAF6] p-4 dark:border-[#24533F] dark:bg-[#10291E]">
                       <label htmlFor="assessment-division" className="font-bold">ระดับมือหลังประเมิน</label>
                       <p className="mt-1 text-[11px] text-[#52606D] dark:text-[#9AA8BC]">เลือกได้เฉพาะประเภท{detailPlayer.format === 'doubles' ? 'คู่' : 'เดี่ยว'} ระดับที่เต็มจะอนุมัติเป็น Waiting List</p>
                       <select
@@ -1517,7 +1530,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                           ระดับนี้เต็มแล้ว เมื่อกดผ่านการประเมิน ระบบจะย้ายทีมเข้า Waiting List อัตโนมัติ
                         </div>
                       )}
-                    </section>
+                    </section>}
 
                     <div className="grid gap-4 lg:grid-cols-2">
                       {members.map((member, index) => (
@@ -1562,8 +1575,8 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
 
             <div className="flex flex-wrap justify-end gap-2 border-t border-[#E2DFD5] bg-[#F7F6F2] p-4 dark:border-[#25354C] dark:bg-[#0B121C]">
               <button type="button" onClick={() => setDetailPlayer(null)} className="min-h-10 rounded-lg border border-[#E2DFD5] bg-white px-4 font-semibold dark:border-[#25354C] dark:bg-[#131E2E]">ปิด</button>
-              {hasPermission('approveRegistration') && detailPlayer.documentStatus !== 'rejected' && <button type="button" disabled={submitting} onClick={() => { setRejectReason(''); setRejectTarget({ kind: 'player', player: detailPlayer }); setDetailPlayer(null); }} className="min-h-10 rounded-lg border border-[#FECACA] px-4 font-semibold text-[#B91C1C] dark:border-[#7F1D1D] dark:text-[#F87171]">ไม่ผ่านการประเมิน</button>}
-              {hasPermission('approveRegistration') && detailPlayer.documentStatus !== 'approved' && <button type="button" disabled={submitting || !assessmentDivisionId || (selectedAssessmentDivision?.fee || 0) <= 0} onClick={async () => { await handleReviewPlayer(detailPlayer, 'approved', undefined, assessmentDivisionId); setDetailPlayer(null); }} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#156143] px-4 font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"><Check className="h-4 w-4" />ผ่านการประเมินมือ</button>}
+              {!detailPlayer.withdrawn && hasPermission('approveRegistration') && detailPlayer.documentStatus !== 'rejected' && <button type="button" disabled={submitting} onClick={() => { setRejectReason(''); setRejectTarget({ kind: 'player', player: detailPlayer }); setDetailPlayer(null); }} className="min-h-10 rounded-lg border border-[#FECACA] px-4 font-semibold text-[#B91C1C] dark:border-[#7F1D1D] dark:text-[#F87171]">ไม่ผ่านการประเมิน</button>}
+              {!detailPlayer.withdrawn && hasPermission('approveRegistration') && detailPlayer.documentStatus !== 'approved' && <button type="button" disabled={submitting || !assessmentDivisionId || (selectedAssessmentDivision?.fee || 0) <= 0} onClick={async () => { await handleReviewPlayer(detailPlayer, 'approved', undefined, assessmentDivisionId); setDetailPlayer(null); }} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#156143] px-4 font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"><Check className="h-4 w-4" />ผ่านการประเมินมือ</button>}
             </div>
           </div>
         </div>

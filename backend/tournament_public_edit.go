@@ -434,9 +434,6 @@ func applyPublicPlayerEditFields(entry *publicPlayerEditEntry, members []map[str
 		}
 	}
 	if request.Changes.SkillVideoURL != nil {
-		if entry.documentStatus == "approved" {
-			return nil, nil, &tournamentRegistrationError{Status: 409, Code: "edit_video_locked", Message: "ผ่านการประเมินมือแล้ว กรุณาติดต่อผู้จัดเพื่อเปลี่ยนลิงก์คลิป"}
-		}
 		value := strings.TrimSpace(*request.Changes.SkillVideoURL)
 		if value != "" {
 			link, err := url.Parse(value)

@@ -29,6 +29,8 @@ const tournamentPaymentsScopeSQL = ` and withdrawn_at is null
 	and (source in ('online','public') or coalesce(payload->>'slipFileId','')<>'' or payment_status in ('pending_verify','partial','paid'))
 	and (payment_status<>'pending_verify' or coalesce(payload->>'slipFileId','')<>'')`
 
+const tournamentPlayerRegistrationBucketSQL = `case when withdrawn_at is not null then 'withdrawn' else document_status end`
+
 const tournamentTeamLogoSourceSQL = `nullif(payload->>'teamLogoUrl','')`
 const tournamentPrimaryPhotoSourceSQL = `coalesce(nullif(payload->'members'->0->>'photoUrl',''),nullif(payload->>'photoUrl',''))`
 const tournamentPartnerPhotoSourceSQL = `coalesce(nullif(payload->'members'->1->>'photoUrl',''),nullif(payload->>'partnerPhotoUrl',''))`
@@ -58,6 +60,7 @@ const tournamentEntrySummaryFieldsSQL = `jsonb_build_object(
 	'firstName',coalesce(payload->>'firstName',''), 'lastName',coalesce(payload->>'lastName',''),
 	'nickname',payload->>'nickname', 'partnerName',payload->>'partnerName', 'partnerNickname',payload->>'partnerNickname',
 	'club',payload->>'club', 'province',payload->>'province',
+	'skillVideoUrl',case when payload->>'skillVideoUrl' ~* '^https?://' and length(payload->>'skillVideoUrl')<=2048 then payload->>'skillVideoUrl' end,
 	'checkInTime',coalesce(payload->>'checkInTime',to_char(checked_in_at at time zone 'Asia/Bangkok','YYYY-MM-DD HH24:MI')),
 	'createdAt',coalesce(payload->>'createdAt',created_at::text), 'slipStatus',payload->>'slipStatus',
 	'paymentChannel',payload->>'paymentChannel', 'slipTransferBank',payload->>'slipTransferBank',

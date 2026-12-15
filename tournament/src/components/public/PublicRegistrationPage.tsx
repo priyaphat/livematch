@@ -824,7 +824,7 @@ export const PublicRegistrationPage: React.FC = () => {
                 />
               </div>
               {!form.skillVideoUrl.trim() && (
-                <p id="registration-skill-video-missing" className="text-xs font-semibold text-red-700 dark:text-red-300">ขาดลิงก์คลิปประเมินมือ สามารถเพิ่มภายหลังได้ที่หน้าตรวจสถานะก่อนผ่านการประเมิน</p>
+                <p id="registration-skill-video-missing" className="text-xs font-semibold text-red-700 dark:text-red-300">ขาดลิงก์คลิปประเมินมือ สามารถเพิ่มภายหลังได้ที่หน้าตรวจสถานะก่อนถูกจัดสาย</p>
               )}
               {!isVideoUrlValid && (
                 <div className="text-[11px] text-[#B91C1C] dark:text-[#F87171]">

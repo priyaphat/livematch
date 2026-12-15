@@ -172,7 +172,7 @@ export function PublicPlayerEditForm({ credentials, onClose, onSaved }: {
     try {
       const changes = {
         ...(details.canEditNames && teamName !== details.teamName ? { teamName } : {}),
-        ...(details.canEditNames && skillVideoUrl.trim() !== (details.skillVideoUrl || '') ? { skillVideoUrl: skillVideoUrl.trim() } : {}),
+        ...(skillVideoUrl.trim() !== (details.skillVideoUrl || '') ? { skillVideoUrl: skillVideoUrl.trim() } : {}),
         members: members.map((member, index) => Object.fromEntries(memberFields
           .filter(([key]) => member[key] !== details.members[index][key] && (details.canEditNames || key === 'phone' || key === 'email'))
           .map(([key]) => [key, member[key]]))),
@@ -223,14 +223,14 @@ export function PublicPlayerEditForm({ credentials, onClose, onSaved }: {
                 ? <TeamNameInput value={teamName} onValueChange={setTeamName} className={inputClass} required disabled={busy || stale} />
                 : <input value={teamName} className={inputClass} disabled />}
             </label>
-            {!details.canEditNames && <p className="text-xs text-[#667085] dark:text-[#9AA8BC]">ผ่านการประเมินมือแล้ว แก้ได้เฉพาะข้อมูลติดต่อและรูปภาพ</p>}
-            {details.canEditNames && <label className="block space-y-1 text-sm font-semibold">
+            {!details.canEditNames && <p className="text-xs text-[#667085] dark:text-[#9AA8BC]">ผ่านการประเมินมือแล้ว แก้ได้เฉพาะข้อมูลติดต่อ รูปภาพ และลิงก์คลิปประเมินมือ</p>}
+            <label className="block space-y-1 text-sm font-semibold">
               <span>ลิงก์คลิปประเมินมือ (ถ้ามี)</span>
               <input className={inputClass} type="url" placeholder="https://..." maxLength={2048}
                 aria-describedby={!skillVideoUrl.trim() ? 'edit-skill-video-missing' : undefined}
                 value={skillVideoUrl} onChange={(event) => setSkillVideoUrl(event.currentTarget.value)} disabled={busy || stale} />
               {!skillVideoUrl.trim() && <p id="edit-skill-video-missing" className="text-xs font-semibold text-red-700 dark:text-red-300">ขาดลิงก์คลิปประเมินมือ</p>}
-            </label>}
+            </label>
             <div className="grid gap-3 sm:grid-cols-2">
               {members.map((member, index) => (
                 <fieldset key={index} className="grid gap-2 rounded-xl border border-[#E2DFD5] p-3 dark:border-[#25354C]">

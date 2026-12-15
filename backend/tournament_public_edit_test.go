@@ -163,11 +163,55 @@ func TestPublicPlayerEditsPostgres(t *testing.T) {
 	exec(`update tournament_entries set document_status='approved',payment_status='paid',version=3 where id=$1`, entry)
 	call("PATCH", "", change(entry, 2, nil), nil, 409)
 	call("PATCH", "", change(entry, 3, map[string]any{"teamName": "Forbidden name"}), nil, 409)
-	call("PATCH", "", change(entry, 3, map[string]any{"skillVideoUrl": "https://example.com/other"}), nil, 409)
-	call("PATCH", "", change(entry, 3, map[string]any{"members": []any{map[string]string{"phone": "0891234567"}}}), map[string][]byte{"teamLogo": pngBytes.Bytes()}, 200)
+	call("PATCH", "", change(entry, 3, map[string]any{"skillVideoUrl": "https://example.com/other",
+		"members": []any{map[string]string{"phone": "0891234567"}}}), map[string][]byte{"teamLogo": pngBytes.Bytes()}, 200)
+	var documentStatus, paymentStatus, skillVideoURL string
+	if err := db.QueryRowContext(ctx, `select document_status,payment_status,payload->>'skillVideoUrl' from tournament_entries where id=$1`, entry).
+		Scan(&documentStatus, &paymentStatus, &skillVideoURL); err != nil || documentStatus != "approved" || paymentStatus != "paid" || skillVideoURL != "https://example.com/other" {
+		t.Fatalf("updating a link after approval changed status or lost the link: %s %s %s (%v)", documentStatus, paymentStatus, skillVideoURL, err)
+	}
 	exec(`insert into tournament_matches(id,tournament_id,admin_id,match_code,stage,payload)
 		values($1,$2,$3,'QA-01','group',jsonb_build_object('teamAId',$4::text))`, entry, tid, owner, entry)
-	call("PATCH", "", change(entry, 4, nil), nil, 409)
-	exec(`update tournament_entries set withdrawn_at=now() where id=$1`, other)
+	call("PATCH", "", change(entry, 4, map[string]any{"skillVideoUrl": "https://example.com/after-publish"}), nil, 409)
+	exec(`update tournament_entries set withdrawn_at=now(),document_status='approved' where id=$1`, other)
 	call("POST", "", map[string]any{"code": code + "other", "verification": verify}, nil, 409)
+
+	exec(`insert into admin_features(admin_id,tournament_enabled) values($1,true)
+		on conflict(admin_id) do update set tournament_enabled=true`, owner)
+	token := randHex(24)
+	if err := insertAuthSession(ctx, db, adminSessionKind, owner, token); err != nil {
+		t.Fatal(err)
+	}
+	for _, filter := range []struct {
+		status           string
+		includeWithdrawn bool
+		total            int
+		first            string
+	}{
+		{"withdrawn", false, 1, other},
+		{"pending", false, 0, ""},
+		{"approved", false, 1, entry},
+		{"all", false, 1, entry},
+		{"all", true, 2, other},
+	} {
+		path := "/api/tournament/registrations?view=summary&kind=players&pageSize=1&tournamentId=" + tid + "&status=" + filter.status
+		if filter.includeWithdrawn {
+			path += "&includeWithdrawn=true"
+		}
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.AddCookie(&http.Cookie{Name: authCookieName(adminSessionKind), Value: token})
+		w := httptest.NewRecorder()
+		a.tournamentRegistrationList(w, r)
+		var result struct {
+			Items      []struct{ ID string }
+			Counts     map[string]int
+			Pagination struct{ Total int }
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); w.Code != 200 || err != nil ||
+			result.Pagination.Total != filter.total || result.Counts["withdrawn"] != 1 ||
+			(filter.first != "" && (len(result.Items) != 1 || result.Items[0].ID != filter.first)) ||
+			(filter.first == "" && len(result.Items) != 0) {
+			t.Fatalf("unexpected registrations for %s: %d %s", filter.status, w.Code, w.Body)
+		}
+	}
 }

@@ -451,7 +451,7 @@ export const PublicPlayerStatusPage: React.FC = () => {
                 ) : (
                   <p className="text-xs font-semibold text-red-700 dark:text-red-300">
                     ขาดลิงก์คลิปประเมินมือ
-                    {data.player.canEdit && data.player.documentStatus !== 'approved' && ' เพิ่มได้จากปุ่มแก้ไขข้อมูลการสมัคร'}
+                    {data.player.canEdit && ' เพิ่มได้จากปุ่มแก้ไขข้อมูลการสมัคร'}
                   </p>
                 )}
               </div>

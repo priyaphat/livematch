@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 
-export type SemanticTone = 'neutral' | 'success' | 'warning' | 'danger' | 'info' | 'live';
+export type SemanticTone = 'neutral' | 'success' | 'warning' | 'danger' | 'info' | 'review' | 'live';
 
 /**
  * Accessible status indicator: always pairs color + icon + explicit text label.
@@ -58,6 +58,11 @@ export const StatusIndicator: React.FC<{
       classes:
         'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE] dark:bg-[#112442] dark:text-[#60A5FA] dark:border-[#1E3A6B]',
       icon: <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />,
+    },
+    review: {
+      classes:
+        'bg-violet-50 text-violet-800 border-violet-200 dark:bg-violet-950 dark:text-violet-300 dark:border-violet-800',
+      icon: <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />,
     },
     live: {
       classes:

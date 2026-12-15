@@ -103,10 +103,8 @@ func TestTournamentLegacyEntryImageChecksScopePostgres(t *testing.T) {
 	}
 	teams = a.publicTournamentTeams(t.Context(), "owner", "event", "token", nil)
 	body, _ = json.Marshal(teams)
-	if len(teams) != 1 || teams[0]["publicStatus"] != "withdrawn" || teams[0]["waitingList"] != false ||
-		!strings.Contains(string(body), "Partner") || !strings.Contains(string(body), "/entry-image/entry/partner-photo") ||
-		!strings.Contains(string(body), "/entry-image/entry/logo") || strings.Contains(string(body), "data:image") {
-		t.Fatalf("unexpected withdrawn roster row: %s", body)
+	if len(teams) != 0 {
+		t.Fatalf("withdrawn names are still in the public roster: %s", body)
 	}
 	w := httptest.NewRecorder()
 	a.handlePublicTournamentRoutes(w, httptest.NewRequest(http.MethodGet, "/api/public-tournament/entry-image/entry/photo?token=public+token", nil))
@@ -202,7 +200,9 @@ func TestTournamentRegistrationSummaryPostgres(t *testing.T) {
 			('pending_verify','owner','event','division','Team C','code-C','singles','staff','approved','pending_verify','{"slipStatus":"pending","slipFileId":"slip"}'),
 			('paid','owner','event','division','Team D','code-D','singles','staff','approved','paid','{}'),
 			('partial','owner','event','division','Team E','code-E','singles','online','approved','partial','{}'),
+			('withdrawn','owner','event','division','Team G','code-G','singles','online','approved','unpaid','{}'),
 			('outside','other','event','division','Team F','code-F','singles','online','approved','paid','{}');
+		update tournament_entries set withdrawn_at=now() where id='withdrawn';
 		update tournament_entries set checked_in=true,payload=payload||jsonb_build_object(
 			'teamLogoUrl','data:image/png;base64,'||repeat('x',2000000),
 			'partnerPhotoUrl','data:image/png;base64,'||repeat('x',2000000),'members',jsonb_build_array(
@@ -249,5 +249,11 @@ func TestTournamentRegistrationSummaryPostgres(t *testing.T) {
 	}
 	if err := rows.Err(); err != nil || count != 5 {
 		t.Fatalf("expected five scoped rows, got %d (%v)", count, err)
+	}
+	rows.Close()
+	var withdrawn int
+	if err := tx.QueryRowContext(t.Context(), `select count(*) from tournament_entries
+		where admin_id='owner' and tournament_id='event' and (`+tournamentPlayerRegistrationBucketSQL+`)='withdrawn'`).Scan(&withdrawn); err != nil || withdrawn != 1 {
+		t.Fatalf("expected one withdrawn entry regardless of assessment status, got %d (%v)", withdrawn, err)
 	}
 }
