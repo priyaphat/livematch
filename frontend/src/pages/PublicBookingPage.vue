@@ -28,6 +28,8 @@ const state = reactive({
   bookings: [],
   closures: [],
   queues: [],
+  canCreateBooking: true,
+  blockedReason: "",
   date: today,
   user: null,
   member: null,
@@ -57,6 +59,8 @@ function handleSessionEnded(event) {
   state.user = null;
   state.member = null;
   state.queues = [];
+  state.canCreateBooking = true;
+  state.blockedReason = "";
   selections.value = [];
   payment.value = null;
   qr.value = "";
@@ -93,8 +97,11 @@ const displayDate = computed(() =>
   }).format(new Date(`${state.date}T12:00:00+07:00`)),
 );
 const canChangeBookingDate = computed(() => true);
-const canBookSelectedDate = computed(() => state.bookingDateAllowed !== false && state.bookingAcceptanceOpen !== false);
+const canCreateBooking = computed(() => state.canCreateBooking !== false);
+const canBookSelectedDate = computed(() => !state.bookingPaused && state.bookingDateAllowed !== false && state.bookingAcceptanceOpen !== false && canCreateBooking.value);
 const bookingClosedMessage = computed(() => {
+  if (state.bookingPaused) return "ปิดรับจองชั่วคราว";
+  if (!canCreateBooking.value) return state.blockedReason || "กรุณาชำระหรือรอผลตรวจสอบรายการเดิมก่อนจองใหม่";
   if (state.bookingDateAllowed === false) return "วันนี้ไม่ได้เปิดให้จองล่วงหน้า สามารถดูตารางได้อย่างเดียว";
   if (state.bookingAcceptanceOpen === false) return `ขณะนี้อยู่นอกเวลาเปิดรับการจอง${state.settings.bookingAcceptanceOpenTime ? ` · เปิด ${state.settings.bookingAcceptanceOpenTime}–${state.settings.bookingAcceptanceCloseTime} น.` : ''}`;
   return "";
@@ -332,35 +339,39 @@ async function load(refreshIdentity = true) {
       if (scheduleScroll.value && requestedDate === state.date)
         scheduleScroll.value.scrollLeft = previousScroll;
     });
-    if (refreshIdentity) try {
-      const me = await props.apiRequest(
-        `/api/public-auth/me?tenant=${props.token}`,
-      );
-      state.user = me.user;
-      state.member = me.member;
-      if (!claim.name)
-        claim.name = me.member?.name || me.user?.Name || me.user?.name || "";
-      if (!claim.phone) claim.phone = me.member?.phone || "";
-      if (state.member) {
-        try {
-          const queues = await props.apiRequest(
-            `/api/public-booking/${props.token}/mine`,
-          );
-          if (request !== loadRequest) return;
-          if (queues.serverNow) state.clockOffsetMs = timestamp(queues.serverNow) - Date.now();
-          state.queues = (queues.items || []).filter(
-            (queue) => queue.status === "hold",
-          );
-        } catch (error) {
-          showToast(error.message || "โหลดคิวจองไม่สำเร็จ กรุณาลองใหม่");
-        }
-      } else {
-        state.queues = [];
+    if (refreshIdentity) {
+      try {
+        const me = await props.apiRequest(
+          `/api/public-auth/me?tenant=${props.token}`,
+        );
+        state.user = me.user;
+        state.member = me.member;
+        if (!claim.name)
+          claim.name = me.member?.name || me.user?.Name || me.user?.name || "";
+        if (!claim.phone) claim.phone = me.member?.phone || "";
+      } catch {
+        state.user = null;
+        state.member = null;
       }
-    } catch {
-      state.user = null;
-      state.member = null;
+    }
+    if (state.member) {
+      try {
+        const queues = await props.apiRequest(
+          `/api/public-booking/${props.token}/mine`,
+        );
+        if (request !== loadRequest) return;
+        if (queues.serverNow) state.clockOffsetMs = timestamp(queues.serverNow) - Date.now();
+        state.queues = queues.items || [];
+        state.canCreateBooking = queues.canCreateBooking !== false;
+        state.blockedReason = queues.blockedReason || "";
+        if (!state.canCreateBooking) clearSelection();
+      } catch (error) {
+        showToast(error.message || "โหลดคิวจองไม่สำเร็จ กรุณาลองใหม่");
+      }
+    } else {
       state.queues = [];
+      state.canCreateBooking = true;
+      state.blockedReason = "";
     }
   } catch (error) {
     if (
@@ -426,6 +437,12 @@ function queueCountdown(queue) {
   );
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
+function queueStatusText(queue) {
+  if (queue.status === "hold") return "รอชำระเงิน";
+  if (queue.status === "pending_review") return "รอตรวจสอบการชำระเงิน";
+  if (queue.status === "confirmed" && queue.paymentStatus !== "paid") return "ยังไม่ชำระเงิน";
+  return "กำลังดำเนินการ";
+}
 async function paymentQRSource(promptPayPayload = "") {
   if (
     state.settings.paymentQrMode === "uploaded" &&
@@ -437,6 +454,10 @@ async function paymentQRSource(promptPayPayload = "") {
     : "";
 }
 async function openQueuePayment(queue) {
+  if (queue.status !== "hold") {
+    goToProfile();
+    return;
+  }
   payment.value = {
     id: queue.id,
     status: queue.status,
@@ -471,14 +492,17 @@ function selectSlot(court, minute) {
     return;
   }
   if (status(court, minute).tone !== "free" || !state.member || !canBookSelectedDate.value) {
-    showToast("ช่วงเวลานี้ไม่ว่างหรือไม่สามารถเลือกได้");
+    showToast(!canCreateBooking.value ? bookingClosedMessage.value : "ช่วงเวลานี้ไม่ว่างหรือไม่สามารถเลือกได้");
     return;
   }
   if (state.settings.singleSlotPurchaseEnabled) selections.value = [{ courtId: court.id, minute }];
   else selections.value.push({ courtId: court.id, minute });
 }
 function select(court, minute) {
-  if (status(court, minute).tone !== "free" || !state.member || !canBookSelectedDate.value) return;
+  if (status(court, minute).tone !== "free" || !state.member || !canBookSelectedDate.value) {
+    if (!canCreateBooking.value) showToast(bookingClosedMessage.value);
+    return;
+  }
   const intervalMinutes = Number(state.settings.intervalMinutes || 60);
   const intervalMs = intervalMinutes * 60000;
   const start = localDateTime(minute);
@@ -911,6 +935,9 @@ onUnmounted(() => {
           </span>
         </div>
         <div class="mt-3 grid gap-2">
+          <p v-if="state.blockedReason" class="rounded-xl bg-white/80 p-3 text-sm font-bold text-purple-900 dark:bg-stone-900/70 dark:text-purple-100" data-testid="booking-blocked-reason">
+            {{ state.blockedReason }}
+          </p>
           <article
             v-for="queue in state.queues"
             :key="queue.id"
@@ -921,7 +948,7 @@ onUnmounted(() => {
                 <span
                   class="rounded-full px-2.5 py-1 text-xs font-black"
                   :class="queue.status === 'hold' ? 'bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-200' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200'"
-                >{{ queue.status === "hold" ? "กำลังจอง" : "รอตรวจสอบ" }}</span>
+                >{{ queueStatusText(queue) }}</span>
                 <strong v-if="queue.status === 'hold'" class="text-sm text-purple-700 dark:text-purple-300">
                   เหลือ {{ queueCountdown(queue) }} นาที
                 </strong>
@@ -936,7 +963,7 @@ onUnmounted(() => {
               class="booking-primary-button h-11 justify-center px-4"
               @click="openQueuePayment(queue)"
             >
-              {{ queue.status === "hold" ? "แสดง QR / อัปโหลดสลิป" : "ดูสถานะ" }}
+              {{ queue.status === "hold" ? "แสดง QR / อัปโหลดสลิป" : "ดูสถานะในโปรไฟล์" }}
             </button>
           </article>
         </div>
@@ -1108,7 +1135,7 @@ onUnmounted(() => {
             ฿{{ total.toLocaleString("th-TH") }}
           </p>
         </div>
-        <button class="booking-primary-button h-12 disabled:cursor-not-allowed disabled:opacity-50" :disabled="actionBusy.hold || !canBookSelectedDate || !bookingItems.length" @click="holdBatch">
+        <button class="booking-primary-button h-12 disabled:cursor-not-allowed disabled:opacity-50" :disabled="actionBusy.hold || !canBookSelectedDate || !canCreateBooking || !bookingItems.length" @click="holdBatch">
           <RefreshCw v-if="actionBusy.hold" class="h-4 w-4 animate-spin" />{{ actionBusy.hold ? "กำลังล็อกช่วงเวลา..." : "ดำเนินการชำระเงิน" }}
         </button>
       </section>
@@ -1153,7 +1180,7 @@ onUnmounted(() => {
             ฿{{ total.toLocaleString("th-TH") }}
           </p>
         </div>
-        <button class="booking-primary-button h-12 disabled:cursor-not-allowed disabled:opacity-50" :disabled="actionBusy.hold || !canBookSelectedDate || !selection.startAt" @click="hold">
+        <button class="booking-primary-button h-12 disabled:cursor-not-allowed disabled:opacity-50" :disabled="actionBusy.hold || !canBookSelectedDate || !canCreateBooking || !selection.startAt" @click="hold">
           <RefreshCw v-if="actionBusy.hold" class="h-4 w-4 animate-spin" />{{ actionBusy.hold ? "กำลังล็อกช่วงเวลา..." : "ล็อกเวลา 5 นาทีและชำระเงิน" }}
         </button>
       </section>

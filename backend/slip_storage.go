@@ -18,7 +18,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
@@ -279,9 +278,6 @@ func (a *app) migrateBookingSlipFiles(ctx context.Context) (int, int, error) {
 			return migrated, failed, updateErr
 		}
 		if count, _ := result.RowsAffected(); count == 1 {
-			if stored.Key != oldKey {
-				removeBookingSlip(oldKey)
-			}
 			migrated++
 		}
 	}
@@ -302,7 +298,7 @@ func (a *app) bookingSlipData(ctx context.Context, paymentID, adminID string) (s
 	if legacy == "" {
 		return result, sql.ErrNoRows
 	}
-	result.Data, err = decodeDataURL(legacy)
+	result.Data, err = localImageBytes(ctx, a.db, adminID, "booking_slip", legacy)
 	if err == nil {
 		result.MIME, err = validateSlipBytes(result.Data)
 	}
@@ -319,49 +315,4 @@ func (a *app) serveBookingSlip(w http.ResponseWriter, r *http.Request, adminID, 
 	w.Header().Set("Cache-Control", "private, max-age=300")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=%q", paymentID+slipExtension(slip.MIME)))
 	_, _ = w.Write(slip.Data)
-}
-
-func (a *app) cleanupOrphanBookingSlips(ctx context.Context) {
-	rows, err := a.db.QueryContext(ctx, `select slip_file_key from booking_payments where slip_file_key<>''`)
-	if err != nil {
-		return
-	}
-	referenced := map[string]bool{}
-	for rows.Next() {
-		var key string
-		if rows.Scan(&key) == nil {
-			referenced[filepath.ToSlash(key)] = true
-		}
-	}
-	_ = rows.Close()
-	root := bookingSlipStorageDir()
-	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil || entry.IsDir() {
-			return nil
-		}
-		relative, relErr := filepath.Rel(root, path)
-		if relErr == nil && !referenced[filepath.ToSlash(relative)] {
-			// A file is written before its payment row is committed. Keep recent
-			// files so the periodic cleanup cannot race an in-flight upload.
-			if info, infoErr := entry.Info(); infoErr == nil && time.Since(info.ModTime()) < time.Hour {
-				return nil
-			}
-			_ = os.Remove(path)
-		}
-		return nil
-	})
-}
-
-func (a *app) runBookingSlipCleanup(ctx context.Context) {
-	a.cleanupOrphanBookingSlips(ctx)
-	ticker := time.NewTicker(24 * time.Hour)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			a.cleanupOrphanBookingSlips(ctx)
-		}
-	}
 }

@@ -21,9 +21,11 @@ import (
 )
 
 type app struct {
-	db         *sql.DB
-	tts        *ttsService
-	monitoring *apiMonitoring
+	db             *sql.DB
+	tts            *ttsService
+	monitoring     *apiMonitoring
+	tournamentHub  *tournamentRealtimeHub
+	umpirePractice umpirePracticeStore
 }
 
 const defaultAnnouncementTemplate = "บุฟเฟ่ต์สนามที่ {court}\n{pause}\nคุณ{a} คุณ{b} คุณ{c} คุณ{d}"
@@ -319,18 +321,22 @@ func validateProductionConfig() error {
 	if !strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") {
 		return nil
 	}
-	baseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("APP_BASE_URL")), "/")
-	if !strings.HasPrefix(strings.ToLower(baseURL), "https://") {
-		return errors.New("APP_BASE_URL must use HTTPS when APP_ENV=production")
-	}
 	missing := []string{}
-	for _, key := range []string{"APP_ALLOWED_ORIGINS", "APP_ENCRYPTION_KEY", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"} {
+	for _, key := range []string{"APP_ALLOWED_ORIGINS", "APP_ENCRYPTION_KEY", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "TOURNAMENT_BASE_URL"} {
 		if strings.TrimSpace(os.Getenv(key)) == "" {
 			missing = append(missing, key)
 		}
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("production configuration missing: %s", strings.Join(missing, ", "))
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("APP_BASE_URL")), "/")
+	if !strings.HasPrefix(strings.ToLower(baseURL), "https://") {
+		return errors.New("APP_BASE_URL must use HTTPS when APP_ENV=production")
+	}
+	tournamentURL := strings.TrimRight(strings.TrimSpace(os.Getenv("TOURNAMENT_BASE_URL")), "/")
+	if !strings.HasPrefix(strings.ToLower(tournamentURL), "https://") {
+		return errors.New("TOURNAMENT_BASE_URL must use HTTPS when APP_ENV=production")
 	}
 	if len(configuredGoogleRedirectURLs()) == 0 {
 		return errors.New("production configuration missing: GOOGLE_REDIRECT_URLS or GOOGLE_REDIRECT_URL")
@@ -360,9 +366,32 @@ func main() {
 	defer db.Close()
 
 	a := &app{db: db, monitoring: newAPIMonitoring()}
+	if len(os.Args) > 1 {
+		var job func(context.Context, []string) error
+		switch os.Args[1] {
+		case "media-migrate":
+			job = a.runMediaMigration
+		case "media-cleanup":
+			job = a.runMediaCleanup
+		}
+		if job != nil {
+			if err := job(context.Background(), os.Args[2:]); err != nil {
+				log.Fatal(err)
+			}
+			return
+		}
+	}
 	if err := a.migrate(context.Background()); err != nil {
 		log.Fatal(err)
 	}
+	if err := a.migrateTournament(context.Background()); err != nil {
+		log.Fatal(err)
+	}
+	if err := a.migrateMediaSchema(context.Background()); err != nil {
+		log.Fatal(err)
+	}
+	a.tournamentHub = newTournamentRealtimeHub(db)
+	go a.tournamentHub.run(context.Background())
 	if err := os.MkdirAll(bookingSlipStorageDir(), 0o750); err != nil {
 		log.Fatal(err)
 	}
@@ -377,7 +406,6 @@ func main() {
 	go a.runExpiredBookingHoldCleanup(context.Background())
 	go a.runBookingSlipOKRetry(context.Background())
 	go a.runRateLimitCleanup(context.Background())
-	go a.runBookingSlipCleanup(context.Background())
 	go a.refreshAdminTelegramWebhooks(context.Background())
 	a.tts = newTTSService(db)
 
@@ -391,8 +419,12 @@ func main() {
 	mux.HandleFunc("/api/booking-telegram/webhook/", a.handleBookingTelegramWebhook)
 	mux.HandleFunc("/api/public-auth/", a.handlePublicAuth)
 	mux.HandleFunc("/api/public-booking/", a.handlePublicBooking)
+	mux.HandleFunc("/api/tournament/", a.handleTournamentRoutes)
+	mux.HandleFunc("/api/public-tournament/", a.handlePublicTournamentRoutes)
 	mux.HandleFunc("/api/profile/", a.handleProfile)
 	mux.HandleFunc("/api/member-avatar/", a.serveMemberAvatar)
+	mux.HandleFunc("/api/media/", a.serveManagedImage)
+	mux.HandleFunc("/api/media/stage", a.stageManagedImage)
 	mux.HandleFunc("/api/supervisor/summary", a.handleSupervisorSummary)
 	mux.HandleFunc("/api/supervisor/session-detail", a.handleSupervisorSessionDetail)
 	mux.HandleFunc("/api/sessions/unlock", a.handleUnlockByPasscode)
@@ -863,10 +895,12 @@ func (a *app) migrate(ctx context.Context) error {
 			member_enabled boolean not null default false,
 			booking_enabled boolean not null default false,
 			pos_enabled boolean not null default false,
+			tournament_enabled boolean not null default false,
 			updated_by text not null default '',
 			updated_at timestamptz not null default now()
 		);
 		alter table admin_features add column if not exists pos_enabled boolean not null default false;
+		alter table admin_features add column if not exists tournament_enabled boolean not null default false;
 		create table if not exists public_users (
 			id text primary key,
 			google_sub text not null unique,
@@ -1033,6 +1067,7 @@ func (a *app) migrate(ctx context.Context) error {
 		alter table booking_settings add column if not exists payment_qr_mode text not null default 'generated';
 		alter table booking_settings add column if not exists payment_qr_image text not null default '';
 		alter table booking_settings add column if not exists telegram_bot_fingerprint text not null default '';
+		alter table booking_settings add column if not exists booking_paused boolean not null default false;
 		alter table booking_settings add column if not exists booking_acceptance_enabled boolean not null default false;
 		alter table booking_settings add column if not exists booking_acceptance_open_time time;
 		alter table booking_settings add column if not exists booking_acceptance_close_time time;
@@ -1210,6 +1245,8 @@ func (a *app) migrate(ctx context.Context) error {
 		create index if not exists idx_booking_courts_admin on booking_courts(admin_id, active, sort_order);
 		create index if not exists idx_bookings_admin_time on bookings(admin_id, start_at, end_at);
 		create index if not exists idx_bookings_admin_status_created on bookings(admin_id,status,created_at desc,id);
+		create index if not exists idx_bookings_member_outstanding on bookings(admin_id,member_id,created_at desc)
+			where member_id is not null and (status in ('hold','pending_review') or (status='confirmed' and payment_status<>'paid'));
 		create index if not exists idx_matches_session_phase_id on matches(session_id,phase,id desc);
 		create index if not exists idx_players_session_active_id on players(session_id,active,id);
 		create index if not exists idx_payment_events_session_created on player_payment_events(session_id,created_at desc,id desc);
@@ -6379,7 +6416,7 @@ func (a *app) withCORS(next http.Handler) http.Handler {
 		w.Header().Set("X-Request-ID", requestID)
 		origin := r.Header.Get("Origin")
 		allowed := origin == ""
-		for _, candidate := range strings.Split(os.Getenv("APP_ALLOWED_ORIGINS")+","+os.Getenv("APP_BASE_URL")+","+os.Getenv("POS_BASE_URL"), ",") {
+		for _, candidate := range strings.Split(os.Getenv("APP_ALLOWED_ORIGINS")+","+os.Getenv("APP_BASE_URL")+","+os.Getenv("POS_BASE_URL")+","+os.Getenv("TOURNAMENT_BASE_URL"), ",") {
 			if strings.TrimSpace(candidate) != "" && strings.EqualFold(strings.TrimRight(origin, "/"), strings.TrimRight(strings.TrimSpace(candidate), "/")) {
 				allowed = true
 				break
@@ -6422,7 +6459,9 @@ func (a *app) withCORS(next http.Handler) http.Handler {
 		_, hasBackofficeSession := readSessionCookie(r, backofficeSessionKind)
 		_, hasPublicSession := readSessionCookie(r, publicSessionKind)
 		_, hasPOSStaffSession := readSessionCookie(r, posStaffSessionKind)
-		if unsafe && (hasAdminSession || hasBackofficeSession || hasPublicSession || hasPOSStaffSession) && r.Header.Get("X-CSRF-Token") != csrfToken {
+		_, hasTournamentStaffSession := readSessionCookie(r, tournamentStaffSessionKind)
+		_, hasTournamentDirectorSession := readSessionCookie(r, tournamentDirectorSessionKind)
+		if unsafe && (hasAdminSession || hasBackofficeSession || hasPublicSession || hasPOSStaffSession || hasTournamentStaffSession || hasTournamentDirectorSession) && r.Header.Get("X-CSRF-Token") != csrfToken {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "invalid csrf token"})
 			return
 		}

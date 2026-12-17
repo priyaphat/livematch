@@ -127,9 +127,10 @@ func (a *app) runRateLimitCleanup(ctx context.Context) {
 }
 
 type adminFeatures struct {
-	MemberEnabled  bool `json:"memberEnabled"`
-	BookingEnabled bool `json:"bookingEnabled"`
-	POSEnabled     bool `json:"posEnabled"`
+	MemberEnabled     bool `json:"memberEnabled"`
+	BookingEnabled    bool `json:"bookingEnabled"`
+	POSEnabled        bool `json:"posEnabled"`
+	TournamentEnabled bool `json:"tournamentEnabled"`
 }
 
 func randUUID() string {
@@ -377,6 +378,7 @@ type bookingSettingsRecord struct {
 	TelegramChatID             string `json:"telegramChatId"`
 	TelegramConfigured         bool   `json:"telegramConfigured"`
 	TelegramWebhookURL         string `json:"telegramWebhookUrl"`
+	BookingPaused              bool   `json:"bookingPaused"`
 	BookingAcceptanceEnabled   bool   `json:"bookingAcceptanceEnabled"`
 	BookingAcceptanceOpenTime  string `json:"bookingAcceptanceOpenTime"`
 	BookingAcceptanceCloseTime string `json:"bookingAcceptanceCloseTime"`
@@ -428,6 +430,9 @@ func validatePublicBookingWindow(settings bookingSettingsRecord, start, end, now
 }
 
 func bookingAcceptanceOpen(settings bookingSettingsRecord, now time.Time) bool {
+	if settings.BookingPaused {
+		return false
+	}
 	if !settings.BookingAcceptanceEnabled {
 		return true
 	}
@@ -481,6 +486,7 @@ type bookingRecord struct {
 type publicBookingQueue struct {
 	ID               string   `json:"id"`
 	Status           string   `json:"status"`
+	PaymentStatus    string   `json:"paymentStatus"`
 	HoldExpiresAt    string   `json:"holdExpiresAt,omitempty"`
 	TotalPriceTHB    int      `json:"totalPriceThb"`
 	StartAt          string   `json:"startAt"`
@@ -489,9 +495,22 @@ type publicBookingQueue struct {
 	PromptPayPayload string   `json:"promptPayPayload,omitempty"`
 }
 
+const memberNameMaxRunes = 30
+
+func memberNameChanged(current, candidate string) bool {
+	return strings.TrimSpace(current) != strings.TrimSpace(candidate)
+}
+
+func validateChangedMemberName(current, candidate string) error {
+	if memberNameChanged(current, candidate) && utf8.RuneCountInString(strings.TrimSpace(candidate)) > memberNameMaxRunes {
+		return errors.New("member_name_too_long")
+	}
+	return nil
+}
+
 func (a *app) features(ctx context.Context, adminID string) adminFeatures {
 	var f adminFeatures
-	_ = a.db.QueryRowContext(ctx, `select member_enabled, booking_enabled, pos_enabled from admin_features where admin_id = $1`, adminID).Scan(&f.MemberEnabled, &f.BookingEnabled, &f.POSEnabled)
+	_ = a.db.QueryRowContext(ctx, `select member_enabled, booking_enabled, pos_enabled, tournament_enabled from admin_features where admin_id = $1`, adminID).Scan(&f.MemberEnabled, &f.BookingEnabled, &f.POSEnabled, &f.TournamentEnabled)
 	return f
 }
 
@@ -502,6 +521,8 @@ func (a *app) requireFeature(w http.ResponseWriter, r *http.Request, adminID, fe
 		enabled = f.BookingEnabled
 	} else if feature == "pos" {
 		enabled = f.POSEnabled
+	} else if feature == "tournament" {
+		enabled = f.TournamentEnabled
 	}
 	if !enabled {
 		if feature == "pos" {
@@ -530,7 +551,7 @@ func (a *app) handleBackofficeAdminFeatures(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(r.Context(), `insert into admin_features (admin_id, member_enabled, booking_enabled, pos_enabled, updated_by) values ($1,$2,$3,$4,$5) on conflict (admin_id) do update set member_enabled=excluded.member_enabled, booking_enabled=excluded.booking_enabled, pos_enabled=excluded.pos_enabled, updated_by=excluded.updated_by, updated_at=now()`, adminID, body.MemberEnabled, body.BookingEnabled, body.POSEnabled, actor); err != nil {
+	if _, err = tx.ExecContext(r.Context(), `insert into admin_features (admin_id, member_enabled, booking_enabled, pos_enabled, tournament_enabled, updated_by) values ($1,$2,$3,$4,$5,$6) on conflict (admin_id) do update set member_enabled=excluded.member_enabled, booking_enabled=excluded.booking_enabled, pos_enabled=excluded.pos_enabled, tournament_enabled=excluded.tournament_enabled, updated_by=excluded.updated_by, updated_at=now()`, adminID, body.MemberEnabled, body.BookingEnabled, body.POSEnabled, body.TournamentEnabled, actor); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
@@ -540,7 +561,17 @@ func (a *app) handleBackofficeAdminFeatures(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	_ = a.insertActivityLogTx(r.Context(), tx, "backoffice", actor, "update_admin_features", "admin_user", adminID, map[string]any{"memberEnabled": body.MemberEnabled, "bookingEnabled": body.BookingEnabled, "posEnabled": body.POSEnabled})
+	if !body.TournamentEnabled {
+		if _, err = tx.ExecContext(r.Context(), `update tournament_staff_sessions s set revoked_at=coalesce(s.revoked_at,now()) from tournament_staff ts where ts.id=s.staff_id and ts.admin_id=$1`, adminID); err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		if _, err = tx.ExecContext(r.Context(), `update tournament_director_sessions s set revoked_at=coalesce(s.revoked_at,now()) from tournament_officials o where o.id=s.official_id and o.admin_id=$1`, adminID); err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	_ = a.insertActivityLogTx(r.Context(), tx, "backoffice", actor, "update_admin_features", "admin_user", adminID, map[string]any{"memberEnabled": body.MemberEnabled, "bookingEnabled": body.BookingEnabled, "posEnabled": body.POSEnabled, "tournamentEnabled": body.TournamentEnabled})
 	if err = tx.Commit(); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
@@ -1147,6 +1178,13 @@ func (a *app) patchMember(w http.ResponseWriter, r *http.Request, adminID, membe
 	if name == "" {
 		name = current.Name
 	}
+	if err := validateChangedMemberName(current.Name, name); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"code":  "member_name_too_long",
+			"error": "ชื่อสมาชิกต้องไม่เกิน 30 ตัวอักษร",
+		})
+		return
+	}
 	phone := oldPhone
 	var err error
 	if strings.TrimSpace(b.Phone) != "" {
@@ -1218,7 +1256,7 @@ func (a *app) ensureBookingSettings(ctx context.Context, adminID string) (bookin
 	var s bookingSettingsRecord
 	var open, close string
 	var tokenHash, botToken, webhookID, secretHash, acceptanceOpen, acceptanceClose, slipKey string
-	err := a.db.QueryRowContext(ctx, `select public_token_hash,public_token,to_char(open_time,'HH24:MI'),to_char(close_time,'HH24:MI'),interval_minutes,allow_overnight,use_same_price,promptpay_type,promptpay_id,promptpay_receiver_name,bank_account_number,payment_qr_mode,payment_qr_image,logo_data,telegram_bot_token,telegram_chat_id,telegram_webhook_id,telegram_secret_hash,booking_acceptance_enabled,coalesce(to_char(booking_acceptance_open_time,'HH24:MI'),''),coalesce(to_char(booking_acceptance_close_time,'HH24:MI'),''),allow_past_booking,single_slot_purchase_enabled,popup_enabled,show_booker_name,popup_image,popup_revision,slipok_enabled,slipok_branch_id,slipok_api_key,slipok_monthly_cap,slipok_limit_enabled,block_account_enabled,block_ip_enabled,block_duration_minutes from booking_settings where admin_id=$1`, adminID).Scan(&tokenHash, &s.PublicToken, &open, &close, &s.IntervalMinutes, &s.AllowOvernight, &s.UseSamePrice, &s.PromptPayType, &s.PromptPayID, &s.PromptPayReceiverName, &s.BankAccountNumber, &s.PaymentQRMode, &s.PaymentQRImage, &s.LogoData, &botToken, &s.TelegramChatID, &webhookID, &secretHash, &s.BookingAcceptanceEnabled, &acceptanceOpen, &acceptanceClose, &s.AllowPastBooking, &s.SingleSlotPurchaseEnabled, &s.PopupEnabled, &s.ShowBookerName, &s.PopupImage, &s.PopupRevision, &s.SlipOKEnabled, &s.SlipOKBranchID, &slipKey, &s.SlipOKMonthlyCap, &s.SlipOKLimitEnabled, &s.BlockAccountEnabled, &s.BlockIPEnabled, &s.BlockDurationMinutes)
+	err := a.db.QueryRowContext(ctx, `select public_token_hash,public_token,to_char(open_time,'HH24:MI'),to_char(close_time,'HH24:MI'),interval_minutes,allow_overnight,use_same_price,promptpay_type,promptpay_id,promptpay_receiver_name,bank_account_number,payment_qr_mode,payment_qr_image,logo_data,telegram_bot_token,telegram_chat_id,telegram_webhook_id,telegram_secret_hash,booking_paused,booking_acceptance_enabled,coalesce(to_char(booking_acceptance_open_time,'HH24:MI'),''),coalesce(to_char(booking_acceptance_close_time,'HH24:MI'),''),allow_past_booking,single_slot_purchase_enabled,popup_enabled,show_booker_name,popup_image,popup_revision,slipok_enabled,slipok_branch_id,slipok_api_key,slipok_monthly_cap,slipok_limit_enabled,block_account_enabled,block_ip_enabled,block_duration_minutes from booking_settings where admin_id=$1`, adminID).Scan(&tokenHash, &s.PublicToken, &open, &close, &s.IntervalMinutes, &s.AllowOvernight, &s.UseSamePrice, &s.PromptPayType, &s.PromptPayID, &s.PromptPayReceiverName, &s.BankAccountNumber, &s.PaymentQRMode, &s.PaymentQRImage, &s.LogoData, &botToken, &s.TelegramChatID, &webhookID, &secretHash, &s.BookingPaused, &s.BookingAcceptanceEnabled, &acceptanceOpen, &acceptanceClose, &s.AllowPastBooking, &s.SingleSlotPurchaseEnabled, &s.PopupEnabled, &s.ShowBookerName, &s.PopupImage, &s.PopupRevision, &s.SlipOKEnabled, &s.SlipOKBranchID, &slipKey, &s.SlipOKMonthlyCap, &s.SlipOKLimitEnabled, &s.BlockAccountEnabled, &s.BlockIPEnabled, &s.BlockDurationMinutes)
 	if errors.Is(err, sql.ErrNoRows) {
 		token := randHex(24)
 		_, err = a.db.ExecContext(ctx, `insert into booking_settings (admin_id,public_token_hash,public_token) values ($1,$2,$3)`, adminID, tokenDigest(token), token)
@@ -1334,6 +1372,9 @@ func (a *app) handleAdminBooking(w http.ResponseWriter, r *http.Request, user ad
 		a.changeBookingCourt(w, r, user, strings.TrimPrefix(path, "/courts/"))
 	case r.Method == http.MethodPost && path == "/bookings":
 		a.createAdminBooking(w, r, user)
+	case r.Method == http.MethodPatch && strings.HasPrefix(path, "/bookings/") && strings.HasSuffix(path, "/reschedule"):
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/bookings/"), "/reschedule")
+		a.rescheduleAdminBooking(w, r, user, id)
 	case r.Method == http.MethodPost && path == "/closures":
 		a.createClosure(w, r, user)
 	case r.Method == http.MethodDelete && strings.HasPrefix(path, "/closures/"):
@@ -1344,6 +1385,97 @@ func (a *app) handleAdminBooking(w http.ResponseWriter, r *http.Request, user ad
 	default:
 		writeJSON(w, 404, map[string]string{"error": "not found"})
 	}
+}
+
+func (a *app) rescheduleAdminBooking(w http.ResponseWriter, r *http.Request, user adminUser, bookingID string) {
+	var body struct {
+		CourtID string `json:"courtId"`
+		StartAt string `json:"startAt"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&body) != nil || strings.TrimSpace(body.CourtID) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ข้อมูลสนามหรือเวลาใหม่ไม่ถูกต้อง", "code": "BOOKING_RESCHEDULE_INVALID"})
+		return
+	}
+	newStart, err := parseBookingTime(body.StartAt)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "วันหรือเวลาใหม่ไม่ถูกต้อง", "code": "BOOKING_RESCHEDULE_INVALID"})
+		return
+	}
+	settings, err := a.ensureBookingSettings(r.Context(), user.ID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "ไม่สามารถโหลดการตั้งค่าการจองได้"})
+		return
+	}
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "ไม่สามารถเริ่มย้ายการจองได้"})
+		return
+	}
+	defer tx.Rollback()
+	var oldCourtID, oldCourtName, status string
+	var oldStart, oldEnd time.Time
+	err = tx.QueryRowContext(r.Context(), `
+		select b.court_id,c.name,b.start_at,b.end_at,b.status
+		from bookings b join booking_courts c on c.id=b.court_id
+		where b.id=$1 and b.admin_id=$2 for update of b
+	`, bookingID, user.ID).Scan(&oldCourtID, &oldCourtName, &oldStart, &oldEnd, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "ไม่พบรายการจอง", "code": "BOOKING_NOT_FOUND"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "โหลดรายการจองไม่สำเร็จ"})
+		return
+	}
+	if status != "confirmed" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "ย้ายได้เฉพาะรายการที่ยืนยันแล้ว", "code": "BOOKING_NOT_CONFIRMED"})
+		return
+	}
+	duration := oldEnd.Sub(oldStart)
+	newEnd := newStart.Add(duration)
+	if err = validateAdminBookingWindow(settings, newStart, newEnd); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error(), "code": "BOOKING_RESCHEDULE_INVALID"})
+		return
+	}
+	var newCourtName string
+	if err = tx.QueryRowContext(r.Context(), `select name from booking_courts where id=$1 and admin_id=$2 and active and deleted_at is null`, body.CourtID, user.ID).Scan(&newCourtName); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ไม่พบสนามที่เลือก", "code": "BOOKING_COURT_NOT_FOUND"})
+		return
+	}
+	result, err := tx.ExecContext(r.Context(), `
+		update booking_occupancies set court_id=$3,occupied_range=tstzrange($4,$5,'[)')
+		where booking_id=$1 and admin_id=$2 and kind='booking' and active
+	`, bookingID, user.ID, body.CourtID, newStart, newEnd)
+	if err != nil {
+		if strings.Contains(err.Error(), "booking_occupancies_no_overlap") {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "ช่วงเวลาหรือสนามที่เลือกไม่ว่างแล้ว", "code": "BOOKING_SLOT_OCCUPIED"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "ย้ายช่วงเวลาจองไม่สำเร็จ"})
+		return
+	}
+	if affected, _ := result.RowsAffected(); affected != 1 {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "รายการจองนี้ไม่มีช่วงเวลาที่ใช้งานอยู่", "code": "BOOKING_OCCUPANCY_INACTIVE"})
+		return
+	}
+	if _, err = tx.ExecContext(r.Context(), `update bookings set court_id=$3,start_at=$4,end_at=$5,updated_at=now() where id=$1 and admin_id=$2`, bookingID, user.ID, body.CourtID, newStart, newEnd); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "บันทึกเวลาใหม่ไม่สำเร็จ"})
+		return
+	}
+	if err = a.insertActivityLogTx(r.Context(), tx, posActorType(user), posActorID(user), "reschedule_booking", "booking", bookingID, map[string]any{
+		"adminId":        user.ID,
+		"from":           map[string]any{"courtId": oldCourtID, "courtName": oldCourtName, "startAt": oldStart, "endAt": oldEnd},
+		"to":             map[string]any{"courtId": body.CourtID, "courtName": newCourtName, "startAt": newStart, "endAt": newEnd},
+		"pricePreserved": true,
+	}); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "บันทึกประวัติการย้ายไม่สำเร็จ"})
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "ย้ายการจองไม่สำเร็จ"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "rescheduled", "bookingId": bookingID, "courtId": body.CourtID, "courtName": newCourtName, "startAt": newStart.Format(time.RFC3339), "endAt": newEnd.Format(time.RFC3339)})
 }
 
 func bookingDashboardRange(now time.Time, period string) (time.Time, time.Time, string) {
@@ -1836,6 +1968,7 @@ func (a *app) saveBookingSettings(w http.ResponseWriter, r *http.Request, user a
 	var b struct {
 		OpenTime, CloseTime                                                                                                                                                                   string
 		IntervalMinutes                                                                                                                                                                       int
+		BookingPaused                                                                                                                                                                         *bool
 		AllowOvernight, UseSamePrice, BookingAcceptanceEnabled, AllowPastBooking, SingleSlotPurchaseEnabled, PopupEnabled, ShowBookerName, SlipOKEnabled, BlockAccountEnabled, BlockIPEnabled bool
 		PromptPayType, PromptPayID, PromptPayReceiverName, BankAccountNumber, TelegramBotToken, TelegramChatID                                                                                string
 		LogoData                                                                                                                                                                              *string `json:"logoData"`
@@ -1897,7 +2030,7 @@ func (a *app) saveBookingSettings(w http.ResponseWriter, r *http.Request, user a
 	if b.PaymentQRImage != nil {
 		paymentQRImage = *b.PaymentQRImage
 	}
-	if len(paymentQRImage) > 2_800_000 || !validImageData(paymentQRImage, true) {
+	if len(paymentQRImage) > 2_800_000 || !validManagedImage(paymentQRImage) {
 		writeJSON(w, 400, map[string]string{"error": "QR รับเงินต้องเป็น PNG/JPEG/WebP ไม่เกิน 2 MB"})
 		return
 	}
@@ -1913,7 +2046,7 @@ func (a *app) saveBookingSettings(w http.ResponseWriter, r *http.Request, user a
 	if b.PopupImage != nil {
 		popupImage = *b.PopupImage
 	}
-	if len(logoData) > 2_800_000 || !validImageData(logoData, true) {
+	if len(logoData) > 2_800_000 || !validManagedImage(logoData) {
 		writeJSON(w, 400, map[string]string{"error": "invalid logo"})
 		return
 	}
@@ -1927,7 +2060,7 @@ func (a *app) saveBookingSettings(w http.ResponseWriter, r *http.Request, user a
 			return
 		}
 	}
-	if len(popupImage) > 2_800_000 || !validImageData(popupImage, true) {
+	if len(popupImage) > 2_800_000 || !validManagedImage(popupImage) {
 		writeJSON(w, 400, map[string]string{"error": "รูป Popup ต้องเป็น PNG/JPEG/WebP ไม่เกิน 2 MB"})
 		return
 	}
@@ -1993,13 +2126,27 @@ func (a *app) saveBookingSettings(w http.ResponseWriter, r *http.Request, user a
 			return
 		}
 	}
-	_, err = a.db.ExecContext(r.Context(), `update booking_settings set open_time=$2,close_time=$3,interval_minutes=$4,allow_overnight=$5,use_same_price=$6,promptpay_type=$7,promptpay_id=$8,promptpay_receiver_name=$9,bank_account_number=$10,logo_data=$11,telegram_bot_token=$12,telegram_chat_id=$13,telegram_webhook_id=$14,telegram_secret_hash=$15,telegram_bot_fingerprint=$16,booking_acceptance_enabled=$17,booking_acceptance_open_time=nullif($18,'')::time,booking_acceptance_close_time=nullif($19,'')::time,single_slot_purchase_enabled=$20,popup_enabled=$21,popup_image=$22,popup_revision=$23,slipok_enabled=$24,slipok_branch_id=$25,slipok_api_key=$26,slipok_monthly_cap=$27,slipok_limit_enabled=$28,block_account_enabled=$29,block_ip_enabled=$30,block_duration_minutes=$31,payment_qr_mode=$32,payment_qr_image=$33,show_booker_name=$34,allow_past_booking=$35,updated_at=now() where admin_id=$1`, user.ID, b.OpenTime, b.CloseTime, b.IntervalMinutes, b.AllowOvernight, b.UseSamePrice, b.PromptPayType, b.PromptPayID, strings.TrimSpace(b.PromptPayReceiverName), b.BankAccountNumber, logoData, botEncrypted, strings.TrimSpace(b.TelegramChatID), webhookID, secretHash, botFingerprint, b.BookingAcceptanceEnabled, strings.TrimSpace(b.BookingAcceptanceOpenTime), strings.TrimSpace(b.BookingAcceptanceCloseTime), b.SingleSlotPurchaseEnabled, b.PopupEnabled, popupImage, popupRevision, b.SlipOKEnabled, normalizeSlipOKBranchID(b.SlipOKBranchID), slipOKEncrypted, b.SlipOKMonthlyCap, b.SlipOKLimitEnabled, b.BlockAccountEnabled, b.BlockIPEnabled, b.BlockDurationMinutes, b.PaymentQRMode, paymentQRImage, b.ShowBookerName, b.AllowPastBooking)
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": "บันทึกการตั้งค่าจองสนามไม่สำเร็จ"})
+		return
+	}
+	defer tx.Rollback()
+	if err = externalizeImages(r.Context(), tx, user.ID, "booking_branding", &logoData, &popupImage, &paymentQRImage); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "บันทึกรูปตั้งค่าการจองไม่สำเร็จ"})
+		return
+	}
+	_, err = tx.ExecContext(r.Context(), `update booking_settings set open_time=$2,close_time=$3,interval_minutes=$4,allow_overnight=$5,use_same_price=$6,promptpay_type=$7,promptpay_id=$8,promptpay_receiver_name=$9,bank_account_number=$10,logo_data=$11,telegram_bot_token=$12,telegram_chat_id=$13,telegram_webhook_id=$14,telegram_secret_hash=$15,telegram_bot_fingerprint=$16,booking_acceptance_enabled=$17,booking_acceptance_open_time=nullif($18,'')::time,booking_acceptance_close_time=nullif($19,'')::time,single_slot_purchase_enabled=$20,popup_enabled=$21,popup_image=$22,popup_revision=$23,slipok_enabled=$24,slipok_branch_id=$25,slipok_api_key=$26,slipok_monthly_cap=$27,slipok_limit_enabled=$28,block_account_enabled=$29,block_ip_enabled=$30,block_duration_minutes=$31,payment_qr_mode=$32,payment_qr_image=$33,show_booker_name=$34,allow_past_booking=$35,booking_paused=coalesce($36,booking_paused),updated_at=now() where admin_id=$1`, user.ID, b.OpenTime, b.CloseTime, b.IntervalMinutes, b.AllowOvernight, b.UseSamePrice, b.PromptPayType, b.PromptPayID, strings.TrimSpace(b.PromptPayReceiverName), b.BankAccountNumber, logoData, botEncrypted, strings.TrimSpace(b.TelegramChatID), webhookID, secretHash, botFingerprint, b.BookingAcceptanceEnabled, strings.TrimSpace(b.BookingAcceptanceOpenTime), strings.TrimSpace(b.BookingAcceptanceCloseTime), b.SingleSlotPurchaseEnabled, b.PopupEnabled, popupImage, popupRevision, b.SlipOKEnabled, normalizeSlipOKBranchID(b.SlipOKBranchID), slipOKEncrypted, b.SlipOKMonthlyCap, b.SlipOKLimitEnabled, b.BlockAccountEnabled, b.BlockIPEnabled, b.BlockDurationMinutes, b.PaymentQRMode, paymentQRImage, b.ShowBookerName, b.AllowPastBooking, b.BookingPaused)
 	if err != nil {
 		if strings.Contains(err.Error(), "idx_booking_settings_telegram_bot") {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "Telegram bot นี้ถูกใช้กับ admin อื่นแล้ว"})
 			return
 		}
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		writeJSON(w, 500, map[string]string{"error": "บันทึกการตั้งค่าจองสนามไม่สำเร็จ"})
 		return
 	}
 	if b.UseSamePrice {
@@ -2802,7 +2949,7 @@ func (a *app) writeBookingOverview(w http.ResponseWriter, r *http.Request, admin
 		s, err = a.ensureBookingSettings(r.Context(), adminID)
 	} else {
 		var acceptanceOpen, acceptanceClose string
-		err = a.db.QueryRowContext(r.Context(), `select allow_overnight,booking_acceptance_enabled,coalesce(to_char(booking_acceptance_open_time,'HH24:MI'),''),coalesce(to_char(booking_acceptance_close_time,'HH24:MI'),''),show_booker_name,allow_past_booking from booking_settings where admin_id=$1`, adminID).Scan(&s.AllowOvernight, &s.BookingAcceptanceEnabled, &acceptanceOpen, &acceptanceClose, &s.ShowBookerName, &s.AllowPastBooking)
+		err = a.db.QueryRowContext(r.Context(), `select allow_overnight,booking_paused,booking_acceptance_enabled,coalesce(to_char(booking_acceptance_open_time,'HH24:MI'),''),coalesce(to_char(booking_acceptance_close_time,'HH24:MI'),''),show_booker_name,allow_past_booking from booking_settings where admin_id=$1`, adminID).Scan(&s.AllowOvernight, &s.BookingPaused, &s.BookingAcceptanceEnabled, &acceptanceOpen, &acceptanceClose, &s.ShowBookerName, &s.AllowPastBooking)
 		s.BookingAcceptanceOpenTime = acceptanceOpen
 		s.BookingAcceptanceCloseTime = acceptanceClose
 	}
@@ -2878,7 +3025,7 @@ func (a *app) writeBookingOverview(w http.ResponseWriter, r *http.Request, admin
 		}
 	}
 	today := time.Now().In(bangkokLocation).Format("2006-01-02")
-	payload := map[string]any{"bookings": bookings, "closures": closures, "date": date, "serverNow": time.Now().Format(time.RFC3339), "bookingDateAllowed": s.AllowOvernight || date == today, "bookingAcceptanceOpen": bookingAcceptanceOpen(s, time.Now())}
+	payload := map[string]any{"bookings": bookings, "closures": closures, "date": date, "serverNow": time.Now().Format(time.RFC3339), "bookingDateAllowed": s.AllowOvernight || date == today, "bookingAcceptanceOpen": bookingAcceptanceOpen(s, time.Now()), "bookingPaused": s.BookingPaused}
 	if includeConfiguration {
 		if admin && r.URL.Query().Get("configurationScope") != "full" {
 			s.PaymentQRImage = ""
@@ -2918,7 +3065,7 @@ func (a *app) writeBookingOverview(w http.ResponseWriter, r *http.Request, admin
 		payload["settings"] = s
 	}
 	if !admin {
-		revisionRaw, _ := json.Marshal(map[string]any{"bookings": bookings, "closures": closures, "date": date, "bookingDateAllowed": payload["bookingDateAllowed"], "bookingAcceptanceOpen": payload["bookingAcceptanceOpen"]})
+		revisionRaw, _ := json.Marshal(map[string]any{"bookings": bookings, "closures": closures, "date": date, "bookingDateAllowed": payload["bookingDateAllowed"], "bookingAcceptanceOpen": payload["bookingAcceptanceOpen"], "bookingPaused": s.BookingPaused})
 		etag := `"` + shortHash(string(revisionRaw)) + `"`
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", "private, no-cache")
@@ -2984,12 +3131,16 @@ func (a *app) writePublicBookingQueues(w http.ResponseWriter, r *http.Request, a
 	}
 	rows, err := a.db.QueryContext(r.Context(), `
 		select b.id,coalesce(b.booking_batch_id,''),c.name,b.start_at,b.end_at,
-			b.total_price_thb,b.status,b.hold_expires_at
+			b.total_price_thb,b.status,b.payment_status,b.hold_expires_at
 		from bookings b
 		join booking_courts c on c.id=b.court_id
 		join members m on m.id=b.member_id
 		where b.admin_id=$1 and m.public_user_id=$2
-			and b.status='hold'
+			and (
+				(b.status='hold' and b.hold_expires_at > now())
+				or b.status='pending_review'
+				or (b.status='confirmed' and b.payment_status<>'paid')
+			)
 		order by b.created_at,b.start_at,c.sort_order
 	`, adminID, u.ID)
 	if err != nil {
@@ -3000,11 +3151,11 @@ func (a *app) writePublicBookingQueues(w http.ResponseWriter, r *http.Request, a
 	items := []publicBookingQueue{}
 	indexes := map[string]int{}
 	for rows.Next() {
-		var bookingID, batchID, courtName, status string
+		var bookingID, batchID, courtName, status, paymentStatus string
 		var start, end time.Time
 		var expires sql.NullTime
 		var total int
-		if err = rows.Scan(&bookingID, &batchID, &courtName, &start, &end, &total, &status, &expires); err != nil {
+		if err = rows.Scan(&bookingID, &batchID, &courtName, &start, &end, &total, &status, &paymentStatus, &expires); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
@@ -3014,7 +3165,7 @@ func (a *app) writePublicBookingQueues(w http.ResponseWriter, r *http.Request, a
 		}
 		index, exists := indexes[key]
 		if !exists {
-			item := publicBookingQueue{ID: key, Status: status, TotalPriceTHB: total, StartAt: start.Format(time.RFC3339), EndAt: end.Format(time.RFC3339), CourtNames: []string{courtName}}
+			item := publicBookingQueue{ID: key, Status: status, PaymentStatus: paymentStatus, TotalPriceTHB: total, StartAt: start.Format(time.RFC3339), EndAt: end.Format(time.RFC3339), CourtNames: []string{courtName}}
 			if expires.Valid {
 				item.HoldExpiresAt = expires.Time.Format(time.RFC3339)
 			}
@@ -3045,7 +3196,29 @@ func (a *app) writePublicBookingQueues(w http.ResponseWriter, r *http.Request, a
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "serverNow": time.Now().Format(time.RFC3339)})
+	blockedReason := ""
+	if len(items) > 0 {
+		blockedReason = publicBookingBlockedReason(items[0].Status, items[0].PaymentStatus)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items":            items,
+		"canCreateBooking": len(items) == 0,
+		"blockedReason":    blockedReason,
+		"serverNow":        time.Now().Format(time.RFC3339),
+	})
+}
+
+func publicBookingBlockedReason(status, paymentStatus string) string {
+	switch {
+	case status == "hold":
+		return "มีรายการจองที่รอชำระเงิน กรุณาชำระรายการเดิมก่อนจองใหม่"
+	case status == "pending_review":
+		return "มีรายการจองที่รอตรวจสอบการชำระเงิน กรุณารอผลตรวจสอบก่อนจองใหม่"
+	case status == "confirmed" && paymentStatus != "paid":
+		return "มีรายการจองที่ยังไม่ชำระเงิน กรุณาชำระหรือติดต่อผู้ดูแลก่อนจองใหม่"
+	default:
+		return ""
+	}
 }
 
 func mustBookingTime(value string) time.Time {
@@ -3263,18 +3436,12 @@ func (a *app) handlePublicBooking(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "logo not found"})
 			return
 		}
-		comma := strings.IndexByte(s.LogoData, ',')
-		if comma < 0 {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "logo not found"})
-			return
-		}
-		raw, decodeErr := base64.StdEncoding.DecodeString(s.LogoData[comma+1:])
+		raw, decodeErr := localImageBytes(r.Context(), a.db, adminID, "booking_branding", s.LogoData)
 		if decodeErr != nil {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "logo not found"})
 			return
 		}
-		contentType := strings.TrimPrefix(s.LogoData[:comma], "data:")
-		contentType = strings.TrimSuffix(contentType, ";base64")
+		contentType := http.DetectContentType(raw)
 		etag := `"` + shortHash(s.LogoData) + `"`
 		w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
 		w.Header().Set("ETag", etag)
@@ -3292,17 +3459,12 @@ func (a *app) handlePublicBooking(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "payment QR not found"})
 			return
 		}
-		comma := strings.IndexByte(s.PaymentQRImage, ',')
-		if comma < 0 {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "payment QR not found"})
-			return
-		}
-		raw, decodeErr := base64.StdEncoding.DecodeString(s.PaymentQRImage[comma+1:])
+		raw, decodeErr := localImageBytes(r.Context(), a.db, adminID, "booking_branding", s.PaymentQRImage)
 		if decodeErr != nil {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "payment QR not found"})
 			return
 		}
-		contentType := strings.TrimSuffix(strings.TrimPrefix(s.PaymentQRImage[:comma], "data:"), ";base64")
+		contentType := http.DetectContentType(raw)
 		etag := `"` + shortHash(s.PaymentQRImage) + `"`
 		w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
 		w.Header().Set("ETag", etag)
@@ -3366,6 +3528,10 @@ func (a *app) createPublicHold(w http.ResponseWriter, r *http.Request, adminID, 
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
+	if s.BookingPaused {
+		writeJSON(w, 403, map[string]string{"code": "booking_paused", "error": "ปิดรับจองชั่วคราว"})
+		return
+	}
 	if !bookingAcceptanceOpen(s, time.Now()) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "ขณะนี้อยู่นอกเวลาเปิดรับการจอง"})
 		return
@@ -3382,8 +3548,54 @@ func (a *app) createPublicHold(w http.ResponseWriter, r *http.Request, adminID, 
 		return
 	}
 	defer tx.Rollback()
+	var paused bool
+	if err = tx.QueryRowContext(r.Context(), `select booking_paused from booking_settings where admin_id=$1 for share`, adminID).Scan(&paused); err != nil {
+		writeJSON(w, 500, map[string]string{"error": "ตรวจสอบสถานะรับจองไม่สำเร็จ"})
+		return
+	}
+	if paused {
+		writeJSON(w, 403, map[string]string{"code": "booking_paused", "error": "ปิดรับจองชั่วคราว"})
+		return
+	}
 	if err = a.deleteExpiredHoldsTx(r.Context(), tx, adminID); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	// Serialize hold creation per member. Without this lock two browser tabs can
+	// both pass the outstanding-booking check before either one inserts a hold.
+	if err = tx.QueryRowContext(r.Context(), `
+		select name from members
+		where id=$1 and admin_id=$2 and public_user_id=$3 and active and deleted_at is null
+		for update
+	`, memberID, adminID, u.ID).Scan(&name); err != nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "member profile required"})
+		return
+	}
+	var outstandingID, outstandingBatchID, outstandingStatus, outstandingPaymentStatus string
+	err = tx.QueryRowContext(r.Context(), `
+		select id,coalesce(booking_batch_id,''),status,payment_status
+		from bookings
+		where admin_id=$1 and member_id=$2 and (
+			(status='hold' and hold_expires_at > now())
+			or status='pending_review'
+			or (status='confirmed' and payment_status<>'paid')
+		)
+		order by created_at,id
+		limit 1
+	`, adminID, memberID).Scan(&outstandingID, &outstandingBatchID, &outstandingStatus, &outstandingPaymentStatus)
+	if err == nil {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"code":          "BOOKING_PAYMENT_REQUIRED",
+			"error":         publicBookingBlockedReason(outstandingStatus, outstandingPaymentStatus),
+			"bookingId":     outstandingID,
+			"batchId":       outstandingBatchID,
+			"status":        outstandingStatus,
+			"paymentStatus": outstandingPaymentStatus,
+		})
+		return
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 

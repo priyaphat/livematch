@@ -39,10 +39,10 @@ function availability() {
   };
 }
 
-function apiMock({ holdError = false, queues = [] } = {}) {
+function apiMock({ holdError = false, queues = [], canCreateBooking, blockedReason = "" } = {}) {
   return vi.fn((url) => {
     if (url.includes("/availability")) return Promise.resolve(availability());
-    if (url.includes("/mine")) return Promise.resolve({ items: queues });
+    if (url.includes("/mine")) return Promise.resolve({ items: queues, canCreateBooking, blockedReason });
     if (url.includes("/public-auth/me"))
       return Promise.resolve({
         user: { name: "User" },
@@ -243,7 +243,10 @@ describe("PublicBookingPage", () => {
   });
 
   it("lists an active booking before the schedule and reopens its payment QR", async () => {
+    const blockedReason = "มีรายการจองที่รอชำระเงิน กรุณาชำระรายการเดิมก่อนจองใหม่";
     const apiRequest = apiMock({
+      canCreateBooking: false,
+      blockedReason,
       queues: [
         {
           id: "batch-active",
@@ -274,8 +277,11 @@ describe("PublicBookingPage", () => {
       ),
     );
     expect(wrapper.get('[data-testid="active-booking-queues"]').text()).toContain("สนาม 2");
-    expect(wrapper.get('[data-testid="active-booking-queues"]').text()).not.toContain("สนาม 3");
-    expect(wrapper.get('[data-testid="active-booking-queues"]').text()).not.toContain("รอตรวจสอบ");
+    expect(wrapper.get('[data-testid="active-booking-queues"]').text()).toContain("สนาม 3");
+    expect(wrapper.get('[data-testid="active-booking-queues"]').text()).toContain("รอตรวจสอบการชำระเงิน");
+    expect(wrapper.get('[data-testid="booking-blocked-reason"]').text()).toContain(blockedReason);
+    await wrapper.get('[data-testid="slot-court-1-960"]').trigger("click");
+    expect(wrapper.find('[data-testid="booking-summary"]').exists()).toBe(false);
     const reopenButton = wrapper
       .get('[data-testid="active-booking-queues"]')
       .findAll("button")

@@ -40,11 +40,15 @@ const loggingOut = ref(false);
 const avatarUploading = ref(false);
 const toastMessage = ref("");
 const paymentDetail = ref(null);
+const originalMemberName = ref("");
 const historyPages = reactive({ bookings: 1, payments: 1, matches: 1, pageSize: 10 });
 let clock;
 let toastTimer;
 let refreshingExpired = false;
 const upcomingCount = computed(() => Number(state.upcomingCount || 0));
+const profileNameLength = computed(() => Array.from(String(state.member?.name || "").trim()).length);
+const profileNameChanged = computed(() => String(state.member?.name || "").trim() !== originalMemberName.value.trim());
+const profileNameTooLong = computed(() => profileNameChanged.value && profileNameLength.value > 30);
 
 function handleSessionEnded(event) {
   state.member = null;
@@ -76,6 +80,7 @@ async function load() {
     });
     const data = await props.apiRequest(`/api/profile/${props.token}?${params}`);
     Object.assign(state, data);
+    originalMemberName.value = String(data.member?.name || "");
     if (data.serverNow) {
       state.clockOffsetMs = timestamp(data.serverNow) - Date.now();
       state.now = Date.now() + state.clockOffsetMs;
@@ -92,6 +97,10 @@ async function loadHistoryPage(section, page) {
 }
 async function save() {
   saveStatus.value = "";
+  if (profileNameTooLong.value) {
+    state.error = "ชื่อสมาชิกต้องไม่เกิน 30 ตัวอักษร";
+    return;
+  }
   try {
     await props.apiRequest(`/api/profile/${props.token}`, {
       method: "PATCH",
@@ -343,8 +352,8 @@ onUnmounted(() => {
               </div>
             </div>
             <label class="booking-field"
-              ><span>ชื่อ</span><input v-model="state.member.name"
-            /></label>
+              ><span class="flex justify-between"><span>ชื่อ</span><small :class="profileNameTooLong ? 'text-red-600' : 'text-stone-500'">{{ profileNameLength }}/30</small></span><input v-model="state.member.name" :maxlength="profileNameChanged || profileNameLength <= 30 ? 30 : undefined"
+            /><small :class="profileNameTooLong ? 'text-red-600' : 'text-stone-500'">{{ profileNameTooLong ? 'ชื่อสมาชิกต้องไม่เกิน 30 ตัวอักษร' : 'จำกัด 30 ตัวอักษรเมื่อเปลี่ยนชื่อ' }}</small></label>
             <label class="booking-field"
               ><span>เบอร์โทร</span
               ><input v-model="state.member.phone" inputmode="tel"
@@ -357,7 +366,7 @@ onUnmounted(() => {
           <p v-if="saveStatus" class="mt-3 text-sm font-bold text-court-700">
             {{ saveStatus }}
           </p>
-          <button class="booking-primary-button mt-5 h-12 w-full" @click="save">
+          <button class="booking-primary-button mt-5 h-12 w-full disabled:cursor-not-allowed disabled:opacity-50" :disabled="profileNameTooLong" @click="save">
             <Save class="h-4 w-4" />บันทึกข้อมูล
           </button>
         </aside>

@@ -49,4 +49,27 @@ describe('PublicProfilePage', () => {
     expect(wrapper.text()).toContain('สนามหน้า 2')
     wrapper.unmount()
   })
+
+  it('keeps an existing long Google name while saving another field and limits a changed name', async () => {
+    const legacyName = 'ชื่อสมาชิกจาก Google ที่ยาวเกินสามสิบตัวอักษรและต้องเก็บไว้'
+    const apiRequest = vi.fn((url, options = {}) => {
+      if (options.method === 'PATCH') return Promise.resolve({ status: 'ok' })
+      return Promise.resolve({
+        member: { name: legacyName, phone: '0812345678', email: 'user@example.com', active: true },
+        bookings: [], payments: [], matches: [], pagination: {}, serverNow: new Date().toISOString(),
+      })
+    })
+    const wrapper = mount(PublicProfilePage, { props: { apiRequest, token: 'profile-token', theme: 'light' } })
+    await flushPromises()
+    const fields = wrapper.findAll('.booking-field input')
+    await fields[1].setValue('0899999999')
+    await wrapper.find('button.booking-primary-button').trigger('click')
+    await flushPromises()
+    const patchCall = apiRequest.mock.calls.find(([, options]) => options?.method === 'PATCH')
+    expect(JSON.parse(patchCall[1].body).name).toBe(legacyName)
+
+    await fields[0].setValue('ก'.repeat(31))
+    expect(wrapper.text()).toContain('ชื่อสมาชิกต้องไม่เกิน 30 ตัวอักษร')
+    expect(wrapper.find('button.booking-primary-button').attributes('disabled')).toBeDefined()
+  })
 })

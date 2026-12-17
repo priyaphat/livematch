@@ -886,7 +886,7 @@ func (a *app) notifyTelegramCoinOrder(ctx context.Context, order coinPurchaseOrd
 	var resp *http.Response
 	client := &http.Client{Timeout: 12 * time.Second}
 	if order.SlipImage != "" {
-		resp, err = postTelegramPhoto(ctx, client, settings, order, text)
+		resp, err = a.postTelegramPhoto(ctx, client, settings, order, text)
 	} else {
 		resp, err = postTelegramMessage(ctx, client, settings, order, text)
 	}
@@ -922,8 +922,8 @@ func postTelegramMessage(ctx context.Context, client *http.Client, settings tele
 	return client.Do(req)
 }
 
-func postTelegramPhoto(ctx context.Context, client *http.Client, settings telegramNotifySettings, order coinPurchaseOrder, caption string) (*http.Response, error) {
-	raw, err := decodeDataURL(order.SlipImage)
+func (a *app) postTelegramPhoto(ctx context.Context, client *http.Client, settings telegramNotifySettings, order coinPurchaseOrder, caption string) (*http.Response, error) {
+	raw, err := localImageBytes(ctx, a.db, order.AdminID, "coin_slip", order.SlipImage)
 	if err != nil {
 		return nil, err
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -24,9 +25,11 @@ import (
 )
 
 const (
-	adminCookieName      = "livematch_admin_session"
-	backofficeCookieName = "livematch_backoffice_session"
-	posStaffCookieName   = "livematch_pos_staff_session"
+	adminCookieName              = "livematch_admin_session"
+	backofficeCookieName         = "livematch_backoffice_session"
+	posStaffCookieName           = "livematch_pos_staff_session"
+	tournamentStaffCookieName    = "livematch_tournament_staff_session"
+	tournamentDirectorCookieName = "livematch_tournament_director_session"
 )
 
 var (
@@ -167,6 +170,31 @@ func (a *app) handleAuthRoutes(w http.ResponseWriter, r *http.Request) {
 		a.handleAdminLogin(w, r)
 	case r.Method == http.MethodPost && action == "pos/login":
 		a.handlePOSAdminLogin(w, r)
+	case r.Method == http.MethodPost && action == "tournament/login":
+		a.handleTournamentLogin(w, r)
+	case r.Method == http.MethodPost && action == "tournament/logout":
+		a.handleTournamentLogout(w, r)
+	case r.Method == http.MethodGet && action == "tournament/me":
+		a.handleTournamentMe(w, r)
+	case r.Method == http.MethodPost && action == "tournament/director/login":
+		a.handleTournamentDirectorLogin(w, r)
+	case r.Method == http.MethodPost && action == "tournament/director/logout":
+		a.handleTournamentDirectorLogout(w, r)
+	case r.Method == http.MethodGet && action == "tournament/director/bootstrap":
+		a.handleTournamentDirectorBootstrap(w, r)
+	case r.Method == http.MethodGet && action == "tournament/director/me":
+		a.handleTournamentDirectorMe(w, r)
+	case action == "tournament/director/assessment":
+		a.tournamentAssessment(w, r, false)
+	case r.Method == http.MethodGet && action == "tournament/director/events":
+		a.tournamentEvents(w, r)
+	case strings.HasPrefix(action, "tournament/director/matches/"):
+		if a.withTournamentIdempotency(w, r, func(captured http.ResponseWriter, request *http.Request) {
+			a.tournamentMatchRoutes(captured, request, strings.TrimPrefix(action, "tournament/director/"))
+		}) {
+			return
+		}
+		a.tournamentMatchRoutes(w, r, strings.TrimPrefix(action, "tournament/director/"))
 	case r.Method == http.MethodPost && action == "pos/logout":
 		a.handlePOSLogout(w, r)
 	case r.Method == http.MethodPost && action == "logout":
@@ -680,12 +708,22 @@ func (a *app) handleAdminProfileBranding(w http.ResponseWriter, r *http.Request,
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "กรุณากรอกชื่อผู้ดูแล และใช้ชื่อไม่เกิน 100 ตัวอักษร"})
 		return
 	}
-	if len(body.LogoData) > 2_800_000 || !validImageData(body.LogoData, true) {
+	if len(body.LogoData) > 2_800_000 || !validManagedImage(body.LogoData) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "โลโก้ต้องเป็น PNG/JPEG/WebP ไม่เกิน 2 MB"})
 		return
 	}
-	if _, err := a.db.ExecContext(r.Context(), `update admin_users set name=$2,system_name=$3,logo_data=$4,updated_at=now() where id=$1`, user.ID, body.Name, body.SystemName, body.LogoData); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": "บันทึกโลโก้ไม่สำเร็จ"})
+		return
+	}
+	defer tx.Rollback()
+	if err := externalizeImages(r.Context(), tx, user.ID, "admin_branding", &body.LogoData); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "บันทึกโลโก้ไม่สำเร็จ"})
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(), `update admin_users set name=$2,system_name=$3,logo_data=$4,updated_at=now() where id=$1`, user.ID, body.Name, body.SystemName, body.LogoData); err != nil || tx.Commit() != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "บันทึกโลโก้ไม่สำเร็จ"})
 		return
 	}
 	user.Name = body.Name
@@ -972,7 +1010,22 @@ func (a *app) handleCreateCoinOrder(w http.ResponseWriter, r *http.Request, user
 	}
 	body.PackageID = strings.TrimSpace(body.PackageID)
 	body.SlipImage = strings.TrimSpace(body.SlipImage)
-	if (body.ProductType != "coin" && body.ProductType != "subscription") || body.PackageID == "" || body.SlipImage == "" {
+	slipReference := body.SlipImage
+	if fileID := managedImageID(slipReference); fileID != "" {
+		var key, mime string
+		if err := a.db.QueryRowContext(r.Context(), `select storage_key,mime_type from media_files
+			where id=$1 and owner_scope=$2 and kind='coin_slip' and staged_until>now()`, fileID, user.ID).Scan(&key, &mime); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "ไฟล์สลิปหมดอายุ กรุณาแนบใหม่"})
+			return
+		}
+		raw, err := readManagedImage(key)
+		if err != nil {
+			writeJSON(w, 400, map[string]string{"error": "อ่านไฟล์สลิปไม่สำเร็จ"})
+			return
+		}
+		body.SlipImage = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(raw)
+	}
+	if (body.ProductType != "coin" && body.ProductType != "subscription") || body.PackageID == "" || !validImageData(body.SlipImage, false) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "กรุณาเลือกโปรโมชันและอัปโหลดสลิป"})
 		return
 	}
@@ -1126,6 +1179,11 @@ func (a *app) handleCreateCoinOrder(w http.ResponseWriter, r *http.Request, user
 			return
 		}
 	}
+	slipURL := slipReference
+	if err = externalizeImages(r.Context(), tx, user.ID, "coin_slip", &slipURL); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "บันทึกไฟล์สลิปไม่สำเร็จ"})
+		return
+	}
 	if _, err = tx.ExecContext(r.Context(), `
 		insert into coin_purchase_orders (
 			id, admin_id, product_type, package_id, package_name, price_thb, coins, total_sessions, duration_days, slip_image, status,
@@ -1137,7 +1195,7 @@ func (a *app) handleCreateCoinOrder(w http.ResponseWriter, r *http.Request, user
 			case when $19 = 'slipok' then now() else null end,
 			case when $11 = 'approved' then now() else null end)
 	`, id, user.ID, order.ProductType, order.PackageID, order.PackageName, order.PriceTHB, order.Coins, order.TotalSessions, order.DurationDays,
-		body.SlipImage, orderStatus, slipCheck.TransRef, slipCheck.QRPayload, slipCheck.DetectedAmountTHB, slipCheck.DetectedPaidAt,
+		slipURL, orderStatus, slipCheck.TransRef, slipCheck.QRPayload, slipCheck.DetectedAmountTHB, slipCheck.DetectedPaidAt,
 		slipCheck.DetectedReceiver, slipCheck.VerificationStatus, slipCheck.VerificationNote, provider, providerStatus, providerErrorCode); err != nil {
 		if strings.Contains(err.Error(), "idx_coin_purchase_orders_pending_subscription") {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "มีรายการซื้อแพ็กเกจที่รอตรวจสอบอยู่แล้ว"})
@@ -1193,6 +1251,7 @@ func (a *app) handleCreateCoinOrder(w http.ResponseWriter, r *http.Request, user
 		return
 	}
 	order.AdminEmail = user.Email
+	order.SlipImage = slipURL
 	a.notifyTelegramCoinOrder(r.Context(), order, user)
 	a.handleAdminCoinShop(w, r, user)
 }
@@ -1732,6 +1791,7 @@ func (a *app) handleBackofficeSummary(w http.ResponseWriter, r *http.Request) {
 	ledger, _ := a.coinLedger(r.Context(), "", 30)
 	liveMatchCost, hasLiveMatchCost, _ := a.liveMatchCost(r.Context())
 	liveShareCost, hasLiveShareCost, _ := a.liveShareCost(r.Context())
+	tournamentFreeParticipants, tournamentCoinPerParticipant := a.tournamentPricing(r.Context())
 	packages, _ := a.coinPackages(r.Context(), false)
 	subscriptionPackages, _ := a.subscriptionPackages(r.Context(), false)
 	orders, _ := a.coinPurchaseOrders(r.Context(), "", true, 50)
@@ -1750,6 +1810,8 @@ func (a *app) handleBackofficeSummary(w http.ResponseWriter, r *http.Request) {
 		"coinLedger":                    ledger,
 		"liveMatchSessionCost":          nullableCost(liveMatchCost, hasLiveMatchCost),
 		"liveShareSessionCost":          nullableCost(liveShareCost, hasLiveShareCost),
+		"tournamentFreeParticipants":    tournamentFreeParticipants,
+		"tournamentCoinPerParticipant":  tournamentCoinPerParticipant,
 		"coinPackages":                  packages,
 		"subscriptionPackages":          subscriptionPackages,
 		"coinPaymentQrImage":            qrImage,
@@ -1785,12 +1847,15 @@ func (a *app) handleBackofficeBootstrap(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	tournamentFreeParticipants, tournamentCoinPerParticipant := a.tournamentPricing(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
-		"liveMatchSessionCost": liveMatchCost,
-		"liveShareSessionCost": liveShareCost,
-		"hasLiveMatchCost":     hasLiveMatchCost,
-		"hasLiveShareCost":     hasLiveShareCost,
-		"ttsUsage":             a.tts.usageSnapshot(r.Context()),
+		"liveMatchSessionCost":         liveMatchCost,
+		"liveShareSessionCost":         liveShareCost,
+		"hasLiveMatchCost":             hasLiveMatchCost,
+		"hasLiveShareCost":             hasLiveShareCost,
+		"tournamentFreeParticipants":   tournamentFreeParticipants,
+		"tournamentCoinPerParticipant": tournamentCoinPerParticipant,
+		"ttsUsage":                     a.tts.usageSnapshot(r.Context()),
 	})
 }
 
@@ -1944,12 +2009,25 @@ func (a *app) handleBackofficeAdminOptions(w http.ResponseWriter, r *http.Reques
 
 func (a *app) handleBackofficeSettings(w http.ResponseWriter, r *http.Request, actor string) {
 	var body struct {
-		LiveMatchSessionCost *int `json:"liveMatchSessionCost"`
-		LiveShareSessionCost *int `json:"liveShareSessionCost"`
+		LiveMatchSessionCost         *int `json:"liveMatchSessionCost"`
+		LiveShareSessionCost         *int `json:"liveShareSessionCost"`
+		TournamentFreeParticipants   *int `json:"tournamentFreeParticipants"`
+		TournamentCoinPerParticipant *int `json:"tournamentCoinPerParticipant"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	if body.LiveMatchSessionCost == nil || *body.LiveMatchSessionCost < 0 || body.LiveShareSessionCost == nil || *body.LiveShareSessionCost < 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid coin price"})
+		return
+	}
+	currentFree, currentPer := a.tournamentPricing(r.Context())
+	if body.TournamentFreeParticipants == nil {
+		body.TournamentFreeParticipants = &currentFree
+	}
+	if body.TournamentCoinPerParticipant == nil {
+		body.TournamentCoinPerParticipant = &currentPer
+	}
+	if *body.TournamentFreeParticipants < 0 || *body.TournamentCoinPerParticipant < 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid tournament price"})
 		return
 	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
@@ -1966,6 +2044,10 @@ func (a *app) handleBackofficeSettings(w http.ResponseWriter, r *http.Request, a
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	if _, err := tx.ExecContext(r.Context(), `insert into system_settings(key,value) values ('tournamentFreeParticipants',$1),('tournamentCoinPerParticipant',$2) on conflict(key) do update set value=excluded.value,updated_at=now()`, strconv.Itoa(*body.TournamentFreeParticipants), strconv.Itoa(*body.TournamentCoinPerParticipant)); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
 	if _, err := tx.ExecContext(r.Context(), `
 		insert into system_settings (key, value)
 		values ('liveShareSessionCoinCost', $1)
@@ -1974,7 +2056,7 @@ func (a *app) handleBackofficeSettings(w http.ResponseWriter, r *http.Request, a
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	if err := a.insertActivityLogTx(r.Context(), tx, "backoffice", actor, "update_session_coin_cost", "system_settings", "sessionCoinCost", map[string]any{"liveMatchCost": *body.LiveMatchSessionCost, "liveShareCost": *body.LiveShareSessionCost}); err != nil {
+	if err := a.insertActivityLogTx(r.Context(), tx, "backoffice", actor, "update_session_coin_cost", "system_settings", "sessionCoinCost", map[string]any{"liveMatchCost": *body.LiveMatchSessionCost, "liveShareCost": *body.LiveShareSessionCost, "tournamentFreeParticipants": *body.TournamentFreeParticipants, "tournamentCoinPerParticipant": *body.TournamentCoinPerParticipant}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
@@ -1982,7 +2064,7 @@ func (a *app) handleBackofficeSettings(w http.ResponseWriter, r *http.Request, a
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "liveMatchSessionCost": *body.LiveMatchSessionCost, "liveShareSessionCost": *body.LiveShareSessionCost})
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "liveMatchSessionCost": *body.LiveMatchSessionCost, "liveShareSessionCost": *body.LiveShareSessionCost, "tournamentFreeParticipants": *body.TournamentFreeParticipants, "tournamentCoinPerParticipant": *body.TournamentCoinPerParticipant})
 }
 
 func (a *app) handleBackofficeCoinShop(w http.ResponseWriter, r *http.Request, actor string) {
@@ -2040,6 +2122,11 @@ func (a *app) handleBackofficeCoinShop(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	defer tx.Rollback()
+	body.PaymentQrImage = strings.TrimSpace(body.PaymentQrImage)
+	if !validManagedImage(body.PaymentQrImage) || externalizeImages(r.Context(), tx, "coin-shop", "coin_qr", &body.PaymentQrImage) != nil {
+		writeJSON(w, 400, map[string]string{"error": "รูป QR ชำระเงินไม่ถูกต้อง"})
+		return
+	}
 	if _, err = tx.ExecContext(r.Context(), `
 		insert into system_settings (key, value)
 		values ('coinPaymentQrImage', $1)

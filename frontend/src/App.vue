@@ -71,6 +71,7 @@ const PublicProfilePage = defineAsyncComponent(() => import('./pages/PublicProfi
 const apiUrl = import.meta.env.VITE_API_URL || ''
 const routePath = window.location.pathname
 const adminFeaturePage = routePath === '/admin/members' ? 'members' : routePath === '/admin/booking' ? 'booking' : ''
+const adminReturnLoadingKey = 'livematch_admin_return_loading'
 const publicBookingToken = routePath.startsWith('/booking/') ? routePath.slice('/booking/'.length).split('/')[0] : ''
 const publicProfileToken = routePath.startsWith('/p/') ? routePath.slice('/p/'.length).split('/')[0] : ''
 const isPublicBookingSurface = Boolean(publicBookingToken || publicProfileToken)
@@ -308,6 +309,8 @@ const forms = reactive({
   backofficeCoinNote: '',
 	backofficeLiveMatchCost: null,
 	backofficeLiveShareCost: null,
+	backofficeTournamentFreeParticipants: 20,
+	backofficeTournamentCoinPerParticipant: 10,
 	backofficeSettingsSaving: false,
   backofficeCoinPackages: [],
   backofficeSubscriptionPackages: [],
@@ -454,12 +457,33 @@ const auth = reactive({
   promptPayAvailable: false,
   subscriptionEligibility: { canPurchase: true, reason: '', renewal: false, estimatedStartDate: '' },
   coinOrders: [],
-  features: { memberEnabled: false, bookingEnabled: false, posEnabled: false },
+  features: { memberEnabled: false, bookingEnabled: false, posEnabled: false, tournamentEnabled: false },
   memberCount: 0,
   bookingCount: 0,
   posSaleCount: 0,
   branding: { systemName: '', logoData: '' }
 })
+const adminFeatureAuthChecking = ref(Boolean(adminFeaturePage))
+const adminReturnAuthChecking = ref(!adminFeaturePage && sessionStorage.getItem(adminReturnLoadingKey) === '1')
+let adminFeatureAuthFallbackTimer = null
+
+function finishAdminFeatureAuthCheck() {
+  adminFeatureAuthChecking.value = false
+  adminReturnAuthChecking.value = false
+  if (!adminFeaturePage) sessionStorage.removeItem(adminReturnLoadingKey)
+  if (adminFeatureAuthFallbackTimer) {
+    window.clearTimeout(adminFeatureAuthFallbackTimer)
+    adminFeatureAuthFallbackTimer = null
+  }
+}
+
+function handleAdminReturnPageShow() {
+  if (adminFeaturePage || sessionStorage.getItem(adminReturnLoadingKey) !== '1') return
+  adminReturnAuthChecking.value = true
+  if (adminFeatureAuthFallbackTimer) window.clearTimeout(adminFeatureAuthFallbackTimer)
+  adminFeatureAuthFallbackTimer = window.setTimeout(finishAdminFeatureAuthCheck, 8000)
+  void restoreAdminAccount(true)
+}
 
 watch(
   () => auth.branding?.systemName,
@@ -526,6 +550,7 @@ function handleSessionEnded(event) {
   state.session.unlocked = false
   state.tab = 'home'
   clearAdminNavigation()
+  sessionStorage.removeItem(adminReturnLoadingKey)
   showToast(sessionEndedMessage(code))
 }
 
@@ -904,6 +929,12 @@ onMounted(() => {
 	}, 1000)
   state.theme = persistTheme(readStoredTheme())
   installDomTranslator(() => document.body)
+  if (adminFeaturePage) {
+    adminFeatureAuthFallbackTimer = window.setTimeout(finishAdminFeatureAuthCheck, 8000)
+  } else if (adminReturnAuthChecking.value) {
+    adminFeatureAuthFallbackTimer = window.setTimeout(finishAdminFeatureAuthCheck, 8000)
+  }
+  window.addEventListener('pageshow', handleAdminReturnPageShow)
   const params = new URLSearchParams(window.location.search)
   if (params.get('mode')) {
     forms.authMode = params.get('mode')
@@ -944,6 +975,7 @@ async function confirmVerifyEmail(token) {
 }
 
 onUnmounted(() => {
+  window.removeEventListener('pageshow', handleAdminReturnPageShow)
   window.removeEventListener('keydown', handleDashboardAnnouncementKeydown)
 	window.removeEventListener('livematch:session-ended', handleSessionEnded)
 	window.removeEventListener('livematch:booking-blocked', handleBookingBlocked)
@@ -952,6 +984,7 @@ onUnmounted(() => {
 	if (billingSyncTimer) window.clearInterval(billingSyncTimer)
 	if (idleWaitAlertTimer) window.clearInterval(idleWaitAlertTimer)
 	if (bookingBlockTimer) window.clearInterval(bookingBlockTimer)
+  if (adminFeatureAuthFallbackTimer) window.clearTimeout(adminFeatureAuthFallbackTimer)
   stopSharedRefresh()
   stopAnnouncementAudio()
   announcementAudioCache.dispose()
@@ -1161,6 +1194,8 @@ async function restoreBackoffice() {
     forms.backofficeSummary = await loadBackofficeBootstrap()
     forms.backofficeLiveMatchCost = forms.backofficeSummary.liveMatchSessionCost
     forms.backofficeLiveShareCost = forms.backofficeSummary.liveShareSessionCost
+    forms.backofficeTournamentFreeParticipants = forms.backofficeSummary.tournamentFreeParticipants ?? 20
+    forms.backofficeTournamentCoinPerParticipant = forms.backofficeSummary.tournamentCoinPerParticipant ?? 10
     backoffice.loaded = { system: true }
     backoffice.unlocked = true
   } catch (error) {
@@ -1180,6 +1215,8 @@ async function loadBackoffice() {
     })
     forms.backofficeLiveMatchCost = forms.backofficeSummary.liveMatchSessionCost
     forms.backofficeLiveShareCost = forms.backofficeSummary.liveShareSessionCost
+    forms.backofficeTournamentFreeParticipants = forms.backofficeSummary.tournamentFreeParticipants ?? 20
+    forms.backofficeTournamentCoinPerParticipant = forms.backofficeSummary.tournamentCoinPerParticipant ?? 10
     backoffice.loaded = { system: true }
     backoffice.unlocked = true
     forms.backofficePassword = ''
@@ -1477,7 +1514,9 @@ async function saveBackofficeSettings() {
       headers: backofficeAuthHeaders(),
       body: JSON.stringify({
         liveMatchSessionCost: Number(forms.backofficeLiveMatchCost),
-        liveShareSessionCost: Number(forms.backofficeLiveShareCost)
+        liveShareSessionCost: Number(forms.backofficeLiveShareCost),
+        tournamentFreeParticipants: Number(forms.backofficeTournamentFreeParticipants),
+        tournamentCoinPerParticipant: Number(forms.backofficeTournamentCoinPerParticipant)
       })
 		})
     mergeBackofficeSummary(payload)
@@ -1752,7 +1791,7 @@ function applyAdminPayload(payload) {
   auth.liveMatchSessionCost = payload.liveMatchSessionCost ?? null
   auth.liveShareSessionCost = payload.liveShareSessionCost ?? null
   auth.benefits = payload.benefits || { discountPercent: 0, pricing: {}, subscription: null }
-  auth.features = payload.features || { memberEnabled: false, bookingEnabled: false, posEnabled: false }
+  auth.features = payload.features || { memberEnabled: false, bookingEnabled: false, posEnabled: false, tournamentEnabled: false }
   auth.memberCount = Number(payload.memberCount || 0)
   auth.bookingCount = Number(payload.bookingCount || 0)
   auth.posSaleCount = Number(payload.posSaleCount || 0)
@@ -1765,7 +1804,10 @@ function applyAdminPayload(payload) {
 
 function navigateAdminFeature(feature) {
   const paths = { members: '/admin/members', booking: '/admin/booking' }
-  if (paths[feature]) window.location.href = paths[feature]
+  if (paths[feature]) {
+    sessionStorage.setItem(adminReturnLoadingKey, '1')
+    window.location.href = paths[feature]
+  }
 }
 
 async function saveBackofficeAdminFeatures(features) {
@@ -1870,6 +1912,7 @@ async function restoreAdminAccount(restoreNavigation = false) {
     }
   } finally {
     auth.ready = true
+    if (adminFeaturePage || adminReturnAuthChecking.value) finishAdminFeatureAuthCheck()
   }
 }
 
@@ -1885,6 +1928,7 @@ async function logout() {
   state.session.unlocked = false
   state.tab = 'home'
   clearAdminNavigation()
+  sessionStorage.removeItem(adminReturnLoadingKey)
   forms.authPassword = ''
   forms.loginError = ''
 }
@@ -2273,28 +2317,33 @@ watch(
   { deep: true }
 )
 
-function readImageFile(file, callback) {
+async function handleCoinSlipFile(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
   if (!file) return
-  if (!file.type.startsWith('image/')) {
-    showToast('กรุณาเลือกไฟล์รูปภาพ')
-    return
+  forms.coinSlipImage = ''
+  const body = new FormData()
+  body.append('file', file)
+  try {
+    const uploaded = await api('/api/media/stage?kind=coin_slip', { method: 'POST', body })
+    forms.coinSlipImage = uploaded.url
+  } catch (error) {
+    showToast(error.message || 'บันทึกสลิปไม่สำเร็จ')
   }
-  const reader = new FileReader()
-  reader.onload = () => callback(String(reader.result || ''))
-  reader.onerror = () => showToast('อ่านไฟล์รูปไม่สำเร็จ')
-  reader.readAsDataURL(file)
 }
 
-function handleCoinSlipFile(event) {
-  readImageFile(event.target.files?.[0], (dataUrl) => {
-    forms.coinSlipImage = dataUrl
-  })
-}
-
-function handleBackofficeQrFile(event) {
-  readImageFile(event.target.files?.[0], (dataUrl) => {
-    forms.backofficeCoinPaymentQrImage = dataUrl
-  })
+async function handleBackofficeQrFile(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+  const body = new FormData()
+  body.append('file', file)
+  try {
+    const uploaded = await api('/api/media/stage?kind=coin_qr', { method: 'POST', body })
+    forms.backofficeCoinPaymentQrImage = uploaded.url
+  } catch (error) {
+    showToast(error.message || 'บันทึกรูป QR ไม่สำเร็จ')
+  }
 }
 
 async function createSession() {
@@ -4249,6 +4298,15 @@ const pageProps = computed(() => ({
     <BackofficePage v-else-if="backoffice.isPage" v-bind="pageProps" />
     <PublicBookingPage v-else-if="publicBookingToken" :api-request="api" :token="publicBookingToken" :theme="state.theme" @toggle-theme="toggleTheme" />
     <PublicProfilePage v-else-if="publicProfileToken" :api-request="api" :token="publicProfileToken" :theme="state.theme" @toggle-theme="toggleTheme" />
+    <section v-else-if="adminFeatureAuthChecking || adminReturnAuthChecking" data-testid="admin-feature-auth-spinner" class="fixed inset-0 z-[190] grid min-h-screen place-items-center bg-paper-50 px-5 text-center text-stone-950 dark:bg-paper-900 dark:text-white">
+      <div class="flex flex-col items-center">
+        <div class="grid h-16 w-16 place-items-center rounded-2xl border border-court-200 bg-white shadow-soft dark:border-court-900 dark:bg-stone-900">
+          <RefreshCw class="h-8 w-8 animate-spin text-court-600 dark:text-court-300" />
+        </div>
+        <p class="mt-5 text-lg font-black">กำลังตรวจสอบสิทธิ์ผู้ดูแล</p>
+        <p class="mt-1 text-sm font-semibold text-stone-500 dark:text-stone-400">{{ adminFeaturePage ? `กำลังเปิด${adminFeaturePage === 'members' ? 'ระบบสมาชิก' : 'ระบบจองสนาม'}...` : 'กำลังกลับเข้าสู่ Admin Dashboard...' }}</p>
+      </div>
+    </section>
     <MemberAdminPage v-else-if="adminFeaturePage === 'members' && auth.user" :api-request="api" :auth="auth" :show-toast="showToast" />
     <BookingAdminPage v-else-if="adminFeaturePage === 'booking' && auth.user" :api-request="api" :auth="auth" />
     <AuthPage v-else-if="adminFeaturePage" v-bind="pageProps" />

@@ -167,7 +167,9 @@ describe('BookingAdminPage', () => {
   })
 
   it('uploads and selects a bank-generated payment QR image', async () => {
+    const mediaUrl = '/api/media/mf-aabbccddeeff00112233445566778899aabbccdd'
     const apiRequest = vi.fn((url) => {
+      if (url === '/api/media/stage?kind=booking_branding') return Promise.resolve({ url: mediaUrl })
       if (url.includes('/slipok-quota')) return Promise.resolve({})
       return Promise.resolve(structuredClone(overview()))
     })
@@ -184,9 +186,12 @@ describe('BookingAdminPage', () => {
     await wrapper.findAll('button').find((button) => button.text().includes('บันทึกตั้งค่า')).trigger('click')
 
     const saveCall = apiRequest.mock.calls.find(([url, options]) => url === '/api/admin/booking/settings' && options?.method === 'PUT')
+    const uploadCall = apiRequest.mock.calls.find(([url]) => url === '/api/media/stage?kind=booking_branding')
     const payload = JSON.parse(saveCall[1].body)
+    expect(uploadCall[1].method).toBe('POST')
+    expect(uploadCall[1].body.get('file').name).toBe('payment-qr.png')
     expect(payload.paymentQrMode).toBe('uploaded')
-    expect(payload.paymentQrImage).toMatch(/^data:image\/png;base64,/)
+    expect(payload.paymentQrImage).toBe(mediaUrl)
     wrapper.unmount()
   })
 
@@ -608,6 +613,29 @@ describe('BookingAdminPage', () => {
     await vi.waitFor(() => expect(apiRequest.mock.calls.some(([url]) => url === '/api/admin/booking/bookings')).toBe(true))
     const request = apiRequest.mock.calls.find(([url]) => url === '/api/admin/booking/bookings')
     expect(JSON.parse(request[1].body).memberId).toBe('member-1')
+    wrapper.unmount()
+  })
+
+  it('moves one confirmed booking while keeping the operation on its original booking id', async () => {
+    const payload = overview()
+    payload.bookings[0].status = 'confirmed'
+    payload.bookings[0].paymentStatus = 'paid'
+    const apiRequest = vi.fn((url) => Promise.resolve(
+      url.includes('/reschedule') ? { status: 'rescheduled' } : structuredClone(payload)
+    ))
+    const wrapper = mount(BookingAdminPage, { props: { apiRequest } })
+    await vi.waitFor(() => expect(wrapper.find('.booking-state--busy').exists()).toBe(true))
+    await wrapper.find('.booking-state--busy').trigger('click')
+    await wrapper.findAll('button').find((button) => button.text().includes('ย้ายเวลา / สนาม')).trigger('click')
+
+    const form = wrapper.get('[aria-labelledby="booking-reschedule-title"] form')
+    await form.get('input[type="datetime-local"]').setValue(`${testTomorrow}T19:00`)
+    await form.trigger('submit')
+
+    await vi.waitFor(() => expect(apiRequest.mock.calls.some(([url]) => url === '/api/admin/booking/bookings/booking-1/reschedule')).toBe(true))
+    const request = apiRequest.mock.calls.find(([url]) => url.endsWith('/booking-1/reschedule'))
+    expect(request[1].method).toBe('PATCH')
+    expect(JSON.parse(request[1].body)).toEqual({ courtId: 'court-1', startAt: `${testTomorrow}T19:00` })
     wrapper.unmount()
   })
 })

@@ -32,6 +32,42 @@ func TestNormalizePhoneProducesTenantSafeE164Value(t *testing.T) {
 	}
 }
 
+func TestValidateChangedMemberName(t *testing.T) {
+	thirty := strings.Repeat("ก", 30)
+	thirtyOne := strings.Repeat("ก", 31)
+	legacyGoogleName := strings.Repeat("ชื่อจาก Google ", 4)
+	if err := validateChangedMemberName("ชื่อเดิม", thirty); err != nil {
+		t.Fatalf("30-rune name should be accepted: %v", err)
+	}
+	if err := validateChangedMemberName("ชื่อเดิม", thirtyOne); err == nil {
+		t.Fatal("31-rune changed name should be rejected")
+	}
+	if err := validateChangedMemberName(legacyGoogleName, "  "+legacyGoogleName+"  "); err != nil {
+		t.Fatalf("unchanged legacy Google name must remain editable: %v", err)
+	}
+}
+
+func TestPublicBookingBlockedReason(t *testing.T) {
+	tests := []struct {
+		status, payment string
+		blocked         bool
+	}{
+		{"hold", "unpaid", true},
+		{"pending_review", "pending", true},
+		{"confirmed", "unpaid", true},
+		{"confirmed", "paid", false},
+		{"cancelled", "unpaid", false},
+		{"rejected", "rejected", false},
+		{"expired", "unpaid", false},
+	}
+	for _, test := range tests {
+		got := publicBookingBlockedReason(test.status, test.payment)
+		if (got != "") != test.blocked {
+			t.Fatalf("status=%s payment=%s blocked=%v, want %v", test.status, test.payment, got != "", test.blocked)
+		}
+	}
+}
+
 func TestPhoneSearchDigits(t *testing.T) {
 	tests := map[string]string{
 		"0882250419":      "0882250419",
