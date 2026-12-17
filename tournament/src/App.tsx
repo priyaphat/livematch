@@ -1,3 +1,4 @@
+import { AssessmentView } from './components/level2/AssessmentView';
 import React, { useEffect, useState } from 'react';
 import {
   ChevronLeft,
@@ -290,10 +291,17 @@ const MainWorkspace: React.FC = () => {
   }
 
   // Standalone Public Player Status & Bracket Portal
+  if (portalMode === 'assessment_public') {
+    const token = new URLSearchParams(window.location.search).get('tournament') ?? '';
+    const editKey = new URLSearchParams(window.location.hash.slice(1)).get('edit') ?? '';
+    return <main className="min-h-screen bg-[#F7F6F2] p-4 text-[#141D2B] dark:bg-[#0B121C] dark:text-[#F3F5F8]"><AssessmentView endpoint={`/api/public-tournament/assessment?token=${encodeURIComponent(token)}`} publicMode editKey={editKey} /></main>;
+  }
+
   if (portalMode === 'public_status') {
     return (
       <div className="min-h-[100dvh] bg-[#F7F6F2] dark:bg-[#0B121C] text-[#141D2B] dark:text-[#F3F5F8]">
         <PublicPlayerStatusPage />
+        <ConfirmModal />
         <ToastStack />
       </div>
     );

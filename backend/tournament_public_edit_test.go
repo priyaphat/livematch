@@ -173,7 +173,19 @@ func TestPublicPlayerEditsPostgres(t *testing.T) {
 	exec(`insert into tournament_matches(id,tournament_id,admin_id,match_code,stage,payload)
 		values($1,$2,$3,'QA-01','group',jsonb_build_object('teamAId',$4::text))`, entry, tid, owner, entry)
 	call("PATCH", "", change(entry, 4, map[string]any{"skillVideoUrl": "https://example.com/after-publish"}), nil, 409)
-	exec(`update tournament_entries set withdrawn_at=now(),document_status='approved' where id=$1`, other)
+	exec(`update tournament_entries set document_status='approved' where id=$1`, other)
+	for _, attempt := range []struct {
+		verification string
+		want         int
+	}{{"wrong", 404}, {verify, 200}} {
+		body, _ := json.Marshal(map[string]string{"code": code + "other", "verification": attempt.verification})
+		r := httptest.NewRequest(http.MethodPost, "/api/public-tournament/player-status/withdraw?token=stale-token", bytes.NewReader(body))
+		w := httptest.NewRecorder()
+		a.handlePublicTournamentRoutes(w, r)
+		if w.Code != attempt.want {
+			t.Fatalf("unexpected withdrawal response: %d %s", w.Code, w.Body)
+		}
+	}
 	call("POST", "", map[string]any{"code": code + "other", "verification": verify}, nil, 409)
 
 	exec(`insert into admin_features(admin_id,tournament_enabled) values($1,true)

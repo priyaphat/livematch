@@ -114,6 +114,7 @@ interface PublicStateResponse {
   serverTime: string;
   streamCursor?: number;
   venueMatchIds?: string[];
+  assessmentPublic?: boolean;
 }
 
 function tabLabelsForManifest(tab: PublicScoreTab) {
@@ -1460,6 +1461,13 @@ export const PublicLiveScoreView: React.FC = () => {
                 <span>{t.label}</span>
               </button>
             ))}
+            {publicData?.assessmentPublic && (
+              <a href={`?mode=assessment&tournament=${encodeURIComponent(new URLSearchParams(window.location.search).get('tournament') || activeTournament.publicToken || '')}`}
+                target="_blank" rel="noopener noreferrer"
+                className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg bg-[#F7F6F2] px-3.5 py-2 text-xs font-semibold dark:bg-[#0B121C]">
+                <ShieldCheck className="h-4 w-4" /> ประเมินมือ
+              </a>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

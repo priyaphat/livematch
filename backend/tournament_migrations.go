@@ -214,6 +214,19 @@ func (a *app) migrateTournament(ctx context.Context) error {
 			version=version+1,updated_at=now()
 			where char_length(payload->>'teamAName')>30 or char_length(payload->>'teamBName')>30;
 
+		create table if not exists tournament_assessment_settings (
+			tournament_id text primary key references tournaments(id) on delete cascade,
+			admin_id text not null references admin_users(id) on delete cascade,
+			config jsonb not null, version bigint not null default 1
+		);
+		create table if not exists tournament_assessment_scores (
+			tournament_id text not null references tournaments(id) on delete cascade,
+			admin_id text not null references admin_users(id) on delete cascade,
+			entry_id text not null references tournament_entries(id) on delete cascade,
+			slot integer not null check(slot in (1,2)), evaluator_id text not null, level_id text not null,
+			updated_at timestamptz not null default now(),
+			primary key(tournament_id,entry_id,slot,evaluator_id)
+		);
 		insert into system_settings(key,value) values('tournamentFreeParticipants','20') on conflict(key) do nothing;
 		insert into system_settings(key,value) values('tournamentCoinPerParticipant','10') on conflict(key) do nothing;
 	`)

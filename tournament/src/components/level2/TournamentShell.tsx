@@ -11,6 +11,7 @@ import { useApp, type WorkspaceView } from '../../context/AppContext';
 import { Tournament } from '../../types/tournament';
 import { StatusIndicator } from '../common/UIPrimitives';
 import { getStatusTone } from '../level1/TournamentListView';
+import { AssessmentView } from './AssessmentView';
 import { ApprovalAndPaymentView } from './ApprovalAndPaymentView';
 import { MemberView } from './MemberView';
 import { ReportView } from './ReportView';
@@ -58,6 +59,7 @@ export const TournamentShell: React.FC<{ tournament: Tournament }> = ({ tourname
       icon: <ShieldCheck className="w-4 h-4" />,
       badge: totalApprovalBadge,
     },
+    { id: 'assessment', label: 'ประเมินมือ', shortLabel: 'ประเมินมือ', icon: <ShieldCheck className="w-4 h-4" /> },
     { id: 'report', label: 'รายงาน (Report)', shortLabel: 'รายงาน', icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'setting', label: 'ตั้งค่ารายการ', shortLabel: 'ตั้งค่า', icon: <Settings className="w-4 h-4" /> },
   ];
@@ -158,6 +160,7 @@ export const TournamentShell: React.FC<{ tournament: Tournament }> = ({ tourname
           {tab === 'home' && <TournamentHomeView tournament={tournament} onNavigate={navigate} />}
           {tab === 'tournament' && <TournamentDrawView tournament={tournament} />}
           {tab === 'member' && <MemberView tournament={tournament} />}
+          {tab === 'assessment' && <AssessmentView key={tournament.id} endpoint={`/api/tournament/assessment?tournamentId=${encodeURIComponent(tournament.id)}`} />}
           {tab === 'approval' && <ApprovalAndPaymentView tournament={tournament} />}
           {tab === 'report' && <ReportView tournament={tournament} />}
           {tab === 'setting' && <TournamentSettingView tournament={tournament} />}

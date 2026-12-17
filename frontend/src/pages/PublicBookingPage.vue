@@ -98,8 +98,9 @@ const displayDate = computed(() =>
 );
 const canChangeBookingDate = computed(() => true);
 const canCreateBooking = computed(() => state.canCreateBooking !== false);
-const canBookSelectedDate = computed(() => state.bookingDateAllowed !== false && state.bookingAcceptanceOpen !== false && canCreateBooking.value);
+const canBookSelectedDate = computed(() => !state.bookingPaused && state.bookingDateAllowed !== false && state.bookingAcceptanceOpen !== false && canCreateBooking.value);
 const bookingClosedMessage = computed(() => {
+  if (state.bookingPaused) return "ปิดรับจองชั่วคราว";
   if (!canCreateBooking.value) return state.blockedReason || "กรุณาชำระหรือรอผลตรวจสอบรายการเดิมก่อนจองใหม่";
   if (state.bookingDateAllowed === false) return "วันนี้ไม่ได้เปิดให้จองล่วงหน้า สามารถดูตารางได้อย่างเดียว";
   if (state.bookingAcceptanceOpen === false) return `ขณะนี้อยู่นอกเวลาเปิดรับการจอง${state.settings.bookingAcceptanceOpenTime ? ` · เปิด ${state.settings.bookingAcceptanceOpenTime}–${state.settings.bookingAcceptanceCloseTime} น.` : ''}`;

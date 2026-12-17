@@ -1,3 +1,4 @@
+import { AssessmentView } from '../level2/AssessmentView';
 import { showTournamentMatchCode, tournamentMatchLabel, tournamentTeamLabel } from '../../utils/tournamentMatchDisplay';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -200,6 +201,7 @@ export const DirectorPortal: React.FC = () => {
   const practiceStartInFlight = useRef(false);
 
   // Assigned list filters
+  const [showAssessment, setShowAssessment] = useState(false);
   const [dateFilter, setDateFilter] = useState(() =>
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
   );
@@ -403,6 +405,7 @@ export const DirectorPortal: React.FC = () => {
     setAuthedUmpire(null);
     setActiveMatchId(null);
     localStorage.removeItem('lm_director_active_match');
+    setShowAssessment(false);
   };
 
   const assignedMatches = useMemo(() => {
@@ -2218,6 +2221,12 @@ export const DirectorPortal: React.FC = () => {
   // VIEW 3: POST-AUTH ASSIGNED MATCHES LOBBY (Mobile App Shell)
   // =====================================================================
   if (!authedUmpire) return null;
+  if (showAssessment) return (
+    <main className="p-4">
+      <button type="button" className="mb-4 rounded-lg border px-3 py-2 text-sm" onClick={() => setShowAssessment(false)}>กลับรายการคู่</button>
+      <AssessmentView endpoint="/api/auth/tournament/director/assessment" />
+    </main>
+  );
   return (
     <div className="min-h-[100dvh] flex flex-col bg-[#F7F6F2] dark:bg-[#0B121C] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       {/* App Header */}
@@ -2276,6 +2285,7 @@ export const DirectorPortal: React.FC = () => {
 
       {/* Main Scrollable Match Lobby */}
       <div className="mx-auto w-full max-w-[1600px] flex-1 space-y-4 px-4 py-4 xl:px-6">
+        <button type="button" className="rounded-lg border border-[#263850] px-3 py-2 text-sm font-semibold" onClick={() => setShowAssessment(true)}>ประเมินมือ</button>
         {/* Filter Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-1 p-1 rounded-xl bg-[#EFECE4] dark:bg-[#1B293D] overflow-x-auto max-w-full">

@@ -19,11 +19,12 @@ import {
   DivisionConfig,
   MatchRecord,
   PaymentStatus,
+  TournamentEntryMember,
   VerifyStatus,
 } from '../../types/tournament';
 import { PlacementAwareKnockoutBrackets } from '../common/KnockoutBracketCanvas';
 import { EmptyStateCard, QRCodeMatrix, StatusIndicator, TeamLogoBadge, buildTeamLogoMap } from '../common/UIPrimitives';
-import { formatThaiDateTime } from '../../utils/registration';
+import { formatThaiDateTime, registrationAthleteNames } from '../../utils/registration';
 import { TOURNAMENT_IMAGE_UPLOAD_HELP } from '../../utils/imageUpload';
 import { PublicPlayerEditForm, useVerifiedPlayerImage, type EditCredentials } from './PublicPlayerEditForm';
 
@@ -58,6 +59,10 @@ interface PublicPlayerStatusPayload {
     lastName: string;
     nickname: string;
     partnerName?: string;
+    partnerFirstName?: string;
+    partnerLastName?: string;
+    partnerNickname?: string;
+    members?: Pick<TournamentEntryMember, 'firstName' | 'lastName' | 'nickname'>[];
     photoUrl?: string;
     partnerPhotoUrl?: string;
     club: string;
@@ -205,32 +210,26 @@ export const PublicPlayerStatusPage: React.FC = () => {
   };
 
   const requestWithdraw = () => {
-    if (!data?.player.canWithdraw) return;
+    if (!data?.player.canWithdraw || !verified) return;
     requestConfirm({
       title: 'ยืนยันถอนใบสมัคร?',
       description: `ต้องการถอนใบสมัครของทีม ${data.player.teamName} ใช่หรือไม่ ข้อมูลจะยังถูกเก็บเป็นประวัติ แต่จะคืนโควต้าและไม่นำทีมเข้าสายการแข่งขัน`,
-      confirmLabel: 'ใช่, ถอนใบสมัคร',
-      cancelLabel: 'ไม่ถอน',
+      confirmLabel: 'ใช่ (Y) ถอนใบสมัคร',
+      cancelLabel: 'ไม่ (N)',
       destructive: true,
       onConfirm: async () => {
-        try {
-          await apiFetch('/api/public/player-status/withdraw', {
-            method: 'POST',
-            body: JSON.stringify({
-              code: codeInput.trim() || data.player.registrationCode,
-              verification: verificationInput.trim(),
-            }),
-          });
-          await performLookup(codeInput.trim() || data.player.registrationCode);
-          notify('success', 'ถอนใบสมัครเรียบร้อยแล้ว');
-        } catch (err) {
-          notify('error', err instanceof Error ? err.message : 'ถอนใบสมัครไม่สำเร็จ');
-        }
+        await apiFetch('/api/public/player-status/withdraw', {
+          method: 'POST',
+          body: JSON.stringify(verified),
+        });
+        await performLookup(verified.code, verified.verification);
+        notify('success', 'ถอนใบสมัครเรียบร้อยแล้ว');
       },
     });
   };
 
   const division = data?.tournament.divisions.find((d) => d.id === data.player.divisionId);
+  const athleteNames = registrationAthleteNames(data?.player ?? {});
   const teamLogos = useMemo(
     () =>
       data
@@ -409,8 +408,7 @@ export const PublicPlayerStatusPage: React.FC = () => {
                     <div>
                       <div className="text-[11px] text-[#525C6B] dark:text-[#9AA8BC]">นักกีฬา 1</div>
                       <div className="font-bold">
-                        {data.player.firstName} {data.player.lastName}
-                        {data.player.nickname ? ` (${data.player.nickname})` : ''}
+                        {athleteNames.primary.label || '-'}
                       </div>
                     </div>
                   </div>
@@ -426,7 +424,7 @@ export const PublicPlayerStatusPage: React.FC = () => {
                       )}
                       <div>
                         <div className="text-[11px] text-[#525C6B] dark:text-[#9AA8BC]">นักกีฬา 2</div>
-                        <div className="font-bold">{data.player.partnerName || '-'}</div>
+                        <div className="font-bold">{athleteNames.partner.label || '-'}</div>
                       </div>
                     </div>
                   )}

@@ -390,6 +390,10 @@ func (a *app) handleTournamentRoutes(w http.ResponseWriter, r *http.Request) {
 
 func (a *app) handleTournamentRoutesWithoutIdempotency(w http.ResponseWriter, r *http.Request) {
 	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/tournament/"), "/")
+	if path == "assessment" {
+		a.tournamentAssessment(w, r, false)
+		return
+	}
 	if path == "bootstrap" && r.Method == http.MethodGet {
 		a.tournamentBootstrap(w, r)
 		return
@@ -1978,7 +1982,13 @@ func (a *app) tournamentRegistrationList(w http.ResponseWriter, r *http.Request)
 	} else if !summary {
 		a.attachTournamentSlipURLs(r.Context(), p.AdminID, items)
 	}
-	writeJSON(w, 200, map[string]any{"items": items, "counts": counts, "pagination": map[string]any{"page": page, "pageSize": pageSize, "total": total, "totalPages": totalPages}})
+	response := map[string]any{"items": items, "counts": counts, "pagination": map[string]any{"page": page, "pageSize": pageSize, "total": total, "totalPages": totalPages}}
+	if kind == "players" && summary && r.URL.Query().Get("withAssessment") == "true" {
+		if assessment := a.approvalAssessment(r.Context(), p.AdminID, tournamentID, items); assessment != nil {
+			response["assessment"] = assessment
+		}
+	}
+	writeJSON(w, 200, response)
 }
 
 func (a *app) tournamentEntryRoutes(w http.ResponseWriter, r *http.Request, path string) {
@@ -4697,6 +4707,14 @@ func (a *app) tournamentPromptPayForPublic(ctx context.Context, adminID string, 
 
 func (a *app) handlePublicTournamentRoutes(w http.ResponseWriter, r *http.Request) {
 	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/public-tournament/"), "/")
+	if path == "assessment" {
+		a.tournamentAssessment(w, r, true)
+		return
+	}
+	if path == "player-status/withdraw" && r.Method == http.MethodPost {
+		a.withdrawPublicTournamentPlayer(w, r)
+		return
+	}
 	if path == "player-status/edit" || path == "player-status/edit/image" {
 		a.handlePublicPlayerEdit(w, r, path == "player-status/edit/image")
 		return
@@ -4837,8 +4855,11 @@ func (a *app) handlePublicTournamentRoutes(w http.ResponseWriter, r *http.Reques
 		teams := a.publicTournamentTeams(r.Context(), adminID, tid, token, allTournamentSettings)
 		statusSummary := a.publicTournamentPrivateStatusSummary(r.Context(), adminID, tid)
 		venueMatchIDs, _ := venueQueueIDs(r.Context(), a.db, adminID, tid)
+		var assessmentPublic bool
+		_ = a.db.QueryRowContext(r.Context(), `select config->'public'='true'::jsonb from tournament_assessment_settings where admin_id=$1 and tournament_id=$2`, adminID, tid).Scan(&assessmentPublic)
+		assessmentPublic = assessmentPublic && a.features(r.Context(), adminID).TournamentEnabled
 		publicTournamentImageURLTree(tournament, token)
-		writeJSON(w, 200, map[string]any{"tournaments": []any{tournament}, "matches": matches, "teams": teams, "statusSummary": statusSummary, "venueMatchIds": venueMatchIDs, "serverTime": time.Now().UTC().Format(time.RFC3339), "streamCursor": cursor})
+		writeJSON(w, 200, map[string]any{"tournaments": []any{tournament}, "matches": matches, "teams": teams, "statusSummary": statusSummary, "venueMatchIds": venueMatchIDs, "assessmentPublic": assessmentPublic, "serverTime": time.Now().UTC().Format(time.RFC3339), "streamCursor": cursor})
 		return
 	}
 	if path == "player-status" && r.Method == http.MethodGet {
@@ -4941,76 +4962,6 @@ func (a *app) handlePublicTournamentRoutes(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, 200, map[string]any{"tournament": playerTournament, "player": player, "payment": payment, "teamMatches": teamMatches, "divisionMatches": matches})
 		return
 	}
-	if path == "player-status/withdraw" && r.Method == http.MethodPost {
-		var b map[string]any
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&b) != nil {
-			writeJSON(w, 400, map[string]string{"error": "ข้อมูลยืนยันการถอนใบสมัครไม่ถูกต้อง", "code": "invalid_request"})
-			return
-		}
-		code := strings.TrimSpace(stringValue(b["code"], ""))
-		verify := strings.TrimSpace(stringValue(b["verification"], ""))
-		if code == "" || verify == "" {
-			writeJSON(w, 400, map[string]string{"error": "กรุณาระบุเลขที่สมัครและรหัสยืนยัน", "code": "verification_required"})
-			return
-		}
-		tx, err := a.db.BeginTx(r.Context(), nil)
-		if err != nil {
-			writeJSON(w, 500, map[string]string{"error": "เริ่มถอนใบสมัครไม่สำเร็จ"})
-			return
-		}
-		defer tx.Rollback()
-		var entryID, hash, divisionID, format, paymentStatus string
-		var raw []byte
-		var waitingList bool
-		var amountPaid int64
-		var withdrawnAt sql.NullTime
-		err = tx.QueryRowContext(r.Context(), `select id,verification_code_hash,coalesce(division_id,''),format,payment_status,amount_paid_satang,payload,waiting_list,withdrawn_at from tournament_entries where admin_id=$1 and tournament_id=$2 and registration_code=$3 for update`, adminID, tid, code).Scan(&entryID, &hash, &divisionID, &format, &paymentStatus, &amountPaid, &raw, &waitingList, &withdrawnAt)
-		if err != nil || hash != tournamentSecretDigest(verify) {
-			writeJSON(w, 404, map[string]string{"error": "ไม่พบข้อมูลหรือรหัสยืนยันไม่ถูกต้อง", "code": "registration_not_found"})
-			return
-		}
-		if withdrawnAt.Valid {
-			writeJSON(w, 409, map[string]string{"error": "ใบสมัครนี้ถอนตัวแล้ว", "code": "registration_withdrawn"})
-			return
-		}
-		player := map[string]any{}
-		_ = json.Unmarshal(raw, &player)
-		var paymentRows, publishedMatches int
-		_ = tx.QueryRowContext(r.Context(), `select count(*) from tournament_payments where admin_id=$1 and tournament_id=$2 and entry_id=$3`, adminID, tid, entryID).Scan(&paymentRows)
-		_ = tx.QueryRowContext(r.Context(), `select count(*) from tournament_matches where admin_id=$1 and tournament_id=$2 and (payload->>'teamAId'=$3 or payload->>'teamBId'=$3)`, adminID, tid, entryID).Scan(&publishedMatches)
-		if paymentStatus != "unpaid" || amountPaid > 0 || strings.TrimSpace(stringValue(player["slipFileId"], "")) != "" || paymentRows > 0 {
-			writeJSON(w, 409, map[string]string{"error": "ส่งหลักฐานหรือมีรายการชำระเงินแล้ว กรุณาติดต่อผู้จัดเพื่อดำเนินการ", "code": "withdraw_payment_exists"})
-			return
-		}
-		if publishedMatches > 0 {
-			writeJSON(w, 409, map[string]string{"error": "ทีมถูกนำไป Publish สายการแข่งขันแล้ว กรุณาติดต่อผู้จัด", "code": "withdraw_draw_published"})
-			return
-		}
-		now := time.Now().In(time.FixedZone("Asia/Bangkok", 7*60*60))
-		player["withdrawn"] = true
-		player["withdrawnAt"] = now.Format(time.RFC3339)
-		player["withdrawnSource"] = "public"
-		next, _ := json.Marshal(player)
-		if _, err = tx.ExecContext(r.Context(), `update tournament_entries set withdrawn_at=$3,payload=$4,version=version+1,updated_at=now() where id=$1 and admin_id=$2`, entryID, adminID, now, next); err != nil {
-			writeJSON(w, 500, map[string]string{"error": "ถอนใบสมัครไม่สำเร็จ"})
-			return
-		}
-		if waitingList {
-			if err = rerankTournamentWaitingList(r.Context(), tx, adminID, tid, divisionID, format); err != nil {
-				writeJSON(w, 500, map[string]string{"error": "จัดลำดับ Waiting List ไม่สำเร็จ"})
-				return
-			}
-		}
-		if err = tx.Commit(); err != nil {
-			writeJSON(w, 500, map[string]string{"error": "ถอนใบสมัครไม่สำเร็จ"})
-			return
-		}
-		publicPrincipal := tournamentPrincipal{AdminID: adminID, ActorID: entryID, Name: "ผู้สมัคร " + code, Role: "public_player"}
-		a.tournamentAuditWithIP(r.Context(), publicPrincipal, tid, "PUBLIC_WITHDRAW_ENTRY", "entry", entryID, "", map[string]any{"source": "public_status"}, clientIP(r))
-		a.emitTournamentRegistrationChanged(r.Context(), adminID, tid, entryID, "entry_update")
-		writeJSON(w, 200, map[string]any{"status": "withdrawn", "withdrawnAt": now.Format(time.RFC3339)})
-		return
-	}
 	if path == "player-status/upload-slip" && r.Method == http.MethodPost {
 		var b map[string]any
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&b) != nil {
@@ -5110,6 +5061,100 @@ func (a *app) handlePublicTournamentRoutes(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, 404, map[string]string{"error": "not found"})
+}
+
+func (a *app) withdrawPublicTournamentPlayer(w http.ResponseWriter, r *http.Request) {
+	var b map[string]any
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&b) != nil {
+		writeJSON(w, 400, map[string]string{"error": "ข้อมูลยืนยันการถอนใบสมัครไม่ถูกต้อง", "code": "invalid_request"})
+		return
+	}
+	code := strings.TrimSpace(stringValue(b["code"], ""))
+	verify := strings.TrimSpace(stringValue(b["verification"], ""))
+	if code == "" || verify == "" {
+		writeJSON(w, 400, map[string]string{"error": "กรุณาระบุเลขที่สมัครและรหัสยืนยัน", "code": "verification_required"})
+		return
+	}
+	ctx := r.Context()
+	entry, err := loadPublicPlayerEditEntry(ctx, a.db, publicPlayerEditCredentials{Code: code, Verification: verify})
+	if err != nil {
+		writePublicPlayerEditLookupError(w, err)
+		return
+	}
+	adminID, tid, entryID := entry.adminID, entry.tournamentID, entry.id
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": "เริ่มถอนใบสมัครไม่สำเร็จ"})
+		return
+	}
+	defer tx.Rollback()
+	if err = lockTournamentDrawScope(ctx, tx, adminID, tid); err != nil {
+		writePublicPlayerEditLookupError(w, err)
+		return
+	}
+	var divisionID, format, paymentStatus string
+	var raw []byte
+	var waitingList bool
+	var amountPaid int64
+	var withdrawnAt sql.NullTime
+	err = tx.QueryRowContext(ctx, `select coalesce(division_id,''),format,payment_status,amount_paid_satang,payload,waiting_list,withdrawn_at
+		from tournament_entries where admin_id=$1 and tournament_id=$2 and id=$3 and registration_code=$4 and verification_code_hash=$5 for update`,
+		adminID, tid, entryID, code, tournamentSecretDigest(verify)).Scan(&divisionID, &format, &paymentStatus, &amountPaid, &raw, &waitingList, &withdrawnAt)
+	if err != nil {
+		writePublicPlayerEditLookupError(w, err)
+		return
+	}
+	if withdrawnAt.Valid {
+		writeJSON(w, 409, map[string]string{"error": "ใบสมัครนี้ถอนตัวแล้ว", "code": "registration_withdrawn"})
+		return
+	}
+	player := map[string]any{}
+	if err = json.Unmarshal(raw, &player); err != nil || player == nil {
+		writeJSON(w, 500, map[string]string{"error": "อ่านข้อมูลใบสมัครไม่สำเร็จ"})
+		return
+	}
+	var hasPayment bool
+	if err = tx.QueryRowContext(ctx, `select exists(select 1 from tournament_payments where admin_id=$1 and tournament_id=$2 and entry_id=$3)`,
+		adminID, tid, entryID).Scan(&hasPayment); err != nil {
+		writeJSON(w, 500, map[string]string{"error": "ตรวจสอบการชำระเงินไม่สำเร็จ"})
+		return
+	}
+	if paymentStatus != "unpaid" || amountPaid > 0 || stringValue(player["slipFileId"], "") != "" || stringValue(player["slipImageUrl"], "") != "" || hasPayment {
+		writeJSON(w, 409, map[string]string{"error": "ส่งหลักฐานหรือมีรายการชำระเงินแล้ว กรุณาติดต่อผู้จัดเพื่อดำเนินการ", "code": "withdraw_payment_exists"})
+		return
+	}
+	var published bool
+	if err = tx.QueryRowContext(ctx, publicPlayerPublishedSQL, adminID, tid, entryID).Scan(&published); err != nil {
+		writeJSON(w, 500, map[string]string{"error": "ตรวจสอบสายการแข่งขันไม่สำเร็จ"})
+		return
+	}
+	if published {
+		writeJSON(w, 409, map[string]string{"error": "ทีมถูกนำไป Publish สายการแข่งขันแล้ว กรุณาติดต่อผู้จัด", "code": "withdraw_draw_published"})
+		return
+	}
+	now := time.Now().In(time.FixedZone("Asia/Bangkok", 7*60*60))
+	player["withdrawn"] = true
+	player["withdrawnAt"] = now.Format(time.RFC3339)
+	player["withdrawnSource"] = "public"
+	next, _ := json.Marshal(player)
+	if _, err = tx.ExecContext(r.Context(), `update tournament_entries set withdrawn_at=$3,payload=$4,version=version+1,updated_at=now() where id=$1 and admin_id=$2`, entryID, adminID, now, next); err != nil {
+		writeJSON(w, 500, map[string]string{"error": "ถอนใบสมัครไม่สำเร็จ"})
+		return
+	}
+	if waitingList {
+		if err = rerankTournamentWaitingList(r.Context(), tx, adminID, tid, divisionID, format); err != nil {
+			writeJSON(w, 500, map[string]string{"error": "จัดลำดับ Waiting List ไม่สำเร็จ"})
+			return
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		writeJSON(w, 500, map[string]string{"error": "ถอนใบสมัครไม่สำเร็จ"})
+		return
+	}
+	publicPrincipal := tournamentPrincipal{AdminID: adminID, ActorID: entryID, Name: "ผู้สมัคร " + code, Role: "public_player"}
+	a.tournamentAuditWithIP(r.Context(), publicPrincipal, tid, "PUBLIC_WITHDRAW_ENTRY", "entry", entryID, "", map[string]any{"source": "public_status"}, clientIP(r))
+	a.emitTournamentRegistrationChanged(r.Context(), adminID, tid, entryID, "entry_update")
+	writeJSON(w, 200, map[string]any{"status": "withdrawn", "withdrawnAt": now.Format(time.RFC3339)})
 }
 
 func scrubPublicTournamentSettings(settings map[string]any) map[string]any {

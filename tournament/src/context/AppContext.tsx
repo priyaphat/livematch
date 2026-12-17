@@ -13,8 +13,8 @@ import {
   UserRole,
 } from '../types/tournament';
 
-export type WorkspaceView = 'home' | 'tournament' | 'member' | 'approval' | 'report' | 'setting';
-const workspaceViews: WorkspaceView[] = ['home', 'tournament', 'member', 'approval', 'report', 'setting'];
+export type WorkspaceView = 'home' | 'tournament' | 'member' | 'approval' | 'assessment' | 'report' | 'setting';
+const workspaceViews: WorkspaceView[] = ['home', 'tournament', 'member', 'approval', 'assessment', 'report', 'setting'];
 
 function workspaceViewFromUrl(): WorkspaceView {
   if (typeof window === 'undefined') return 'home';
@@ -52,7 +52,8 @@ export type AppPortalMode =
   | 'public_live'
   | 'public_register'
   | 'public_director'
-  | 'public_status';
+  | 'public_status'
+  | 'assessment_public';
 
 export interface ToastMessage {
   id: string;
@@ -93,6 +94,7 @@ interface AppContextValue {
   workspaceLoading: boolean;
   workspaceError: string;
   workspaceOverview: WorkspaceOverview | null;
+  assessmentRevision: number;
   reloadWorkspace: () => void;
   venueMatchIds: string[];
   setVenueMatchIds: (tournamentId: string, matchIds: string[]) => void;
@@ -153,6 +155,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (mode === 'public') return 'public_live';
       if (mode === 'public_register') return 'public_register';
       if (mode === 'public_director') return 'public_director';
+      if (mode === 'assessment') return 'assessment_public';
       if (mode === 'public_status') return 'public_status';
     }
     return 'tournament_system';
@@ -180,6 +183,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => controller.abort();
   }, [authStatus, selectedTournamentId, workspaceView, loadVenueQueue]);
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
+  const [assessmentRevision, setAssessmentRevision] = useState(0);
   const [workspaceResult, setWorkspaceResult] = useState({ key: '', error: '', readyTarget: '' });
   const [overviewResult, setOverviewResult] = useState<{ id: string; data: WorkspaceOverview } | null>(null);
   const workspaceOverview = overviewResult?.id === selectedTournamentId ? overviewResult.data : null;
@@ -208,6 +212,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       public_register: 'public_register',
       public_director: 'public_director',
       public_status: 'public_status',
+      assessment_public: 'assessment',
     };
     const value = modeParam[mode];
     if (value) params.set('mode', value);
@@ -295,7 +300,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const operation = (async () => {
       try {
         setError(null);
-        if (portalMode === 'public_live' || portalMode === 'public_register' || portalMode === 'public_director' || portalMode === 'public_status') {
+        if (portalMode === 'public_live' || portalMode === 'public_register' || portalMode === 'public_director' || portalMode === 'public_status' || portalMode === 'assessment_public') {
           setLoading(false);
           return;
         }
@@ -459,6 +464,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     };
     evtSource.addEventListener('entry_update', patchEntityEvent('players'));
+    if (workspaceView === 'approval') {
+      evtSource.addEventListener('assessment_update', () => setAssessmentRevision(revision => revision + 1));
+    }
     evtSource.addEventListener('venue_queue_update', (event) => {
       if (!selectedTournamentId) return;
       try {
@@ -668,6 +676,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         workspaceLoading,
         workspaceError,
         workspaceOverview,
+        assessmentRevision,
         reloadWorkspace,
         venueMatchIds,
         setVenueMatchIds,

@@ -1876,6 +1876,7 @@ onUnmounted(() => {
           <label class="grid gap-1 text-sm font-bold">เวลาสิ้นสุด<input v-model="settings.closeTime" type="time" class="h-10 rounded-lg border bg-transparent px-3" /></label>
           <label class="grid gap-1 text-sm font-bold">ช่วงเวลา (นาที)<input v-model.number="settings.intervalMinutes" type="number" min="10" step="10" class="h-10 rounded-lg border bg-transparent px-3" /></label>
           <label class="flex items-center gap-2 font-bold"><input v-model="settings.allowOvernight" type="checkbox" />จองข้ามวัน</label>
+          <label class="flex items-center gap-2 font-bold sm:col-span-2"><input v-model="settings.bookingPaused" type="checkbox" />ปิดรับจองออนไลน์ชั่วคราว</label>
           <label class="flex items-center gap-2 font-bold sm:col-span-2"><input v-model="settings.bookingAcceptanceEnabled" type="checkbox" />จำกัดเวลาเปิดรับการจอง</label>
           <label v-if="settings.bookingAcceptanceEnabled" class="grid gap-1 text-sm font-bold">เปิดรับเวลา<input v-model="settings.bookingAcceptanceOpenTime" type="time" required class="h-10 rounded-lg border bg-transparent px-3" /></label>
           <label v-if="settings.bookingAcceptanceEnabled" class="grid gap-1 text-sm font-bold">ปิดรับเวลา<input v-model="settings.bookingAcceptanceCloseTime" type="time" required class="h-10 rounded-lg border bg-transparent px-3" /></label>

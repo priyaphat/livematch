@@ -1,4 +1,27 @@
-import { DivisionConfig, Tournament } from '../types/tournament';
+import { DivisionConfig, Tournament, TournamentEntryMember } from '../types/tournament';
+
+export function registrationAthleteNames(player: {
+  firstName?: string;
+  lastName?: string;
+  nickname?: string;
+  partnerName?: string;
+  partnerFirstName?: string;
+  partnerLastName?: string;
+  partnerNickname?: string;
+  members?: Pick<TournamentEntryMember, 'firstName' | 'lastName' | 'nickname'>[];
+}) {
+  const display = (name: string, nickname: string) => [name, nickname ? `(${nickname})` : ''].filter(Boolean).join(' ');
+  const primaryName = [player.members?.[0]?.firstName?.trim() || player.firstName?.trim(),
+    player.members?.[0]?.lastName?.trim() || player.lastName?.trim()].filter(Boolean).join(' ');
+  const primaryNickname = player.members?.[0]?.nickname?.trim() || player.nickname?.trim() || '';
+  const partnerName = [player.members?.[1]?.firstName?.trim() || player.partnerFirstName?.trim(),
+    player.members?.[1]?.lastName?.trim() || player.partnerLastName?.trim()].filter(Boolean).join(' ') || player.partnerName?.trim() || '';
+  const partnerNickname = player.members?.[1]?.nickname?.trim() || player.partnerNickname?.trim() || '';
+  return {
+    primary: { name: primaryName, nickname: primaryNickname, label: display(primaryName, primaryNickname) },
+    partner: { name: partnerName, nickname: partnerNickname, label: display(partnerName, partnerNickname) },
+  };
+}
 
 export interface RegistrationWindowStatus {
   isOpen: boolean;

@@ -120,7 +120,7 @@ func (h *tournamentRealtimeHub) broadcast(event tournamentRealtimeEvent) {
 
 func tournamentRegistrationEventType(eventType string) bool {
 	switch eventType {
-	case "entry_update", "payment_update", "official_update", "tournament_update", "summary_update":
+	case "entry_update", "payment_update", "official_update", "tournament_update", "summary_update", "assessment_update":
 		return true
 	default:
 		return false
@@ -272,7 +272,7 @@ func (a *app) serveTournamentRealtime(w http.ResponseWriter, r *http.Request, su
 		rows, err := a.db.QueryContext(r.Context(), `select id,admin_id,tournament_id,match_id,event_type,payload
 			from tournament_realtime_events where admin_id=$1 and ($2='' or tournament_id=$2) and id>$3
 			and (not $4 or event_type='summary_update')
-			and (not $5 or event_type in ('entry_update','payment_update','official_update','tournament_update','summary_update'))
+			and (not $5 or event_type in ('entry_update','payment_update','official_update','tournament_update','summary_update','assessment_update'))
 			order by id limit 1000`, sub.adminID, sub.tournamentID, cursor, sub.summaryOnly, sub.registrationOnly)
 		if err == nil {
 			for rows.Next() {

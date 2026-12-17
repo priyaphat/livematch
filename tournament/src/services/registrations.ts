@@ -1,11 +1,19 @@
 import { useEffect, useState } from 'react';
 import type { PlayerRecord } from '../types/tournament';
+import type { AssessmentLimits, AssessmentPlayer } from '../utils/assessmentResults';
 import { apiFetch } from './api';
 
 export interface RegistrationPage<T> {
   items: T[];
   counts: Record<string, number>;
   pagination: { page: number; pageSize: number; total: number; totalPages: number };
+  assessment?: {
+    rows: AssessmentPlayer[];
+    levels: { id: string }[];
+    levelPoints: Record<string, number> | null;
+    divisionLimits: AssessmentLimits | null;
+    multiDivisionMultiplier: number | null;
+  };
 }
 
 export function registrationPage<T>(

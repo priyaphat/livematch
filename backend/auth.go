@@ -184,6 +184,8 @@ func (a *app) handleAuthRoutes(w http.ResponseWriter, r *http.Request) {
 		a.handleTournamentDirectorBootstrap(w, r)
 	case r.Method == http.MethodGet && action == "tournament/director/me":
 		a.handleTournamentDirectorMe(w, r)
+	case action == "tournament/director/assessment":
+		a.tournamentAssessment(w, r, false)
 	case r.Method == http.MethodGet && action == "tournament/director/events":
 		a.tournamentEvents(w, r)
 	case strings.HasPrefix(action, "tournament/director/matches/"):

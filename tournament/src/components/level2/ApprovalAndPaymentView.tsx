@@ -29,7 +29,9 @@ import {
 import { useApp } from '../../context/AppContext';
 import { apiFetch, stageTournamentFile, stageTournamentImageReference } from '../../services/api';
 import { loadRegistrationDetail, normalizeRegistrationRow, useRegistrationPage } from '../../services/registrations';
-import { DirectorUmpire, PlayerRecord, Tournament, VerifyStatus } from '../../types/tournament';
+import { DirectorUmpire, PlayerRecord, Tournament, TournamentEntryMember, VerifyStatus } from '../../types/tournament';
+import { registrationAthleteNames } from '../../utils/registration';
+import { getAssessmentResults } from '../../utils/assessmentResults';
 import { formatUploadBytes, optimizeTournamentImageDataUrl, TOURNAMENT_IMAGE_UPLOAD_HELP } from '../../utils/imageUpload';
 import { EmptyStateCard, PaginationBar, StatusIndicator, TeamLogoBadge } from '../common/UIPrimitives';
 import { RegistrationLoadStatus } from '../common/RegistrationLoadStatus';
@@ -47,7 +49,7 @@ const REJECT_SLIP_PRESETS = [
 ];
 
 export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ tournament }) => {
-  const { state, workspaceOverview, hasPermission, notify } = useApp();
+  const { state, workspaceOverview, assessmentRevision, hasPermission, notify } = useApp();
 
   const [subTab, setSubTab] = useState<SubTab>('players');
 
@@ -97,8 +99,8 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
   const [directorRefreshTick, setDirectorRefreshTick] = useState(0);
   const playerRequest = useRegistrationPage<PlayerRecord>(subTab === 'players' ? new URLSearchParams({
     kind: 'players', tournamentId: tournament.id, page: String(playerPage), pageSize: String(playerPageSize),
-    search: playerSearch, status: playerStatusFilter, source: playerSourceFilter,
-  }).toString() : null, state.players, playerRefreshTick);
+    search: playerSearch, status: playerStatusFilter, source: playerSourceFilter, withAssessment: 'true',
+  }).toString() : null, state.players, playerRefreshTick + assessmentRevision);
   const directorRequest = useRegistrationPage<DirectorUmpire>(subTab === 'directors' ? new URLSearchParams({
     kind: 'directors', tournamentId: tournament.id, page: String(directorPage), pageSize: String(directorPageSize),
     search: directorSearch, status: directorStatusFilter,
@@ -113,6 +115,12 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
   const directorCounts = directorRequest.page?.counts || {};
   const paymentCounts = paymentRequest.page?.counts || {};
   const activeRequest = { players: playerRequest, directors: directorRequest, payments: paymentRequest }[subTab];
+  const assessment = playerRequest.page?.assessment;
+  const assessedEntries = useMemo(() => {
+    const results = assessment ? getAssessmentResults(assessment.rows, assessment.levels, assessment.levelPoints ?? undefined,
+      assessment.divisionLimits ?? undefined, assessment.multiDivisionMultiplier ?? undefined) : [];
+    return new Map(results.map(result => [result.first.entryId, result]));
+  }, [assessment]);
 
   // Reject Reason Modal state
   const [rejectTarget, setRejectTarget] = useState<
@@ -664,12 +672,24 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
             <div className="space-y-3">
               {paginatedPlayers.map((p) => {
                 const div = tournament.divisions.find((d) => d.id === p.divisionId);
+                const athletes = registrationAthleteNames(p);
                 const isOnline = (p.registrationSource || 'online') === 'online';
+                const result = assessedEntries.get(p.id);
+                const assessment = !p.withdrawn && p.documentStatus !== 'rejected' && result?.first.divisionId === p.divisionId ? result : undefined;
+                const outcome = assessment?.status === 'pass' ? 'pass' : assessment?.status === 'above' ? 'above' : null;
+                const ResultIcon = outcome === 'pass' ? CheckCircle2 : AlertTriangle;
                 return (
                   <div
                     key={p.id}
-                    className="rounded-xl border border-[#E2DFD5] dark:border-[#25354C] bg-white dark:bg-[#131E2E] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                    className={`relative isolate overflow-hidden rounded-xl border bg-white p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 dark:bg-[#131E2E] ${
+                      outcome === 'pass' ? 'border-emerald-700/35' : outcome === 'above' ? 'border-red-700/35' : 'border-[#E2DFD5] dark:border-[#25354C]'
+                    }`}
                   >
+                    {outcome && <div aria-hidden="true" className={`pointer-events-none absolute inset-0 -z-10 overflow-hidden bg-gradient-to-l to-transparent ${
+                      outcome === 'pass' ? 'from-emerald-600/15 text-emerald-700 dark:text-emerald-300' : 'from-red-600/15 text-red-700 dark:text-red-300'
+                    }`}>
+                      <ResultIcon className="absolute -bottom-12 right-2 h-44 w-44 opacity-15 sm:right-16" strokeWidth={1.1} />
+                    </div>}
                     <div className="flex items-start gap-3 min-w-0">
                       {!p.withdrawn && <input
                         type="checkbox"
@@ -722,6 +742,15 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                             }
                             compact
                           />
+                          {outcome && <span className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                            outcome === 'pass'
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-100'
+                              : 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-100'
+                          }`}>
+                            <ResultIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            ผลประเมินมือ: {outcome === 'pass' ? 'ผ่าน' : 'มือเกิน'}
+                            <span className="tabular-nums">{assessment?.total}/{assessment?.limit}</span>
+                          </span>}
                           {p.possibleDuplicateOf && (
                             <span className="px-2 py-0.5 rounded bg-[#FEF9C3] text-[#713F12] text-[11px] font-semibold inline-flex items-center gap-1">
                               <AlertTriangle className="w-3 h-3" />
@@ -759,8 +788,8 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
 
                         <div className="text-xs text-[#525C6B] dark:text-[#9AA8BC] flex flex-wrap items-center gap-x-3 gap-y-1">
                           <span>
-                            นักกีฬา: <strong className="text-[#141D2B] dark:text-[#F3F5F8]">{p.firstName} {p.lastName}</strong> ({p.nickname})
-                            {p.partnerName ? ` · คู่: ${p.partnerName}` : ''}
+                            นักกีฬา: <strong className="text-[#141D2B] dark:text-[#F3F5F8]">{athletes.primary.label || '-'}</strong>
+                            {p.format === 'doubles' && athletes.partner.label ? ` · คู่: ${athletes.partner.label}` : ''}
                           </span>
                           <span>รุ่น: <strong className="text-[#141D2B] dark:text-[#F3F5F8]">{div?.nameTh}</strong></span>
                           <span>สโมสร: {p.club} ({p.province})</span>
@@ -1146,6 +1175,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
               <div className="lg:col-span-5 space-y-2.5">
                 {paginatedPaymentPlayers.map((p) => {
                   const div = tournament.divisions.find((d) => d.id === p.divisionId);
+                  const athletes = registrationAthleteNames(p);
                   const isActive = p.id === activePaymentPlayerId;
                   const totalFee = p.amountPaid + p.amountDue;
                   return (
@@ -1195,7 +1225,8 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                             {p.teamName}
                           </div>
                           <div className="text-xs text-[#525C6B] dark:text-[#9AA8BC] truncate">
-                            {p.firstName} {p.lastName} · {div?.nameTh}
+                            {athletes.primary.label || '-'}
+                            {p.format === 'doubles' && athletes.partner.label ? ` · คู่: ${athletes.partner.label}` : ''} · {div?.nameTh}
                           </div>
                         </div>
                       </div>
@@ -1230,6 +1261,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                   {(() => {
                     const p = activePaymentPlayer;
                     const div = tournament.divisions.find((d) => d.id === p.divisionId);
+                    const athletes = registrationAthleteNames(p);
                     const totalFee = p.amountPaid + p.amountDue;
                     const slipAmt = p.paymentStatus === 'pending_verify'
                       ? (p.slipTransferAmount ?? totalFee)
@@ -1277,8 +1309,8 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                               </div>
                               <h3 className="text-base sm:text-lg font-bold mt-1">{p.teamName}</h3>
                               <div className="text-xs text-[#525C6B] dark:text-[#9AA8BC]">
-                                {p.firstName} {p.lastName}
-                                {p.partnerName ? ` · คู่: ${p.partnerName}` : ''} · {div?.nameTh} · โทร {p.phone}
+                                {athletes.primary.label || '-'}
+                                {p.format === 'doubles' && athletes.partner.label ? ` · คู่: ${athletes.partner.label}` : ''} · {div?.nameTh} · โทร {p.phone}
                               </div>
                             </div>
                           </div>
@@ -1479,7 +1511,8 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
             <div className="overflow-y-auto p-4 sm:p-5">
               {(() => {
                 const division = tournament.divisions.find((item) => item.id === detailPlayer.divisionId);
-                const members = detailPlayer.members?.length ? detailPlayer.members : [{
+                const athletes = registrationAthleteNames(detailPlayer);
+                const primary: Partial<TournamentEntryMember> = {
                   role: 'primary' as const,
                   firstName: detailPlayer.firstName,
                   lastName: detailPlayer.lastName,
@@ -1499,7 +1532,19 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                   healthInfo: detailPlayer.healthInfo,
                   healthConsent: detailPlayer.healthConsent,
                   pdpaConsent: detailPlayer.pdpaConsent,
-                }];
+                };
+                const members = [{ ...primary, ...detailPlayer.members?.[0] }];
+                if (detailPlayer.format === 'doubles') {
+                  members.push({
+                    role: 'partner',
+                    phone: detailPlayer.partnerPhone,
+                    email: detailPlayer.partnerEmail,
+                    club: detailPlayer.partnerClub,
+                    province: detailPlayer.partnerProvince,
+                    photoUrl: detailPlayer.partnerPhotoUrl,
+                    ...detailPlayer.members?.[1],
+                  });
+                }
                 return (
                   <div className="space-y-4 text-xs">
                     <section className="grid gap-3 rounded-xl border border-[#E2DFD5] bg-[#F7F6F2] p-4 dark:border-[#25354C] dark:bg-[#0B121C] sm:grid-cols-2 lg:grid-cols-4">
@@ -1533,14 +1578,16 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                     </section>}
 
                     <div className="grid gap-4 lg:grid-cols-2">
-                      {members.map((member, index) => (
+                      {members.map((member, index) => {
+                        const athlete = index === 0 ? athletes.primary : athletes.partner;
+                        return (
                         <section key={`${member.role}-${index}`} className="rounded-xl border border-[#E2DFD5] p-4 dark:border-[#25354C]">
                           <div className="flex items-start gap-3">
-                            {member.photoUrl ? <a href={member.photoUrl} target="_blank" rel="noreferrer"><img src={member.photoUrl} alt={`${member.firstName} ${member.lastName}`} className="h-24 w-24 rounded-xl border border-[#E2DFD5] object-cover dark:border-[#25354C]" /></a> : <div className="flex h-24 w-24 items-center justify-center rounded-xl border border-dashed border-[#9AA8BC]"><UserCheck className="h-7 w-7 text-[#667085]" /></div>}
+                            {member.photoUrl ? <a href={member.photoUrl} target="_blank" rel="noreferrer"><img src={member.photoUrl} alt={athlete.name} className="h-24 w-24 rounded-xl border border-[#E2DFD5] object-cover dark:border-[#25354C]" /></a> : <div className="flex h-24 w-24 items-center justify-center rounded-xl border border-dashed border-[#9AA8BC]"><UserCheck className="h-7 w-7 text-[#667085]" /></div>}
                             <div className="min-w-0 flex-1">
                               <div className="text-[11px] font-bold text-[#156143]">นักกีฬาคนที่ {index + 1}</div>
-                              <h4 className="mt-1 text-base font-bold">{member.firstName} {member.lastName}</h4>
-                              <p className="text-[#667085]">ชื่อเล่น {member.nickname || '-'} · {member.gender === 'F' ? 'หญิง' : 'ชาย'}</p>
+                              <h4 className="mt-1 text-base font-bold">{athlete.name || '-'}</h4>
+                              <p className="text-[#667085]">ชื่อเล่น {athlete.nickname || '-'}{member.gender && ` · ${member.gender === 'F' ? 'หญิง' : 'ชาย'}`}</p>
                               <p className="mt-1">โทร {member.phone || '-'} · {member.email || '-'}</p>
                             </div>
                           </div>
@@ -1557,7 +1604,8 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                             <div><span className="text-[#667085]">PDPA:</span> {member.pdpaConsent ? 'ยินยอมแล้ว' : 'ยังไม่ยินยอม'}</div>
                           </div>
                         </section>
-                      ))}
+                        );
+                      })}
                     </div>
 
                     <section className="rounded-xl border border-[#E2DFD5] p-4 dark:border-[#25354C]">

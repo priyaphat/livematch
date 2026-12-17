@@ -157,7 +157,7 @@ func (a *app) handlePublicPlayerEdit(w http.ResponseWriter, r *http.Request, pre
 	members := entry.members()
 	images := publicPlayerEditImages(entry.payload, members)
 	if preview {
-		a.servePublicPlayerEditImage(w, r, entry, images[credentials.Slot])
+		a.serveTournamentEntryMedia(w, r, entry.adminID, entry.tournamentID, images[credentials.Slot], "")
 		return
 	}
 	var published bool
@@ -199,7 +199,7 @@ func writePublicPlayerEditLookupError(w http.ResponseWriter, err error) {
 	}
 }
 
-func (a *app) servePublicPlayerEditImage(w http.ResponseWriter, r *http.Request, entry publicPlayerEditEntry, value string) {
+func (a *app) serveTournamentEntryMedia(w http.ResponseWriter, r *http.Request, adminID, tournamentID, value, kind string) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	if strings.HasPrefix(value, "data:image/") {
 		writeTournamentInlineImage(w, r, value)
@@ -210,12 +210,12 @@ func (a *app) servePublicPlayerEditImage(w http.ResponseWriter, r *http.Request,
 	var err error
 	if id := managedImageID(value); id != "" {
 		err = a.db.QueryRowContext(r.Context(), `select storage_key,mime_type from media_files
-			where id=$1 and owner_scope=$2 and kind='tournament_portrait' and staged_until is null`, id, entry.adminID).Scan(&key, &mime)
+			where id=$1 and owner_scope=$2 and kind='tournament_portrait' and staged_until is null`, id, adminID).Scan(&key, &mime)
 	} else if id := tournamentStagedImageID(value); id != "" {
 		rootDir = tournamentFileStorageDir()
 		err = a.db.QueryRowContext(r.Context(), `select storage_key,mime_type from tournament_files
-			where id=$1 and admin_id=$2 and tournament_id=$3 and kind in ('team_logo','player_photo') and not staged`,
-			id, entry.adminID, entry.tournamentID).Scan(&key, &mime)
+			where id=$1 and admin_id=$2 and tournament_id=$3 and kind in ('team_logo','player_photo')
+			and ($4='' or kind=$4) and not staged`, id, adminID, tournamentID, kind).Scan(&key, &mime)
 	}
 	if err != nil || key == "" || !strings.HasPrefix(mime, "image/") {
 		http.NotFound(w, r)

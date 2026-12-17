@@ -289,3 +289,56 @@
 .dark .public-tab-scroll::-webkit-scrollbar-thumb {
   background: #52657f;
 }
+
+.assessment-table-scroll {
+  --assessment-scroll-track: var(--lm-subtle);
+  --assessment-scroll-thumb: #67788d;
+  --assessment-scroll-active: var(--lm-primary);
+  scrollbar-width: thin;
+  scrollbar-color: var(--assessment-scroll-thumb) var(--assessment-scroll-track);
+}
+
+.dark .assessment-table-scroll {
+  --assessment-scroll-thumb: #8296b0;
+  --assessment-scroll-active: var(--lm-primary-hover);
+}
+
+.assessment-table-scroll:is(:hover, :focus-visible) {
+  scrollbar-color: var(--assessment-scroll-active) var(--assessment-scroll-track);
+}
+
+.assessment-table-scroll:focus-visible {
+  outline: 2px solid var(--lm-primary);
+  outline-offset: 2px;
+}
+
+@supports selector(::-webkit-scrollbar) {
+  .assessment-table-scroll,
+  .assessment-table-scroll:is(:hover, :focus-visible) {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+
+  .assessment-table-scroll::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+
+  .assessment-table-scroll::-webkit-scrollbar-track,
+  .assessment-table-scroll::-webkit-scrollbar-corner {
+    background-color: var(--assessment-scroll-track);
+  }
+
+  .assessment-table-scroll::-webkit-scrollbar-thumb {
+    min-width: 32px;
+    min-height: 32px;
+    background-color: var(--assessment-scroll-thumb);
+    border: 2px solid var(--assessment-scroll-track);
+    border-radius: 999px;
+  }
+
+  .assessment-table-scroll::-webkit-scrollbar-thumb:is(:hover, :active),
+  .assessment-table-scroll:focus-visible::-webkit-scrollbar-thumb {
+    background-color: var(--assessment-scroll-active);
+  }
+}

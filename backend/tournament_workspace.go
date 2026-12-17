@@ -207,7 +207,7 @@ func (a *app) tournamentWorkspace(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("tournamentId")
 	view := r.URL.Query().Get("view")
 	switch view {
-	case "home", "member", "approval", "tournament", "setting", "report":
+	case "home", "member", "approval", "assessment", "tournament", "setting", "report":
 	default:
 		writeJSON(w, 400, map[string]string{"error": "เมนูรายการแข่งขันไม่ถูกต้อง"})
 		return
@@ -268,7 +268,7 @@ func (a *app) tournamentWorkspace(w http.ResponseWriter, r *http.Request) {
 		queries["matches"] = `select id,payload||jsonb_build_object('version',version)
 			from tournament_matches where admin_id=$1 and tournament_id=$2 order by created_at,id`
 	}
-	if view == "member" || view == "approval" {
+	if view == "member" || view == "approval" || view == "assessment" {
 		delete(queries, "players")
 	}
 	if view != "tournament" && view != "report" {
