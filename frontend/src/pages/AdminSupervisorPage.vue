@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import HeroBackground from '../components/HeroBackground.vue'
 import ProductStockCombobox from '../components/ProductStockCombobox.vue'
 import {
@@ -175,6 +175,20 @@ const visibleFeatureCardCount = computed(() => [
 ].filter(Boolean).length)
 const tournamentOpening = ref(false)
 const tournamentOpeningError = ref('')
+let tournamentHandoffForm
+let tournamentHandoffReferrer
+function resetTournamentOpening() {
+  tournamentHandoffForm?.remove()
+  tournamentHandoffReferrer?.remove()
+  tournamentHandoffForm = undefined
+  tournamentHandoffReferrer = undefined
+  tournamentOpening.value = false
+}
+onMounted(() => window.addEventListener('pageshow', resetTournamentOpening))
+onBeforeUnmount(() => {
+  window.removeEventListener('pageshow', resetTournamentOpening)
+  resetTournamentOpening()
+})
 async function openTournament() {
   if (tournamentOpening.value) return
   tournamentOpening.value = true
@@ -189,11 +203,20 @@ async function openTournament() {
     input.name = 'code'
     input.value = code
     form.append(input)
+    // Reverse proxies may set Referrer-Policy: same-origin, which makes a
+    // cross-origin form POST send Origin: null. Keep the source origin for
+    // this navigation so the server can validate the one-time handoff.
+    const referrer = document.createElement('meta')
+    referrer.name = 'referrer'
+    referrer.content = 'strict-origin-when-cross-origin'
+    document.head.append(referrer)
+    tournamentHandoffReferrer = referrer
     document.body.append(form)
+    tournamentHandoffForm = form
     form.submit()
   } catch (error) {
     tournamentOpeningError.value = error.message || 'เปิดระบบจัดแข่งไม่สำเร็จ กรุณาลองใหม่'
-    tournamentOpening.value = false
+    resetTournamentOpening()
   }
 }
 
