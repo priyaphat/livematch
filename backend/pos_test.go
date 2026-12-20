@@ -216,6 +216,24 @@ func TestDecodePOSProductRejectsImageLargerThanTwoMegabytes(t *testing.T) {
 	}
 }
 
+func TestDecodePOSProductOnlyPreservesItsOwnLegacyImage(t *testing.T) {
+	const productPath = "/api/admin/pos/products/product-1"
+	for _, tc := range []struct {
+		method, path, image string
+		valid               bool
+	}{
+		{"PATCH", productPath, productPath + "/image", true},
+		{"PATCH", productPath, posProductImageURL("product-2"), false},
+		{"POST", "/api/admin/pos/products", productPath + "/image", false},
+	} {
+		body := `{"sku":"PRODUCT-1","name":"Water","imageData":"` + tc.image + `"}`
+		_, ok := decodePOSProduct(httptest.NewRecorder(), httptest.NewRequest(tc.method, tc.path, strings.NewReader(body)))
+		if ok != tc.valid {
+			t.Errorf("%s %s image=%s: accepted=%v, want %v", tc.method, tc.path, tc.image, ok, tc.valid)
+		}
+	}
+}
+
 func TestWeightedAverageCost(t *testing.T) {
 	tests := []struct {
 		name                              string

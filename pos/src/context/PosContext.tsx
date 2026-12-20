@@ -529,7 +529,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     active: item.status === 'active',
     popular: Boolean(item.isPopular),
     unit: item.unit,
-    imageData: item.image.startsWith('data:image/') || item.image.startsWith('/api/media/mf-') ? item.image : '',
+    imageData: item.image.startsWith('data:image/') || item.image.startsWith('/api/media/mf-') || ('id' in item && item.image === `/api/admin/pos/products/${item.id}/image`) ? item.image : '',
     description: item.description || '',
   });
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -284,6 +285,9 @@ func writeAuthFailure(w http.ResponseWriter, r *http.Request, kind authSessionKi
 	code := authFailure(r, kind)
 	if code == "" {
 		code = "not_logged_in"
+	}
+	if _, hasCookie := readSessionCookie(r, kind); hasCookie && kind == adminSessionKind {
+		log.Printf("auth session failure request_id=%v kind=%s method=%s path=%s code=%s", r.Context().Value(requestIDContextKey), kind, r.Method, normalizeMonitoringPath(r.URL.Path), code)
 	}
 	writeJSON(w, http.StatusUnauthorized, map[string]string{"error": code, "code": code})
 }

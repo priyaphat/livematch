@@ -160,6 +160,13 @@ type memberRecord struct {
 }
 
 func (a *app) ensureSystemMemberTypes(ctx context.Context, adminID string) error {
+	var count int
+	if err := a.db.QueryRowContext(ctx, `select count(distinct code) from member_types where admin_id=$1 and code in ('general','club')`, adminID).Scan(&count); err != nil {
+		return err
+	}
+	if count == 2 {
+		return nil
+	}
 	for _, item := range []struct{ code, name string }{{"general", "สมาชิกทั่วไป"}, {"club", "สมาชิกชมรม"}} {
 		if _, err := a.db.ExecContext(ctx, `insert into member_types(id,admin_id,code,name,system,active) values($1,$2,$3,$4,true,true) on conflict do nothing`, randUUID(), adminID, item.code, item.name); err != nil {
 			return err

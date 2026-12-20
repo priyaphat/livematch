@@ -965,6 +965,52 @@ describe('LiveMatch app', () => {
     globalThis.fetch = originalFetch
   })
 
+  it('restores a compact authenticated session without loading the supervisor or full state', async () => {
+    sessionStorage.setItem('livematch_admin_navigation', JSON.stringify({ sessionId: 'test-session', tab: 'livematch' }))
+    const statePayload = { ...sessionStatePayload('liveMatch'), version: 4 }
+    const originalFetch = globalThis.fetch
+    const fetchMock = vi.fn((url) => {
+      const target = String(url)
+      const payload = target.includes('/api/auth/me')
+        ? { user: { id: 'admin-1', name: 'Admin', coins: 5 }, compact: true, features: {} }
+        : statePayload
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(payload) })
+    })
+    globalThis.fetch = fetchMock
+    const wrapper = mount(App)
+    try {
+      await vi.waitFor(() => expect(wrapper.findComponent(LiveMatchPage).exists()).toBe(true))
+      const calls = fetchMock.mock.calls.map(([url]) => String(url))
+      expect(calls.filter(url => url.includes('/api/auth/me'))).toHaveLength(1)
+      expect(calls.filter(url => url.includes('/api/sessions/test-session/bootstrap'))).toHaveLength(1)
+      expect(calls.filter(url => url.includes('/api/sessions/test-session/operational'))).toHaveLength(1)
+      expect(calls.some(url => url.includes('/api/admin/supervisor') || url.includes('/api/sessions/test-session/state'))).toBe(false)
+      expect(fetchMock.mock.calls[0][1].headers['X-LiveMatch-View']).toBe('compact')
+    } finally { wrapper.unmount(); globalThis.fetch = originalFetch; sessionStorage.removeItem('livematch_admin_navigation') }
+  })
+
+  it('loads the compact supervisor summary and first page separately from auth', async () => {
+    const originalFetch = globalThis.fetch
+    const fetchMock = vi.fn((url) => {
+      const target = String(url)
+      let payload = { user: { id: 'admin-1', name: 'Admin', coins: 10 }, compact: true, features: {} }
+      if (target.includes('/supervisor/summary')) payload = { dashboardTotals: { players: 5, revenue: 500 }, sessionTotal: 12 }
+      else if (target.includes('/supervisor/sessions')) payload = { sessions: [{ id: 'session-1', name: 'First session', players: 2 }], sessionPagination: { page: 1, pageSize: 6, totalPages: 2, total: 12 } }
+      else if (target.includes('/match-pricing')) payload = { liveMatchSessionCost: 1, liveShareSessionCost: 2 }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(payload) })
+    })
+    globalThis.fetch = fetchMock
+    const wrapper = mount(App)
+    try {
+      await vi.waitFor(() => expect(wrapper.text()).toContain('First session'))
+      const calls = fetchMock.mock.calls.map(([url]) => String(url))
+      expect(calls.filter(url => url.includes('/supervisor/summary'))).toHaveLength(1)
+      expect(calls.filter(url => url.includes('/supervisor/sessions') && url.includes('pageSize=6'))).toHaveLength(1)
+      expect(calls.filter(url => url.endsWith('/api/admin/supervisor'))).toHaveLength(0)
+      expect(calls.filter(url => url.includes('/match-defaults') || url.includes('/match-coin-ledger'))).toHaveLength(0)
+    } finally { wrapper.unmount(); globalThis.fetch = originalFetch }
+  })
+
   it('defaults random coupon groups to not ready', () => {
     const wrapper = mount(MatchSetupModal, {
       props: {
@@ -1091,6 +1137,36 @@ describe('LiveMatch app', () => {
     expect(images.at(0).classes()).toContain('dark:hidden')
     expect(wrapper.findAll('source').at(1).attributes('srcset')).toContain('livematch-court-hero-dark.webp')
     expect(images.at(1).classes()).toContain('dark:block')
+  })
+
+  it('opens Tournament through the runtime destination returned by Match', async () => {
+    const apiRequest = vi.fn().mockResolvedValue({ code: 'one-time-code', destination: 'http://127.0.0.1:15181' })
+    let submittedForm
+    const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function () { submittedForm = this })
+    const wrapper = mount(AdminSupervisorPage, {
+      props: {
+        auth: { user: { coins: 10 }, sessions: [], features: { tournamentEnabled: true }, defaultSettings: {} },
+        forms: { sessionCreateType: 'liveMatch' },
+        ui: {},
+        apiRequest
+      }
+    })
+    try {
+      const card = wrapper.get('[data-testid="tournament-feature-card"]')
+      await card.trigger('click')
+      await flushPromises()
+      expect(apiRequest).toHaveBeenCalledWith('/api/auth/tournament/handoff', { method: 'POST' })
+      expect(submittedForm.action).toBe('http://127.0.0.1:15181/api/auth/tournament/handoff/redeem')
+      expect(submittedForm.method).toBe('post')
+      expect(new FormData(submittedForm).get('code')).toBe('one-time-code')
+      expect(card.element.disabled).toBe(true)
+      await card.trigger('click')
+      expect(apiRequest).toHaveBeenCalledOnce()
+    } finally {
+      submittedForm?.remove()
+      submit.mockRestore()
+      wrapper.unmount()
+    }
   })
 
   it('groups new session defaults into compact tabs', async () => {
@@ -2578,7 +2654,7 @@ describe('LiveMatch app', () => {
     await Promise.resolve()
     expect(fetchMock).toHaveBeenCalledTimes(1)
 
-    const stateRequestCount = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/sessions/test-session/state')).length
+    const stateRequestCount = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/sessions/test-session/state?view=queue')).length
     const announcementRequestCount = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/sessions/test-session/queue-announcement')).length
 
     await vi.advanceTimersByTimeAsync(8999)

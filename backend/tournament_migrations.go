@@ -16,6 +16,13 @@ func (a *app) migrateTournament(ctx context.Context) error {
 	}
 
 	_, err := a.db.ExecContext(ctx, `
+		create table if not exists tournament_login_handoffs (
+			token_hash text primary key,
+			source_session_id text not null references admin_sessions(session_id) on delete cascade,
+			expires_at timestamptz not null
+		);
+		create index if not exists idx_tournament_login_handoffs_expiry on tournament_login_handoffs(expires_at);
+		alter table tournament_login_handoffs add column if not exists source_origin text not null default '';
 		create table if not exists tournament_staff (
 			id text primary key, admin_id text not null references admin_users(id) on delete cascade,
 			staff_number text not null unique, name text not null, email text not null default '', phone text not null default '',

@@ -2288,7 +2288,25 @@ func (a *app) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		routeUser = user
-		if r.Method == http.MethodGet && action == "players" && len(parts) == 2 {
+		if compactMatchView(r) && r.Method == http.MethodGet && action == "payment-events" {
+			if len(parts) == 3 {
+				a.writeMatchPaymentDetails(w, r, user.ID, id, parts[2])
+				return
+			}
+			a.writeSessionPaymentEvents(w, r, SessionState{Session: SessionInfo{ID: id}})
+			return
+		}
+		if compactMatchView(r) && r.Method == http.MethodGet && action == "operational" {
+			if expected, parseErr := strconv.ParseInt(r.URL.Query().Get("version"), 10, 64); parseErr == nil {
+				var current int64
+				var created time.Time
+				if err := a.db.QueryRowContext(r.Context(), `select version,created_at from sessions where id=$1 and admin_id=$2`, id, user.ID).Scan(&current, &created); err == nil && expected == current && time.Since(created) < 24*time.Hour {
+					writeJSON(w, http.StatusOK, map[string]any{"version": current, "unchanged": true})
+					return
+				}
+			}
+		}
+		if r.Method == http.MethodGet && action == "players" && len(parts) == 2 && r.URL.Query().Get("view") != "operational" {
 			a.writeSessionPlayersPage(w, r, id)
 			return
 		}
@@ -2339,6 +2357,9 @@ func (a *app) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
+			if compactMatchView(r) {
+				r = r.WithContext(context.WithValue(r.Context(), matchMutationBaselineKey, snapshotMatchMutation(state)))
+			}
 		}
 	}
 
@@ -2350,15 +2371,53 @@ func (a *app) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && action == "unlock":
 		writeJSON(w, http.StatusGone, map[string]string{"error": "passcode login removed"})
 	case r.Method == http.MethodGet && action == "state":
+		if compactMatchView(r) {
+			switch r.URL.Query().Get("view") {
+			case "queue":
+				writeJSON(w, http.StatusOK, map[string]any{"version": state.Version, "session": state.Session, "settings": state.Settings, "players": state.Players, "queue": state.Queue, "pending": state.Pending, "live": state.Live, "queueAnnouncement": state.QueueAnnouncement})
+				return
+			case "players":
+				costs := map[int]int64{}
+				if state.Settings.ShowTotalOnShare {
+					for _, player := range state.Players {
+						if player.Active {
+							costs[player.ID] = playerPaymentSummary(state, player).FullTotalSatang
+						}
+					}
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"version": state.Version, "session": state.Session, "settings": state.Settings, "players": state.Players, "sharedPlayerCosts": costs})
+				return
+			}
+		}
 		writeJSON(w, http.StatusOK, state)
 	case r.Method == http.MethodGet && action == "bootstrap":
 		writeJSON(w, http.StatusOK, map[string]any{"version": state.Version, "session": state.Session, "settings": state.Settings, "memberTypes": state.MemberTypes, "shuttleStockAvailability": a.sessionShuttleStockAvailability(r.Context(), routeUser.ID, state.Settings.ShuttleBrands)})
 	case r.Method == http.MethodGet && action == "dashboard":
-		writeJSON(w, http.StatusOK, dashboardPayload(state))
+		payload := dashboardPayload(state)
+		if compactMatchView(r) && r.URL.Query().Get("view") == "summary" {
+			writeJSON(w, http.StatusOK, map[string]any{"version": state.Version, "summary": payload["summary"], "history": state.History})
+			return
+		}
+		writeJSON(w, http.StatusOK, payload)
+	case r.Method == http.MethodGet && action == "operational":
+		if version, err := strconv.ParseInt(r.URL.Query().Get("version"), 10, 64); err == nil && version == state.Version {
+			writeJSON(w, http.StatusOK, map[string]any{"version": state.Version, "unchanged": true, "session": state.Session, "shuttleStockAvailability": a.sessionShuttleStockAvailability(r.Context(), routeUser.ID, state.Settings.ShuttleBrands)})
+			return
+		}
+		payload := sessionOperationalPayload(state)
+		payload["shuttleStockAvailability"] = a.sessionShuttleStockAvailability(r.Context(), routeUser.ID, state.Settings.ShuttleBrands)
+		writeJSON(w, http.StatusOK, payload)
 	case r.Method == http.MethodGet && action == "payment-events":
+		if len(parts) == 3 {
+			a.writeMatchPaymentDetails(w, r, routeUser.ID, id, parts[2])
+			return
+		}
 		a.writeSessionPaymentEvents(w, r, state)
 	case r.Method == http.MethodGet && action == "billing-sync":
 		a.writeSessionBillingSync(w, r, state)
+	case r.Method == http.MethodGet && action == "players" && len(parts) == 2 && r.URL.Query().Get("view") == "operational":
+		projection := sessionOperationalPayload(state)
+		writeJSON(w, http.StatusOK, map[string]any{"version": state.Version, "players": state.Players, "playerCosts": projection["playerCosts"], "historyPlayers": projection["historyPlayers"]})
 	case r.Method == http.MethodGet && action == "players" && len(parts) >= 4 && parts[3] == "payment-summary":
 		playerID, err := strconv.Atoi(parts[2])
 		if err != nil {
@@ -2686,15 +2745,20 @@ func (a *app) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		}
 		a.respondSavedWithActivity(w, r, state, "delete_player", "player", strconv.Itoa(playerID), map[string]any{})
 	case r.Method == http.MethodGet && action == "settings":
-		writeJSON(w, http.StatusOK, map[string]any{"settings": state.Settings})
+		writeJSON(w, http.StatusOK, map[string]any{"version": state.Version, "settings": state.Settings})
 	case r.Method == http.MethodGet && action == "live-share-hours":
-		writeJSON(w, http.StatusOK, map[string]any{"liveShare": state.LiveShare})
+		writeJSON(w, http.StatusOK, map[string]any{"version": state.Version, "liveShare": state.LiveShare})
 	case r.Method == http.MethodGet && action == "queue":
 		payload := queuePayload(state)
+		payload["version"] = state.Version
+		if compactMatchView(r) {
+			payload["couples"] = state.Couples
+		}
 		payload["shuttleStockAvailability"] = a.sessionShuttleStockAvailability(r.Context(), routeUser.ID, state.Settings.ShuttleBrands)
 		writeJSON(w, http.StatusOK, payload)
 	case r.Method == http.MethodGet && action == "live":
 		writeJSON(w, http.StatusOK, map[string]any{
+			"version":                  state.Version,
 			"live":                     state.Live,
 			"players":                  state.Players,
 			"shuttleStockAvailability": a.sessionShuttleStockAvailability(r.Context(), routeUser.ID, state.Settings.ShuttleBrands),
@@ -3158,7 +3222,41 @@ func (a *app) respondSavedWithActivity(w http.ResponseWriter, r *http.Request, s
 			}
 		}
 	}
+	if compactMatchView(r) {
+		writeJSON(w, http.StatusOK, matchMutationResponse(r, state))
+		return
+	}
 	writeJSON(w, http.StatusOK, state)
+}
+
+func sessionOperationalPayload(state SessionState) map[string]any {
+	costs := map[int]int64{}
+	for _, player := range state.Players {
+		if player.Active {
+			costs[player.ID] = playerPaymentSummary(state, player).FullTotalSatang
+		}
+	}
+	historyPlayers := map[int]bool{}
+	historyCourts, historyLevels := map[string]bool{}, map[string]bool{}
+	for _, match := range state.History {
+		for _, id := range matchPlayers(match) {
+			historyPlayers[id] = true
+		}
+		if match.Court != "" && match.Court != "-" {
+			historyCourts[match.Court] = true
+		}
+		if match.Level != "" {
+			historyLevels[match.Level] = true
+		}
+	}
+	return map[string]any{
+		"version": state.Version, "session": state.Session, "settings": state.Settings,
+		"players": state.Players, "memberTypes": state.MemberTypes, "couples": state.Couples,
+		"returnedShuttles": state.ReturnedShuttles, "pending": state.Pending, "queue": state.Queue,
+		"live": state.Live, "liveShare": state.LiveShare, "queueAnnouncement": state.QueueAnnouncement,
+		"nextIds": state.NextIDs, "updatedAt": state.UpdatedAt,
+		"playerCosts": costs, "historyPlayers": historyPlayers, "historyCourts": historyCourts, "historyLevels": historyLevels,
+	}
 }
 
 func (a *app) writeStateSaveError(w http.ResponseWriter, err error) {
@@ -5287,7 +5385,7 @@ func paidRevenueExact(state SessionState) float64 {
 }
 
 func (a *app) sessionRevenueExact(ctx context.Context, sessionID string) (float64, float64, error) {
-	state, err := a.loadState(ctx, sessionID)
+	state, err := a.loadStateWithPaymentTotals(ctx, sessionID, false)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -6438,7 +6536,7 @@ func (a *app) withCORS(next http.Handler) http.Handler {
 			w.Header().Add("Vary", "Origin")
 		}
 		w.Header().Set("Access-Control-Allow-Credentials", "true")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CSRF-Token, X-Backoffice-Username, X-Backoffice-Password")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CSRF-Token, X-Backoffice-Username, X-Backoffice-Password, X-LiveMatch-View, X-Session-Version")
 		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
@@ -6468,7 +6566,7 @@ func (a *app) withCORS(next http.Handler) http.Handler {
 		_, hasPOSStaffSession := readSessionCookie(r, posStaffSessionKind)
 		_, hasTournamentStaffSession := readSessionCookie(r, tournamentStaffSessionKind)
 		_, hasTournamentDirectorSession := readSessionCookie(r, tournamentDirectorSessionKind)
-		if unsafe && (hasAdminSession || hasBackofficeSession || hasPublicSession || hasPOSStaffSession || hasTournamentStaffSession || hasTournamentDirectorSession) && r.Header.Get("X-CSRF-Token") != csrfToken {
+		if unsafe && !tournamentHandoffFromMatch(r) && (hasAdminSession || hasBackofficeSession || hasPublicSession || hasPOSStaffSession || hasTournamentStaffSession || hasTournamentDirectorSession) && r.Header.Get("X-CSRF-Token") != csrfToken {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "invalid csrf token"})
 			return
 		}

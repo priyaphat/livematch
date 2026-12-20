@@ -224,6 +224,27 @@ func localImageBytes(ctx context.Context, db *sql.DB, owner, kind, value string)
 	return readManagedImage(key)
 }
 
+// Serves an authenticated legacy image while the original is awaiting migration.
+func serveLegacyImageValue(w http.ResponseWriter, r *http.Request, value string) {
+	if managedImageID(value) != "" {
+		http.Redirect(w, r, value, http.StatusTemporaryRedirect)
+		return
+	}
+	if !strings.HasPrefix(strings.ToLower(value), "data:image/") {
+		http.NotFound(w, r)
+		return
+	}
+	raw, err := decodeDataURL(value)
+	mime, valid := detectMemberAvatar(raw)
+	if err != nil || !valid {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("Cache-Control", "private, max-age=300")
+	http.ServeContent(w, r, "image", time.Time{}, bytes.NewReader(raw))
+}
+
 func (a *app) serveManagedImage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.WriteHeader(http.StatusMethodNotAllowed)

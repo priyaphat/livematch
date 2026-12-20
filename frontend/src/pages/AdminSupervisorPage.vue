@@ -39,6 +39,7 @@ const props = defineProps([
   'createSession',
   'openOwnedSession',
   'refreshAdminSupervisor',
+  'loadMatchDefaults',
   'navigateAdminFeature',
   'openDashboardAnnouncements',
   'saveAdminDefaultSettings',
@@ -110,13 +111,14 @@ const createBlockedText = computed(() => {
 })
 const canCreateSelectedSession = computed(() => !props.forms.sessionCreateSubmitting && (props.forms.sessionCreateType === 'liveShare' ? canCreateLiveShare.value : canCreateLiveMatch.value))
 
-const sessionPages = computed(() => Math.max(1, Math.ceil(sessions.value.length / sessionPageSize)))
+const sessionPages = computed(() => props.auth.compact ? Math.max(1, Number(props.auth.sessionPagination?.totalPages || 1)) : Math.max(1, Math.ceil(sessions.value.length / sessionPageSize)))
 const pagedSessions = computed(() => {
+  if (props.auth.compact) return sessions.value
   const start = (sessionPage.value - 1) * sessionPageSize
   return sessions.value.slice(start, start + sessionPageSize)
 })
 
-const totals = computed(() => sessions.value.reduce((sum, session) => ({
+const totals = computed(() => props.auth.dashboardTotals || sessions.value.reduce((sum, session) => ({
   players: sum.players + Number(session.players || 0),
   paidPlayers: sum.paidPlayers + Number(session.paidPlayers || 0),
   unpaidPlayers: sum.unpaidPlayers + Number(session.unpaidPlayers || 0),
@@ -161,7 +163,7 @@ const historyPercent = computed(() => percent(totals.value.historyMatches, Math.
 
 const primaryStats = computed(() => [
   { label: 'Coin ที่เหลือ', value: numberValue(props.auth.user?.coins), detail: liveMatchCost.value === null ? 'ยังไม่ได้ตั้งราคา liveMatch' : `liveMatch ${numberValue(liveMatchCost.value)} coin/session`, icon: Coins, tone: 'text-shuttle-700 bg-shuttle-400/20 dark:text-shuttle-300' },
-  { label: 'Session ของคุณ', value: numberValue(sessions.value.length), detail: 'session ที่สร้างด้วยบัญชีนี้', icon: Database, tone: 'text-court-600 bg-court-500/10 dark:text-court-300' },
+  { label: 'Session ของคุณ', value: numberValue(props.auth.compact ? props.auth.sessionTotal : sessions.value.length), detail: 'session ที่สร้างด้วยบัญชีนี้', icon: Database, tone: 'text-court-600 bg-court-500/10 dark:text-court-300' },
   { label: 'สมาชิกทั้งหมด', value: `${numberValue(totals.value.players)} คน`, detail: `จ่ายแล้ว ${numberValue(totals.value.paidPlayers)} / ค้าง ${numberValue(totals.value.unpaidPlayers)}`, icon: Users, tone: 'text-sky-700 bg-sky-100 dark:text-sky-300 dark:bg-sky-950/40' },
   { label: 'รายรับประเมิน', value: moneyValue(totals.value.revenue), detail: `ลูกแบดรวม ${numberValue(totals.value.shuttles)} ลูก`, icon: CreditCard, tone: 'text-rose-700 bg-rose-100 dark:text-rose-300 dark:bg-rose-950/40' }
 ])
@@ -171,9 +173,28 @@ const visibleFeatureCardCount = computed(() => [
   props.auth.features?.bookingEnabled,
   props.auth.features?.tournamentEnabled
 ].filter(Boolean).length)
-const tournamentBaseUrl = import.meta.env.VITE_TOURNAMENT_BASE_URL || 'http://localhost:5181'
-function openTournament() {
-  window.location.assign(tournamentBaseUrl)
+const tournamentOpening = ref(false)
+const tournamentOpeningError = ref('')
+async function openTournament() {
+  if (tournamentOpening.value) return
+  tournamentOpening.value = true
+  tournamentOpeningError.value = ''
+  try {
+    const { code, destination } = await props.apiRequest('/api/auth/tournament/handoff', { method: 'POST' })
+    const form = document.createElement('form')
+    form.method = 'POST'
+    form.action = new URL('/api/auth/tournament/handoff/redeem', destination).href
+    const input = document.createElement('input')
+    input.type = 'hidden'
+    input.name = 'code'
+    input.value = code
+    form.append(input)
+    document.body.append(form)
+    form.submit()
+  } catch (error) {
+    tournamentOpeningError.value = error.message || 'เปิดระบบจัดแข่งไม่สำเร็จ กรุณาลองใหม่'
+    tournamentOpening.value = false
+  }
 }
 
 const detailStats = computed(() => [
@@ -183,11 +204,19 @@ const detailStats = computed(() => [
   { label: 'ประวัติ', value: numberValue(totals.value.historyMatches), caption: `${historyPercent.value}% ของ pipeline`, icon: CheckCircle2 }
 ])
 
-const changeSessionPage = (nextPage) => {
-  sessionPage.value = Math.min(sessionPages.value, Math.max(1, nextPage))
+const changeSessionPage = async (nextPage) => {
+  const page = Math.min(sessionPages.value, Math.max(1, nextPage))
+  if (props.auth.compact) {
+    if (dashboardFilterLoading.value) return
+    dashboardFilterLoading.value = true
+    try {
+      if (await props.refreshAdminSupervisor({ period: dashboardFilter.value, ...dashboardCustomRange, page, pageOnly: true })) sessionPage.value = page
+    } finally { dashboardFilterLoading.value = false }
+  } else sessionPage.value = page
 }
 
-const openAdminDefaultSettingsModal = () => {
+const openAdminDefaultSettingsModal = async () => {
+  if (props.auth.compact && !await props.loadMatchDefaults()) return
   adminDefaultSettingsTab.value = 'system'
   props.ui.showAdminDefaultSettingsModal = true
 }
@@ -216,7 +245,7 @@ async function applyDashboardFilter(period) {
 }
 
 onMounted(() => {
-  if (props.auth.dashboardPeriod && (props.auth.dashboardPeriod !== 'week' || !props.auth.dashboardStartAt || !props.auth.dashboardEndAt)) {
+  if (props.auth.compact || (props.auth.dashboardPeriod && (props.auth.dashboardPeriod !== 'week' || !props.auth.dashboardStartAt || !props.auth.dashboardEndAt))) {
     applyDashboardFilter('week')
   }
 })
@@ -391,13 +420,14 @@ function updateDashboardAnnouncement(index, value) {
         <p class="mt-1 text-sm font-semibold text-stone-500">ตารางสนาม การชำระเงิน และอนุมัติการจอง</p>
         <p class="mt-3 text-sm font-black text-sky-700 dark:text-sky-300">{{ Number(auth.bookingCount || 0).toLocaleString('th-TH') }} รายการ →</p>
       </button>
-      <button v-if="auth.features?.tournamentEnabled" type="button" data-testid="tournament-feature-card" class="group rounded-xl border border-amber-200 bg-white p-5 text-left shadow-soft transition hover:-translate-y-0.5 hover:border-amber-500 dark:border-amber-900 dark:bg-stone-900" aria-label="เปิดระบบจัดแข่ง" @click="openTournament">
+      <button v-if="auth.features?.tournamentEnabled" type="button" data-testid="tournament-feature-card" class="group rounded-xl border border-amber-200 bg-white p-5 text-left shadow-soft transition hover:-translate-y-0.5 hover:border-amber-500 dark:border-amber-900 dark:bg-stone-900 disabled:opacity-60" aria-label="เปิดระบบจัดแข่ง" :disabled="tournamentOpening" @click="openTournament">
         <div class="flex items-start justify-between gap-3">
           <span class="grid h-12 w-12 place-items-center rounded-xl bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300"><Trophy class="h-6 w-6" /></span>
-          <span class="rounded-full bg-amber-100 px-3 py-1 text-xs font-black text-amber-800 dark:bg-amber-950 dark:text-amber-200">เปิดระบบ →</span>
+          <span class="rounded-full bg-amber-100 px-3 py-1 text-xs font-black text-amber-800 dark:bg-amber-950 dark:text-amber-200">{{ tournamentOpening ? 'กำลังเข้าสู่ระบบ…' : 'เปิดระบบ →' }}</span>
         </div>
         <h2 class="mt-4 text-xl font-black">ระบบจัดแข่ง</h2>
         <p class="mt-1 text-sm font-semibold text-stone-500">รับสมัคร จัดสาย และบริหารการแข่งขันแยกจาก Match</p>
+        <p v-if="tournamentOpeningError" role="alert" class="mt-2 text-sm text-red-600 dark:text-red-400">{{ tournamentOpeningError }}</p>
       </button>
     </section>
 

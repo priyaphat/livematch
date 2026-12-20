@@ -14,7 +14,8 @@ const props = defineProps([
   'updateHistoryWinner',
   'loadMatchHistory',
   'isSessionReadOnly',
-  'apiRequest'
+  'apiRequest',
+  'compactMatch'
 ])
 
 const historyView = computed(() => props.state.historyView || {
@@ -41,6 +42,11 @@ const filteredHistory = computed(() => {
 })
 let searchTimer
 watch(historyNameFilter, (value) => {
+  if (props.compactMatch && activeTab.value === 'payments') {
+    window.clearTimeout(searchTimer)
+    searchTimer = window.setTimeout(() => { void loadPaymentEvents(true, 1) }, 350)
+    return
+  }
   if (!props.loadMatchHistory || activeTab.value !== 'matches') return
   window.clearTimeout(searchTimer)
   searchTimer = window.setTimeout(() => {
@@ -48,13 +54,17 @@ watch(historyNameFilter, (value) => {
   }, 350)
 })
 const filteredPaymentEvents = computed(() => {
+  if (props.compactMatch) return paymentEvents.value
   if (!normalizedNameFilter.value) return paymentEvents.value
   return paymentEvents.value.filter((event) => String(event.playerName || '').toLocaleLowerCase('th-TH').includes(normalizedNameFilter.value))
 })
 const paymentLoading = ref(false)
 const paymentLoaded = ref(false)
+const paymentPagination = ref({ page: 1, totalPages: 0, total: 0 })
 const paymentError = ref('')
 const selectedPayment = ref(null)
+const paymentDetailLoading = ref(false)
+const paymentDetailError = ref('')
 const exportLoading = ref(false)
 const exportError = ref('')
 const editingMatch = ref(null)
@@ -132,28 +142,57 @@ async function saveEditedResult() {
   }
 }
 
-async function loadPaymentEvents(force = false) {
-  if (paymentLoading.value || (paymentLoaded.value && !force)) return
+let paymentRequest = 0
+function paymentHistoryURL(page, pageSize) {
+  const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) })
+  if (props.compactMatch && historyNameFilter.value.trim()) params.set('search', historyNameFilter.value.trim())
+  return `/api/sessions/${props.state.session.id}/payment-events?${params}`
+}
+
+async function loadPaymentEvents(force = false, page = paymentPagination.value.page, silent = false) {
+  if ((!force && paymentLoaded.value) || (paymentLoading.value && silent)) return
+  const request = ++paymentRequest
   paymentLoading.value = true
   paymentError.value = ''
   try {
-    const payload = await props.apiRequest(`/api/sessions/${props.state.session.id}/payment-events?page=1&pageSize=100`)
+    const payload = await props.apiRequest(paymentHistoryURL(props.compactMatch ? page : 1, props.compactMatch ? 20 : 100))
+    if (request !== paymentRequest) return
     paymentEvents.value = payload?.items || []
+    paymentPagination.value = payload?.pagination || { page: 1, totalPages: 1, total: paymentEvents.value.length }
     paymentLoaded.value = true
   } catch (error) {
-    paymentError.value = error?.message || 'โหลดประวัติการชำระเงินไม่สำเร็จ'
+    if (request === paymentRequest) paymentError.value = error?.message || 'โหลดประวัติการชำระเงินไม่สำเร็จ'
   } finally {
-    paymentLoading.value = false
+    if (request === paymentRequest) paymentLoading.value = false
   }
+}
+
+async function openPaymentDetail(event) {
+  selectedPayment.value = event
+  paymentDetailError.value = ''
+  paymentDetailLoading.value = false
+  if (!props.compactMatch || !event.paymentId) return
+  paymentDetailLoading.value = true
+  try {
+    const payload = await props.apiRequest(`/api/sessions/${props.state.session.id}/payment-events/${encodeURIComponent(event.paymentId)}`)
+    if (selectedPayment.value === event) selectedPayment.value = { ...event, lines: payload.lines || [] }
+  } catch (error) { if (selectedPayment.value === event) paymentDetailError.value = error.message || 'โหลดรายละเอียดไม่สำเร็จ' }
+  finally { if (selectedPayment.value?.id === event.id) paymentDetailLoading.value = false }
 }
 
 function handleBillingSync(event) {
   const items = event?.detail?.paymentHistory
-  if (!Array.isArray(items)) return
+  if (!Array.isArray(items)) {
+    const signature = JSON.stringify((event?.detail?.players || []).map(player => [player.playerId, player.paid, player.totalSatang]))
+    if (signature !== lastBillingSignature && activeTab.value === 'payments' && props.apiRequest) void loadPaymentEvents(true, paymentPagination.value.page, true)
+    lastBillingSignature = signature
+    return
+  }
   paymentEvents.value = items
   paymentLoaded.value = true
   paymentError.value = ''
 }
+let lastBillingSignature = ''
 
 onMounted(() => window.addEventListener('livematch:billing-sync', handleBillingSync))
 onUnmounted(() => {
@@ -163,7 +202,7 @@ onUnmounted(() => {
 
 function selectTab(tab) {
   activeTab.value = tab
-  if (tab === 'payments') void loadPaymentEvents()
+  if (tab === 'payments') void loadPaymentEvents(props.compactMatch, 1)
 }
 
 async function exportExcel() {
@@ -172,11 +211,34 @@ async function exportExcel() {
   exportError.value = ''
   try {
     if (activeTab.value === 'payments') {
-      await loadPaymentEvents(true)
-      if (paymentError.value) throw new Error(paymentError.value)
-      await exportPaymentHistoryExcel(props, filteredPaymentEvents.value)
+      if (props.compactMatch) {
+        const all = []
+        let page = 1, pages = 1
+        do {
+          const payload = await props.apiRequest(paymentHistoryURL(page, 100))
+          all.push(...(payload.items || []))
+          pages = Number(payload.pagination?.totalPages || 1)
+          page++
+        } while (page <= pages)
+        await exportPaymentHistoryExcel(props, all)
+      } else {
+        await loadPaymentEvents(true)
+        if (paymentError.value) throw new Error(paymentError.value)
+        await exportPaymentHistoryExcel(props, filteredPaymentEvents.value)
+      }
     } else {
-      await exportHistoryExcel({ ...props, state: { ...props.state, history: filteredHistory.value } })
+      if (props.compactMatch) {
+        const all = []
+        let page = 1, pages = 1
+        do {
+          const params = new URLSearchParams({ page: String(page), pageSize: '100', search: historyNameFilter.value })
+          const payload = await props.apiRequest(`/api/sessions/${props.state.session.id}/history?${params}`)
+          all.push(...(payload.history || []))
+          pages = Number(payload.pagination?.totalPages || 1)
+          page++
+        } while (page <= pages)
+        await exportHistoryExcel({ ...props, state: { ...props.state, history: all } })
+      } else await exportHistoryExcel({ ...props, state: { ...props.state, history: filteredHistory.value } })
     }
   } catch (error) {
     exportError.value = error?.message || 'สร้างไฟล์ Excel ไม่สำเร็จ'
@@ -191,7 +253,7 @@ async function exportExcel() {
     <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-stone-200 bg-white p-3 dark:border-stone-700 dark:bg-stone-900">
       <div>
         <h1 class="font-black">ประวัติ</h1>
-        <p class="text-xs font-semibold text-stone-500 dark:text-stone-400">{{ activeTab === 'matches' ? historyView.total : filteredPaymentEvents.length }} รายการ</p>
+        <p class="text-xs font-semibold text-stone-500 dark:text-stone-400">{{ activeTab === 'matches' ? historyView.total : compactMatch ? paymentPagination.total : filteredPaymentEvents.length }} รายการ</p>
       </div>
       <button
         class="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-court-200 bg-court-500/10 px-4 text-sm font-bold text-court-700 disabled:cursor-wait disabled:opacity-60 dark:border-court-900/60 dark:text-court-300"
@@ -238,11 +300,11 @@ async function exportExcel() {
     </label>
 
     <div v-if="activeTab === 'payments'" class="overflow-hidden rounded-lg border border-stone-200 bg-white dark:border-stone-700 dark:bg-stone-900">
-      <p v-if="paymentLoading" class="p-5 text-center text-sm font-bold text-stone-500">กำลังโหลดประวัติการชำระเงิน...</p>
+      <p v-if="paymentLoading && !paymentEvents.length" class="p-5 text-center text-sm font-bold text-stone-500">กำลังโหลดประวัติการชำระเงิน...</p>
       <p v-else-if="paymentError" class="p-5 text-center text-sm font-bold text-rose-700 dark:text-rose-300">{{ paymentError }}</p>
       <p v-else-if="!filteredPaymentEvents.length" class="p-5 text-center text-sm font-bold text-stone-500">{{ paymentEvents.length ? 'ไม่พบชื่อที่ค้นหา' : 'ยังไม่มีประวัติการชำระเงิน' }}</p>
       <div v-else class="divide-y divide-stone-100 dark:divide-stone-800">
-		<article v-for="event in filteredPaymentEvents" :key="event.id" data-testid="payment-history-item" class="grid cursor-pointer gap-2 p-4 hover:bg-paper-50 sm:grid-cols-[1fr_auto_auto] sm:items-center sm:gap-5 dark:hover:bg-stone-800/50" @click="selectedPayment = event">
+		<article v-for="event in filteredPaymentEvents" :key="event.id" data-testid="payment-history-item" class="grid cursor-pointer gap-2 p-4 hover:bg-paper-50 sm:grid-cols-[1fr_auto_auto] sm:items-center sm:gap-5 dark:hover:bg-stone-800/50" @click="openPaymentDetail(event)">
           <div class="min-w-0">
             <p class="truncate font-black">{{ event.playerName }}</p>
             <p class="mt-1 text-xs font-semibold text-stone-500 dark:text-stone-400">{{ event.createdAt }}</p>
@@ -259,12 +321,19 @@ async function exportExcel() {
 	  <div class="w-full max-w-lg overflow-hidden rounded-lg border border-stone-200 bg-white shadow-soft dark:border-stone-700 dark:bg-stone-900">
 		<div class="flex items-start justify-between border-b border-stone-100 p-4 dark:border-stone-800"><div><p class="text-xs font-black text-court-600">{{ selectedPayment.paymentId || selectedPayment.id }}</p><h2 class="mt-1 text-lg font-black">รายละเอียดการชำระเงิน · {{ selectedPayment.playerName }}</h2></div><button class="grid h-9 w-9 place-items-center rounded-md hover:bg-stone-100 dark:hover:bg-stone-800" @click="selectedPayment = null"><X class="h-4 w-4" /></button></div>
 		<div class="max-h-[65vh] space-y-3 overflow-y-auto p-4">
+		  <p v-if="paymentDetailLoading" class="text-sm text-stone-500">กำลังโหลดรายละเอียด...</p>
+		  <p v-if="paymentDetailError" class="text-sm text-red-600">{{ paymentDetailError }}</p>
 		  <div class="grid grid-cols-3 gap-2 text-center text-sm"><div class="rounded-lg bg-paper-100 p-3 dark:bg-stone-800"><p class="text-xs font-bold text-stone-500">Match</p><b>฿{{ formatAmount(Number(selectedPayment.matchTotalSatang || 0) / 100) }}</b></div><div class="rounded-lg bg-paper-100 p-3 dark:bg-stone-800"><p class="text-xs font-bold text-stone-500">POS</p><b>฿{{ formatAmount(Number(selectedPayment.posTotalSatang || 0) / 100) }}</b></div><div class="rounded-lg bg-court-500/10 p-3"><p class="text-xs font-bold text-stone-500">รวม</p><b class="text-court-700">฿{{ formatAmount(selectedPayment.amount) }}</b></div></div>
 		  <section v-for="line in (selectedPayment.lines || [])" :key="`${line.sourceType}-${line.sourceId}`" class="rounded-lg border border-stone-200 p-3 dark:border-stone-700"><div class="flex items-center justify-between gap-3"><div><span class="rounded px-1.5 py-0.5 text-[10px] font-black" :class="line.sourceType === 'pos' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'">{{ line.sourceType.toUpperCase() }}</span><p class="mt-1 font-black">{{ line.label }}</p></div><b>฿{{ formatAmount(Number(line.amountSatang || 0) / 100) }}</b></div><div v-if="Array.isArray(line.snapshot?.items)" class="mt-2 grid gap-1 border-t border-stone-100 pt-2 text-xs dark:border-stone-800"><div v-for="(item, index) in line.snapshot.items" :key="index" class="flex justify-between gap-3"><span>{{ item.quantity || 1 }} × {{ item.name || item.productName || item.label || 'รายการ' }}</span><b>฿{{ formatAmount(Number(item.amountSatang ?? item.lineTotalSatang ?? 0) / 100) }}</b></div></div></section>
 		</div>
 	  </div>
 	</div>
     </div>
+    <nav v-if="activeTab === 'payments' && compactMatch && paymentPagination.totalPages > 1" class="flex items-center justify-between gap-3 rounded-lg border border-stone-200 bg-white p-3 dark:border-stone-700 dark:bg-stone-900" aria-label="เปลี่ยนหน้าประวัติการชำระเงิน">
+      <button class="rounded-md border px-4 py-2 font-bold disabled:opacity-40" :disabled="paymentLoading || paymentPagination.page <= 1" @click="loadPaymentEvents(true, paymentPagination.page - 1)">ก่อนหน้า</button>
+      <span class="text-sm font-black">หน้า {{ paymentPagination.page }} / {{ paymentPagination.totalPages }}</span>
+      <button class="rounded-md border px-4 py-2 font-bold disabled:opacity-40" :disabled="paymentLoading || paymentPagination.page >= paymentPagination.totalPages" @click="loadPaymentEvents(true, paymentPagination.page + 1)">ถัดไป</button>
+    </nav>
     <p v-if="activeTab === 'matches' && !filteredHistory.length" class="rounded-lg border border-stone-200 bg-white p-5 text-center text-sm font-bold text-stone-500 dark:border-stone-700 dark:bg-stone-900">{{ sortedHistory.length ? 'ไม่พบชื่อที่ค้นหา' : 'ยังไม่มีประวัติการแข่งขัน' }}</p>
     <article
       v-for="match in filteredHistory"

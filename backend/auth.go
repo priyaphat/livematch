@@ -172,6 +172,10 @@ func (a *app) handleAuthRoutes(w http.ResponseWriter, r *http.Request) {
 		a.handlePOSAdminLogin(w, r)
 	case r.Method == http.MethodPost && action == "tournament/login":
 		a.handleTournamentLogin(w, r)
+	case r.Method == http.MethodPost && action == "tournament/handoff":
+		a.handleTournamentHandoff(w, r)
+	case r.Method == http.MethodPost && action == "tournament/handoff/redeem":
+		a.handleTournamentHandoffRedeem(w, r)
 	case r.Method == http.MethodPost && action == "tournament/logout":
 		a.handleTournamentLogout(w, r)
 	case r.Method == http.MethodGet && action == "tournament/me":
@@ -361,6 +365,15 @@ func (a *app) handlePOSAdminMe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) writeAdminMe(w http.ResponseWriter, r *http.Request, user adminUser) {
+	if compactMatchView(r) {
+		switch r.URL.Path {
+		case "/api/admin/default-settings", "/api/admin/match-policy", "/api/admin/announcement-bell":
+			a.matchDefaults(w, r, user)
+		default:
+			a.matchIdentity(w, r, user)
+		}
+		return
+	}
 	var sessions []adminSessionItem
 	var dashboardStartAt, dashboardEndAt time.Time
 	dashboardPeriod := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("period")))
@@ -390,7 +403,7 @@ func (a *app) writeAdminMe(w http.ResponseWriter, r *http.Request, user adminUse
 	_ = a.db.QueryRowContext(r.Context(), `select count(*) from pos_sales where admin_id=$1`, user.ID).Scan(&posSaleCount)
 	var systemName, logoData string
 	var allowMatchGuestEntry bool
-	_ = a.db.QueryRowContext(r.Context(), `select system_name,logo_data,allow_match_guest_entry from admin_users where id=$1`, user.ID).Scan(&systemName, &logoData, &allowMatchGuestEntry)
+	_ = a.db.QueryRowContext(r.Context(), `select system_name,case when logo_data ilike 'data:image/%' then '/api/admin/profile-branding/logo/'||id else logo_data end,allow_match_guest_entry from admin_users where id=$1`, user.ID).Scan(&systemName, &logoData, &allowMatchGuestEntry)
 	payload := map[string]any{
 		"user":                 user,
 		"sessions":             sessions,
@@ -649,12 +662,35 @@ func (a *app) handleAdminSupervisorRoutes(w http.ResponseWriter, r *http.Request
 		return
 	}
 	switch {
+	case r.Method == http.MethodGet && action == "supervisor/summary":
+		a.matchSupervisor(w, r, user, true)
+	case r.Method == http.MethodGet && action == "supervisor/sessions":
+		a.matchSupervisor(w, r, user, false)
+	case r.Method == http.MethodGet && action == "match-defaults":
+		a.matchDefaults(w, r, user)
+	case r.Method == http.MethodGet && action == "match-pricing":
+		a.matchPricing(w, r, user)
+	case r.Method == http.MethodGet && action == "match-coin-ledger":
+		page, size, _ := paginationParams(r, 20, 100)
+		items, total, err := a.coinLedgerPage(r.Context(), user.ID, page, size)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": "โหลดประวัติ Coin ไม่สำเร็จ"})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"coinLedger": items, "coinLedgerPagination": paginationPayload(page, size, total)})
 	case r.Method == http.MethodGet && action == "supervisor":
 		a.writeAdminMe(w, r, user)
 	case r.Method == http.MethodPut && action == "default-settings":
 		a.handleAdminDefaultSettings(w, r, user)
 	case r.Method == http.MethodPut && action == "profile-branding":
 		a.handleAdminProfileBranding(w, r, user)
+	case r.Method == http.MethodGet && action == "profile-branding/logo/"+user.ID:
+		var value string
+		if err := a.db.QueryRowContext(r.Context(), `select logo_data from admin_users where id=$1`, user.ID).Scan(&value); err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		serveLegacyImageValue(w, r, value)
 	case r.Method == http.MethodPut && action == "match-policy":
 		var body struct {
 			AllowMatchGuestEntry bool `json:"allowMatchGuestEntry"`
@@ -708,7 +744,8 @@ func (a *app) handleAdminProfileBranding(w http.ResponseWriter, r *http.Request,
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "กรุณากรอกชื่อผู้ดูแล และใช้ชื่อไม่เกิน 100 ตัวอักษร"})
 		return
 	}
-	if len(body.LogoData) > 2_800_000 || !validManagedImage(body.LogoData) {
+	keepLogo := body.LogoData == "/api/admin/profile-branding/logo/"+user.ID
+	if !keepLogo && (len(body.LogoData) > 2_800_000 || !validManagedImage(body.LogoData)) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "โลโก้ต้องเป็น PNG/JPEG/WebP ไม่เกิน 2 MB"})
 		return
 	}
@@ -718,11 +755,13 @@ func (a *app) handleAdminProfileBranding(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	defer tx.Rollback()
-	if err := externalizeImages(r.Context(), tx, user.ID, "admin_branding", &body.LogoData); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "บันทึกโลโก้ไม่สำเร็จ"})
-		return
+	if !keepLogo {
+		if err := externalizeImages(r.Context(), tx, user.ID, "admin_branding", &body.LogoData); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "บันทึกโลโก้ไม่สำเร็จ"})
+			return
+		}
 	}
-	if _, err := tx.ExecContext(r.Context(), `update admin_users set name=$2,system_name=$3,logo_data=$4,updated_at=now() where id=$1`, user.ID, body.Name, body.SystemName, body.LogoData); err != nil || tx.Commit() != nil {
+	if _, err := tx.ExecContext(r.Context(), `update admin_users set name=$2,system_name=$3,logo_data=case when $5 then logo_data else $4 end,updated_at=now() where id=$1`, user.ID, body.Name, body.SystemName, body.LogoData, keepLogo); err != nil || tx.Commit() != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "บันทึกโลโก้ไม่สำเร็จ"})
 		return
 	}
@@ -1597,7 +1636,7 @@ func (a *app) activitySessionOptions(ctx context.Context, adminID string) ([]map
 		select s.id, coalesce(s.name, s.id)
 		from sessions s
 		where s.admin_id = $1
-		order by s.updated_at desc
+		order by s.updated_at desc,s.id desc
 		limit 20
 	`, adminID)
 	if err != nil {
@@ -2564,10 +2603,8 @@ func (a *app) adminSessionsQuery(ctx context.Context, adminID string, limit, off
 		return items, 0, err
 	}
 	rows.Close()
-	for index := range items {
-		if revenue, _, loadErr := a.sessionRevenueExact(ctx, items[index].ID); loadErr == nil {
-			items[index].Revenue = revenue
-		}
+	if err := a.matchSessionRevenues(ctx, adminID, items); err != nil {
+		return items, 0, err
 	}
 	return items, len(items), nil
 }

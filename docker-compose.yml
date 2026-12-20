@@ -7,7 +7,6 @@ services:
     environment:
       - VITE_API_URL=
       - VITE_DEV_API_PROXY=http://backend:8080
-      - VITE_TOURNAMENT_BASE_URL=${TOURNAMENT_BASE_URL:-http://localhost:5181}
     volumes:
       - ./frontend:/app
       - frontend_node_modules:/app/node_modules
@@ -64,6 +63,7 @@ services:
       - APP_BASE_URL=${APP_BASE_URL:-http://localhost:5173}
       - POS_BASE_URL=${POS_BASE_URL:-http://localhost:5175}
       - TOURNAMENT_BASE_URL=${TOURNAMENT_BASE_URL:-http://localhost:5181}
+      - TOURNAMENT_PORT=${TOURNAMENT_PORT:-5181}
       - SMTP_HOST=${SMTP_HOST:-}
       - SMTP_PORT=${SMTP_PORT:-}
       - SMTP_USERNAME=${SMTP_USERNAME:-}

@@ -439,7 +439,14 @@ const auth = reactive({
   ready: true,
   user: null,
   sessions: [],
+  compact: false,
+  sessionPagination: null,
+  dashboardTotals: null,
+  sessionTotal: 0,
+  dashboardPeriod: '',
   coinLedger: [],
+  coinLedgerPagination: null,
+  coinLedgerLoading: false,
   liveMatchSessionCost: null,
   liveShareSessionCost: null,
   benefits: { discountPercent: 0, pricing: {}, subscription: null },
@@ -514,6 +521,9 @@ let sharedAnnouncementRefreshTimer = null
 let sharedAnnouncementRefreshing = false
 let bookingBlockTimer = null
 let billingSyncTimer = null
+let billingSyncInFlight = null
+let billingSyncBlockedUntil = 0
+let versionConflictRefresh = null
 const terminalSessionCodes = new Set([
   'session_idle_expired',
   'session_absolute_expired',
@@ -543,6 +553,7 @@ function sessionEndedMessage(code) {
 
 function handleSessionEnded(event) {
   const code = event?.detail?.code || 'session_revoked'
+  sessionOpenRequest++
   auth.user = null
   auth.sessions = []
   auth.coinLedger = []
@@ -586,7 +597,18 @@ function closeToast() {
   window.setTimeout(showNextIdleReminder, 0)
 }
 
-async function api(path, options = {}) {
+const matchMutationRequests = new Map()
+function api(path, options = {}) {
+  const method = String(options.method || 'GET').toUpperCase()
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) || !path.startsWith('/api/sessions/') || (options.body && typeof options.body !== 'string')) return requestAPI(path, options)
+  const key = `${method}:${path}:${options.body || ''}`
+  if (matchMutationRequests.has(key)) return matchMutationRequests.get(key)
+  const pending = requestAPI(path, options).finally(() => matchMutationRequests.delete(key))
+  matchMutationRequests.set(key, pending)
+  return pending
+}
+
+async function requestAPI(path, options = {}) {
   const { __staleRetried = false, ...fetchOptions } = options
   const isFormData = options.body instanceof FormData
   const csrfToken = document.cookie.split('; ').find((item) => item.startsWith('livematch_csrf='))?.split('=').slice(1).join('=') || ''
@@ -599,6 +621,7 @@ async function api(path, options = {}) {
     headers: {
       ...(!isFormData ? { 'Content-Type': 'application/json' } : {}),
       'Accept': 'application/json',
+      'X-LiveMatch-View': 'compact',
       ...(csrfToken ? { 'X-CSRF-Token': decodeURIComponent(csrfToken) } : {}),
       ...(isSessionMutation && Number.isFinite(Number(state.version)) ? { 'X-Session-Version': String(Number(state.version)) } : {}),
       ...(options.headers || {})
@@ -606,7 +629,9 @@ async function api(path, options = {}) {
   })
   if (!response.ok) {
     const error = await response.json().catch(() => ({ error: 'request failed' }))
-    const requestError = new Error(error.error || 'request failed')
+    const requestError = new Error(response.status === 429
+      ? (language.value === 'en' ? 'Too many requests. Please wait and try again.' : 'มีการเรียกใช้งานถี่เกินไป กรุณารอสักครู่แล้วลองใหม่')
+      : (error.error || 'request failed'))
     requestError.status = response.status
     requestError.retryAfter = Number(response.headers?.get?.('Retry-After') || 0)
     requestError.code = error.code || error.error || ''
@@ -622,7 +647,13 @@ async function api(path, options = {}) {
     }
     if (requestError.code === 'SESSION_VERSION_CONFLICT') {
       showToast('ข้อมูล Session ถูกแก้ไขจากแท็บอื่น ระบบกำลังโหลดข้อมูลล่าสุด')
-      Promise.resolve().then(() => reloadAdminTab(state.tab)).catch(() => {})
+      if (!versionConflictRefresh) {
+        versionConflictRefresh = Promise.resolve().then(async () => {
+          operationalContextSessionId = ''
+          await ensureOperationalContext()
+          if (state.tab !== 'dashboard') await reloadAdminTab(state.tab)
+        }).catch(() => {}).finally(() => { versionConflictRefresh = null })
+      }
     }
     throw requestError
   }
@@ -639,7 +670,30 @@ function backofficeAuthHeaders() {
 function applyServerState(nextState) {
   const currentTab = state.tab
   const currentTheme = readStoredTheme()
-  Object.assign(state, nextState)
+  const { historyPatch, historyDeletedIDs, playerPatch, playerDeletedIDs, ...fields } = nextState
+  if (fields.session?.id === state.session.id && Number(fields.version ?? state.version) < Number(state.version)) return
+  if (fields.session?.id && fields.session.id !== state.session.id) {
+    state.playerCosts = null
+    state.historyPlayers = null
+    state.historyCourts = null
+    state.historyLevels = null
+  }
+  Object.assign(state, fields)
+  if (Array.isArray(playerPatch) || Array.isArray(playerDeletedIDs)) {
+    const players = new Map(state.players.map(player => [player.id, player]))
+    for (const id of playerDeletedIDs || []) players.delete(id)
+    for (const player of playerPatch || []) players.set(player.id, player)
+    state.players = [...players.values()].sort((a, b) => a.id - b.id)
+  }
+  if (Array.isArray(historyDeletedIDs)) {
+    const removed = new Set(historyDeletedIDs)
+    state.history = state.history.filter((item) => !removed.has(item.id))
+  }
+  if (Array.isArray(historyPatch)) {
+    const changed = new Map(historyPatch.map((item) => [item.id, item]))
+    const existing = new Set(state.history.map((item) => item.id))
+    state.history = [...historyPatch.filter((item) => !existing.has(item.id)), ...state.history.map((item) => changed.get(item.id) || item)]
+  }
   normalizeClientSettings()
   state.tab = currentTab
   state.theme = persistTheme(currentTheme)
@@ -650,6 +704,7 @@ function applyServerState(nextState) {
 }
 
 function mergeSessionPatch(patch = {}) {
+  if (patch.version !== undefined && Number(patch.version) < Number(state.version)) return
   if (patch.version !== undefined) state.version = Number(patch.version || 0)
   if (Array.isArray(patch.players)) state.players = patch.players
   if (Array.isArray(patch.couples)) state.couples = patch.couples
@@ -741,7 +796,28 @@ function normalizeClientSettings() {
 }
 
 let operationalContextSessionId = ''
+let operationalContextLoad = null
 async function ensureOperationalContext() {
+  if (auth.compact) {
+    const sessionId = state.session.id
+    const query = operationalContextSessionId === sessionId ? `?version=${state.version}` : ''
+    const key = `${sessionId}${query}`
+    if (operationalContextLoad?.key === key) return operationalContextLoad.promise
+    const promise = (async () => {
+      const payload = await api(`/api/sessions/${sessionId}/operational${query}`)
+      if (state.session.id !== sessionId || !state.session.unlocked || Number(payload.version) < Number(state.version)) return
+      if (!payload.unchanged) {
+        state.history = []
+        applyServerState(payload)
+      } else {
+        if (payload.session) state.session = payload.session
+        mergeSessionPatch(payload)
+      }
+      operationalContextSessionId = sessionId
+    })().finally(() => { if (operationalContextLoad?.key === key) operationalContextLoad = null })
+    operationalContextLoad = { key, promise }
+    return promise
+  }
   if (operationalContextSessionId === state.session.id) return
   mergeSessionPatch(await api(`/api/sessions/${state.session.id}/dashboard`))
   operationalContextSessionId = state.session.id
@@ -749,6 +825,39 @@ async function ensureOperationalContext() {
 
 async function reloadAdminTab(tabId) {
   if (!state.session.id || !state.session.unlocked) return
+  if (auth.compact) {
+    if (tabId === 'dashboard') {
+      await ensureOperationalContext()
+      const sessionId = state.session.id
+      let payload = await api(`/api/sessions/${sessionId}/dashboard?view=summary`)
+      if (state.session.id !== sessionId || state.tab !== tabId) return
+      if (Number(payload.version) > Number(state.version)) {
+        await ensureOperationalContext()
+        payload = await api(`/api/sessions/${sessionId}/dashboard?view=summary`)
+      }
+      if (state.session.id === sessionId && Number(payload.version) === Number(state.version)) mergeSessionPatch(payload)
+    } else if (tabId === 'history') {
+      await ensureOperationalContext()
+      await loadMatchHistory(state.historyView.page || 1, state.historyView.search || '')
+    } else if (tabId !== 'home') {
+      const sessionId = state.session.id
+      if (operationalContextSessionId !== sessionId) {
+        await ensureOperationalContext()
+        return
+      }
+      const endpoint = {
+        players: 'players?view=operational', livematch: 'queue', queue: 'queue', liveboard: 'live', settings: 'settings', liveShareHours: 'live-share-hours'
+      }[tabId]
+      if (!endpoint) return
+      const payload = await api(`/api/sessions/${sessionId}/${endpoint}`)
+      if (state.session.id !== sessionId || state.tab !== tabId) return
+      if (Number(payload.version) > Number(state.version)) { await ensureOperationalContext(); return }
+      if (payload.playerCosts) state.playerCosts = payload.playerCosts
+      if (payload.historyPlayers) state.historyPlayers = payload.historyPlayers
+      mergeSessionPatch(payload)
+    }
+    return
+  }
   switch (tabId) {
   case 'dashboard': {
     const payload = await api(`/api/sessions/${state.session.id}/dashboard`)
@@ -820,15 +929,20 @@ let matchHistoryRequest = 0
 async function loadMatchHistory(page = 1, search = state.historyView.search || '') {
   if (!state.session.id || !state.session.unlocked) return
   const request = ++matchHistoryRequest
+  const sessionId = state.session.id
   const normalizedSearch = String(search || '').trim()
   const params = new URLSearchParams({
     page: String(Math.max(1, Number(page || 1))),
     pageSize: String(Math.max(1, Math.min(100, Number(state.historyView.pageSize || 20))))
   })
   if (normalizedSearch) params.set('search', normalizedSearch)
-  const payload = await api(`/api/sessions/${state.session.id}/history?${params}`)
-  if (request !== matchHistoryRequest) return
-  if (Array.isArray(payload.players)) mergeSessionPatch({ players: payload.players })
+  const payload = await api(`/api/sessions/${sessionId}/history?${params}`)
+  if (request !== matchHistoryRequest || sessionId !== state.session.id) return
+  if (Array.isArray(payload.players)) {
+    const players = new Map(state.players.map(player => [player.id, player]))
+    for (const player of payload.players) players.set(player.id, { ...players.get(player.id), ...player })
+    mergeSessionPatch({ players: [...players.values()] })
+  }
   const pagination = payload.pagination || {}
   state.historyView = {
     items: payload.history || [],
@@ -855,8 +969,19 @@ async function loadBackofficeBootstrap(options = {}) {
 
 async function refreshMatchBilling() {
   if (!auth.user || !state.session.unlocked || !state.session.id || state.session.id === 'demo-session' || document.visibilityState !== 'visible') return
+  if (billingSyncInFlight || matchMutationRequests.size || Date.now() < billingSyncBlockedUntil) return
+  const sessionId = state.session.id
+  billingSyncInFlight = sessionId
   try {
-    const payload = await api(`/api/sessions/${state.session.id}/billing-sync`)
+    const payload = await api(`/api/sessions/${sessionId}/billing-sync`)
+    if (state.session.id !== sessionId || !state.session.unlocked || !auth.user) return
+    if (auth.compact && Number(payload.version) > Number(state.version)) {
+      if (matchMutationRequests.size) return
+      if (state.tab === 'dashboard') await reloadAdminTab('dashboard')
+      else await ensureOperationalContext()
+      if (state.session.id !== sessionId || Number(payload.version) !== Number(state.version)) return
+    }
+    if (auth.compact && Number(payload.version) < Number(state.version)) return
     for (const item of payload.players || []) {
       const player = state.players.find((candidate) => candidate.id === item.playerId)
       if (!player) continue
@@ -867,8 +992,10 @@ async function refreshMatchBilling() {
       player.billingTotalSatang = Number(item.totalSatang || 0)
     }
     window.dispatchEvent(new CustomEvent('livematch:billing-sync', { detail: payload }))
-  } catch {
-    // A transient polling failure must not interrupt Match operations.
+  } catch (error) {
+    if (error?.status === 429) billingSyncBlockedUntil = Date.now() + Math.max(10, Number(error.retryAfter || 60)) * 1000
+  } finally {
+    billingSyncInFlight = null
   }
 }
 
@@ -1053,6 +1180,7 @@ async function saveSettings() {
 }
 
 async function loginAdmin() {
+  if (auth.loading) return
   forms.authError = ''
   forms.authMessage = ''
   auth.loading = true
@@ -1137,10 +1265,13 @@ async function resetPassword() {
   }
 }
 
+let sessionOpenRequest = 0
 async function openOwnedSession(sessionId, requestedTab = 'dashboard') {
+  const request = ++sessionOpenRequest
   try {
     operationalContextSessionId = ''
     const bootstrap = await api(`/api/sessions/${sessionId}/bootstrap?open=1`)
+    if (request !== sessionOpenRequest) return
     state.players = []
     state.couples = []
     state.returnedShuttles = []
@@ -1148,6 +1279,10 @@ async function openOwnedSession(sessionId, requestedTab = 'dashboard') {
     state.queue = []
     state.live = []
     state.history = []
+    state.playerCosts = null
+    state.historyPlayers = null
+    state.historyCourts = null
+    state.historyLevels = null
     state.dashboardSummary = null
     state.historyView = { items: [], page: 1, pageSize: 20, total: 0, totalPages: 0, search: '' }
     if (bootstrap.session) state.session = bootstrap.session
@@ -1155,11 +1290,14 @@ async function openOwnedSession(sessionId, requestedTab = 'dashboard') {
     state.session.unlocked = true
     state.tab = restorableAdminTabs.has(requestedTab) ? requestedTab : 'dashboard'
     await reloadAdminTab(state.tab)
+    if (request !== sessionOpenRequest || state.session.id !== sessionId) return
     persistAdminNavigation(sessionId, state.tab)
     if (state.session.readOnly || state.session.expired) {
       showToast(sessionReadOnlyMessage.value, 'info')
     }
   } catch (error) {
+    if (request !== sessionOpenRequest) return
+    if ((error?.status === 404 || error?.status === 403) && readAdminNavigation()?.sessionId === sessionId) clearAdminNavigation()
     showToast(error.message || 'เปิด session ไม่สำเร็จ')
   }
 }
@@ -1172,7 +1310,25 @@ async function refreshAdminSupervisor(filter = {}) {
       params.set('startDate', filter.startDate || '')
       params.set('endDate', filter.endDate || '')
     }
-    applyAdminPayload(await api(`/api/admin/supervisor${params.size ? `?${params.toString()}` : ''}`))
+    if (!auth.compact) {
+      applyAdminPayload(await api(`/api/admin/supervisor${params.size ? `?${params.toString()}` : ''}`))
+      return true
+    }
+    const request = ++supervisorRequest
+    const pageParams = new URLSearchParams(params)
+    pageParams.set('page', String(filter.page || 1))
+    pageParams.set('pageSize', '6')
+    const account = auth.user?.id
+    const list = api(`/api/admin/supervisor/sessions?${pageParams}`)
+    const summary = filter.pageOnly ? Promise.resolve(null) : api(`/api/admin/supervisor/summary?${params}`)
+    const pricing = filter.pageOnly ? Promise.resolve(null) : api('/api/admin/match-pricing')
+    const responses = await Promise.allSettled([list, summary, pricing].map(async (pending) => {
+      const payload = await pending
+      if (payload && request === supervisorRequest && account === auth.user?.id) applyAdminPayload(payload)
+    }))
+    if (request !== supervisorRequest || account !== auth.user?.id) return false
+    const failed = responses.find(result => result.status === 'rejected')
+    if (failed) throw failed.reason
     return true
   } catch (error) {
     showToast(error.message || 'โหลด dashboard admin ไม่สำเร็จ')
@@ -1180,11 +1336,42 @@ async function refreshAdminSupervisor(filter = {}) {
   }
 }
 
+let supervisorRequest = 0
+let matchDefaultsRequest = null
+
+async function loadMatchDefaults() {
+  if (!auth.compact) return true
+  if (matchDefaultsRequest) return matchDefaultsRequest
+  matchDefaultsRequest = (async () => { try {
+    const account = auth.user?.id
+    const payload = await api('/api/admin/match-defaults')
+    if (account !== auth.user?.id) return false
+    applyAdminPayload(payload)
+    return true
+  } catch (error) {
+    showToast(error.message || 'โหลดการตั้งค่าไม่สำเร็จ')
+    return false
+  } })().finally(() => { matchDefaultsRequest = null })
+  return matchDefaultsRequest
+}
+
+async function loadMatchCoinLedger(page = 1) {
+  if (!auth.compact || auth.coinLedgerLoading) return
+  auth.coinLedgerLoading = true
+  try {
+    const account = auth.user?.id
+    const payload = await api(`/api/admin/match-coin-ledger?page=${page}&pageSize=20`)
+    if (account === auth.user?.id) applyAdminPayload(payload)
+  } catch (error) { showToast(error.message || 'โหลดประวัติ Coin ไม่สำเร็จ') }
+  finally { auth.coinLedgerLoading = false }
+}
+
 async function backToAdminDashboard() {
+  sessionOpenRequest++
   state.session.unlocked = false
   state.tab = 'home'
   clearAdminNavigation()
-  await refreshAdminSupervisor()
+  if (!auth.compact) await refreshAdminSupervisor()
 }
 
 async function restoreBackoffice() {
@@ -1778,23 +1965,45 @@ async function reviewBackofficeCoinOrder(orderId, status) {
 }
 
 function applyAdminPayload(payload) {
-  auth.user = payload.user || null
-  auth.sessions = payload.sessions || []
-  auth.coinLedger = payload.coinLedger || []
-  auth.defaultSettings = normalizeSessionDefaults(payload.defaultSettings || auth.defaultSettings)
-  auth.memberTypes = payload.memberTypes || []
-  auth.matchPolicy = payload.matchPolicy || { allowMatchGuestEntry: true }
+  if ('user' in payload) {
+    if (auth.user?.id !== payload.user?.id) {
+      auth.sessions = []
+      auth.coinLedger = []
+      auth.sessionPagination = null
+      auth.dashboardTotals = null
+      auth.sessionTotal = 0
+      auth.dashboardPeriod = ''
+      auth.defaultSettings = defaultSessionSettingsTemplate()
+      auth.memberTypes = []
+      auth.liveMatchSessionCost = null
+      auth.liveShareSessionCost = null
+      auth.benefits = { discountPercent: 0, pricing: {}, subscription: null }
+      auth.memberCount = auth.bookingCount = auth.posSaleCount = 0
+      auth.compact = false
+    }
+    auth.user = payload.user || null
+  }
+  if ('compact' in payload) auth.compact = Boolean(payload.compact)
+  if ('sessions' in payload) auth.sessions = payload.sessions || []
+  if ('sessionPagination' in payload) auth.sessionPagination = payload.sessionPagination
+  if ('dashboardTotals' in payload) auth.dashboardTotals = payload.dashboardTotals
+  if ('sessionTotal' in payload) auth.sessionTotal = Number(payload.sessionTotal || 0)
+  if ('coinLedger' in payload) auth.coinLedger = payload.coinLedger || []
+  if ('coinLedgerPagination' in payload) auth.coinLedgerPagination = payload.coinLedgerPagination
+  if ('defaultSettings' in payload) auth.defaultSettings = normalizeSessionDefaults(payload.defaultSettings || auth.defaultSettings)
+  if ('memberTypes' in payload) auth.memberTypes = payload.memberTypes || []
+  if ('matchPolicy' in payload) auth.matchPolicy = payload.matchPolicy
   for (const memberType of auth.memberTypes) {
     if (auth.defaultSettings.memberEntryFees[memberType.id] === undefined) auth.defaultSettings.memberEntryFees[memberType.id] = 0
   }
   auth.branding = payload.branding || auth.branding || { systemName: '', logoData: '' }
-  auth.liveMatchSessionCost = payload.liveMatchSessionCost ?? null
-  auth.liveShareSessionCost = payload.liveShareSessionCost ?? null
-  auth.benefits = payload.benefits || { discountPercent: 0, pricing: {}, subscription: null }
-  auth.features = payload.features || { memberEnabled: false, bookingEnabled: false, posEnabled: false, tournamentEnabled: false }
-  auth.memberCount = Number(payload.memberCount || 0)
-  auth.bookingCount = Number(payload.bookingCount || 0)
-  auth.posSaleCount = Number(payload.posSaleCount || 0)
+  if ('liveMatchSessionCost' in payload) auth.liveMatchSessionCost = payload.liveMatchSessionCost ?? null
+  if ('liveShareSessionCost' in payload) auth.liveShareSessionCost = payload.liveShareSessionCost ?? null
+  if ('benefits' in payload) auth.benefits = payload.benefits || { discountPercent: 0, pricing: {}, subscription: null }
+  if ('features' in payload) auth.features = payload.features
+  if ('memberCount' in payload) auth.memberCount = Number(payload.memberCount || 0)
+  if ('bookingCount' in payload) auth.bookingCount = Number(payload.bookingCount || 0)
+  if ('posSaleCount' in payload) auth.posSaleCount = Number(payload.posSaleCount || 0)
   if (Object.prototype.hasOwnProperty.call(payload, 'dashboardPeriod')) {
     auth.dashboardPeriod = payload.dashboardPeriod || 'all'
     auth.dashboardStartAt = payload.dashboardStartAt || ''
@@ -1846,6 +2055,7 @@ async function openCoinModal(mode = 'shop') {
   forms.coinModalMode = mode
   ui.showCoinModal = true
   if (mode === 'shop') await loadCoinShop()
+  else await loadMatchCoinLedger()
 }
 
 async function loadCoinShop() {
@@ -1880,6 +2090,9 @@ async function submitCoinOrder() {
       : 'ส่งรายการแล้ว รอ backoffice ตรวจสอบ'
     showToast(forms.coinOrderStatus)
     await restoreAdminAccount()
+    if (auth.compact && auth.user) {
+      try { applyAdminPayload(await api('/api/admin/match-pricing')) } catch { /* The order has already been submitted. */ }
+    }
   } catch (error) {
     forms.coinOrderStatus = error.message || 'ส่งรายการชำระเงินไม่สำเร็จ'
     showToast(forms.coinOrderStatus)
@@ -1888,35 +2101,53 @@ async function submitCoinOrder() {
   }
 }
 
-async function restoreAdminAccount(restoreNavigation = false) {
+let adminRestoreInFlight = null
+function restoreAdminAccount(restoreNavigation = false) {
+  if (adminRestoreInFlight) return adminRestoreInFlight
+  adminRestoreInFlight = restoreAdminAccountRequest(restoreNavigation).finally(() => { adminRestoreInFlight = null })
+  return adminRestoreInFlight
+}
+
+async function restoreAdminAccountRequest(restoreNavigation = false) {
   if (share.isPublic) {
     auth.ready = true
     return
   }
+  const navigation = restoreNavigation && !adminFeaturePage ? readAdminNavigation() : null
+  if (navigation) auth.restoringNavigation = true
   try {
-    const payload = await api('/api/auth/me')
+    let payload
+    try { payload = await api('/api/auth/me') } catch (error) {
+      if (error?.status && error.status < 500 && !(error.status === 401 && auth.user && !terminalSessionCodes.has(error.code))) throw error
+      payload = await api('/api/auth/me')
+    }
     applyAdminPayload(payload)
-    if (restoreNavigation) {
-      const navigation = readAdminNavigation()
-      if (navigation && auth.sessions.some((session) => session.id === navigation.sessionId)) {
+    if (restoreNavigation && !adminFeaturePage) {
+      if (navigation && (auth.compact || auth.sessions.some((session) => session.id === navigation.sessionId))) {
         await openOwnedSession(navigation.sessionId, navigation.tab)
       } else if (navigation) {
         clearAdminNavigation()
       }
     }
   } catch (error) {
-    auth.user = null
+    if (error?.status === 401 || error?.status === 403) {
+      auth.user = null
+      state.session.unlocked = false
+    }
+    else if (auth.user) showToast('เชื่อมต่อข้อมูลบัญชีไม่สำเร็จ กรุณาลองใหม่')
     if (restoreNavigation && terminalSessionCodes.has(error?.code)) {
       clearAdminNavigation()
       showToast(sessionEndedMessage(error.code))
     }
   } finally {
+    auth.restoringNavigation = false
     auth.ready = true
     if (adminFeaturePage || adminReturnAuthChecking.value) finishAdminFeatureAuthCheck()
   }
 }
 
 async function logout() {
+  sessionOpenRequest++
   try {
     await api('/api/auth/logout', { method: 'POST' })
   } catch {
@@ -2011,12 +2242,16 @@ const playerScore = (player) => (player.wins || 0) + (player.draws || 0) * 0.5
 const topWinners = computed(() => [...activePlayers.value].sort((a, b) => playerScore(b) - playerScore(a) || (b.wins || 0) - (a.wins || 0) || (a.losses || 0) - (b.losses || 0) || a.id - b.id).slice(0, 5))
 const usedCourts = computed(() => new Set(state.live.map((match) => match.court)))
 const availableCourtNames = computed(() => state.settings.courtNames.filter((court) => !usedCourts.value.has(court)))
-const usedCourtNames = computed(() => new Set([...state.queue, ...state.live, ...state.history].map((match) => match.court).filter((court) => court && court !== '-')))
+const usedCourtNames = computed(() => new Set([
+  ...Object.keys(auth.compact ? state.historyCourts || {} : {}),
+  ...[...state.queue, ...state.live, ...state.history].map((match) => match.court)
+].filter((court) => court && court !== '-')))
 const usedLevels = computed(() => new Set([
   ...state.players.map((player) => player.level),
   ...state.pending.map((match) => match.level),
   ...state.queue.map((match) => match.level),
   ...state.live.map((match) => match.level),
+  ...Object.keys(auth.compact ? state.historyLevels || {} : {}),
   ...state.history.map((match) => match.level)
 ].filter(Boolean)))
 const availablePlayers = computed(() =>
@@ -2133,6 +2368,8 @@ function liveShareHourlyPlayerCost(player) {
 }
 
 function playerCost(player) {
+  if (share.isPublic && state.sharedPlayerCosts && Object.prototype.hasOwnProperty.call(state.sharedPlayerCosts, player.id)) return Number(state.sharedPlayerCosts[player.id]) / 100
+  if (auth.compact && state.session.id !== 'demo-session' && state.playerCosts && Object.prototype.hasOwnProperty.call(state.playerCosts, player.id)) return Number(state.playerCosts[player.id]) / 100
   if (isLiveShare.value) {
     return liveShareHourlyPlayerCost(player)
   }
@@ -2413,7 +2650,7 @@ function playerDeleteBlockReasons(playerId) {
   if (state.pending.some((match) => matchPlayers(match).includes(playerId))) reasons.push('อยู่ในรายการจับคู่')
   if (state.queue.some((match) => matchPlayers(match).includes(playerId))) reasons.push('รอคิว')
   if (state.live.some((match) => matchPlayers(match).includes(playerId))) reasons.push('กำลังแข่ง')
-  if (state.history.some((match) => matchPlayers(match).includes(playerId))) reasons.push('มีประวัติ')
+  if ((auth.compact && state.historyPlayers?.[playerId]) || state.history.some((match) => matchPlayers(match).includes(playerId))) reasons.push('มีประวัติ')
   return reasons
 }
 
@@ -2927,7 +3164,8 @@ function dashboardAnnouncements() {
   return Array.isArray(auth.defaultSettings?.dashboardAnnouncements) ? auth.defaultSettings.dashboardAnnouncements : []
 }
 
-function openDashboardAnnouncements() {
+async function openDashboardAnnouncements() {
+  if (auth.compact && !await loadMatchDefaults()) return
   dashboardAnnouncementTrigger = document.activeElement
   forms.dashboardAnnouncementStatus = ''
   ui.showDashboardAnnouncementsModal = true
@@ -3608,24 +3846,30 @@ function stopSharedRefresh() {
   sharedRefreshInterval = 0
 }
 
+let sharedViewInFlight = false
+let sharedViewBlockedUntil = 0
 async function loadSharedView({ silent = false } = {}) {
   const params = new URLSearchParams(window.location.search)
   const view = params.get('view')
   if (!['players', 'queue'].includes(view) || !params.get('session')) return
+  if (sharedViewInFlight || (silent && (document.hidden || Date.now() < sharedViewBlockedUntil))) return
+  sharedViewInFlight = true
   share.isPublic = true
   share.view = view
   if (!silent) share.loading = true
   share.error = ''
   try {
-    const nextState = await api(`/api/sessions/${params.get('session')}/state`)
+    const nextState = await api(`/api/sessions/${params.get('session')}/state?view=${view}`)
     applyServerState(nextState)
     share.showPayment = state.settings.showPaymentOnShare
     share.showTotal = state.settings.showTotalOnShare !== false
     state.session.unlocked = false
     startSharedRefresh(view)
-  } catch {
-    share.error = t('ไม่พบข้อมูล session นี้', 'Session not found')
+  } catch (error) {
+    if (error?.status === 429) sharedViewBlockedUntil = Date.now() + Math.max(10, Number(error.retryAfter || 60)) * 1000
+    if (!silent) share.error = t('ไม่พบข้อมูล session นี้', 'Session not found')
   } finally {
+    sharedViewInFlight = false
     if (!silent) share.loading = false
   }
 }
@@ -3647,7 +3891,9 @@ async function createSessionApi() {
       body: JSON.stringify({ name, type, requestId: forms.sessionCreateRequestId })
     })
     applyServerState(record.state)
-    applyAdminPayload(await api('/api/admin/supervisor'))
+    if (auth.compact) {
+      try { applyAdminPayload(await api('/api/admin/match-pricing')) } catch { /* Session creation has already succeeded. */ }
+    } else applyAdminPayload(await api('/api/admin/supervisor'))
     ui.showCreateSessionModal = false
     forms.sessionCreateName = ''
     forms.sessionCreateType = 'liveMatch'
@@ -3674,6 +3920,12 @@ function ensureSessionActive() {
   if (!isSessionReadOnly.value) return true
   showToast(sessionReadOnlyMessage.value)
   return false
+}
+
+function requireServerMutation(error) {
+  if (!auth.compact || state.session.id === 'demo-session') return
+  showToast(error?.message || 'บันทึกข้อมูลไม่สำเร็จ กรุณาลองใหม่')
+  throw error
 }
 
 async function addPlayerApi() {
@@ -3703,7 +3955,8 @@ async function renamePlayerApi(player, name, memberTypeId = player.memberTypeId,
       method: 'PATCH',
       body: JSON.stringify({ name: nextName, memberTypeId, memberId })
     }))
-  } catch {
+  } catch (error) {
+    requireServerMutation(error)
     renamePlayer(player, nextName)
     player.memberTypeId = memberTypeId
     player.memberTypeName = state.memberTypes.find((item) => item.id === memberTypeId)?.name || player.memberTypeName
@@ -3716,6 +3969,7 @@ async function deletePlayerApi(player) {
   try {
     applyServerState(await api(`/api/sessions/${state.session.id}/players/${player.id}`, { method: 'DELETE' }))
   } catch (error) {
+    requireServerMutation(error)
     if (error.status === 409) {
       showToast(error.message)
       throw error
@@ -3795,7 +4049,8 @@ async function updatePlayerLevelApi(playerId, level) {
       method: 'PATCH',
       body: JSON.stringify({ level })
     }))
-  } catch {
+  } catch (error) {
+    requireServerMutation(error)
     const player = playerById(playerId)
     if (player) player.level = level
     syncCoupledPlayerStatus(playerId)
@@ -3811,7 +4066,8 @@ async function updatePlayerRandomStatusApi(playerId, level) {
       method: 'PATCH',
       body: JSON.stringify(body)
     }))
-  } catch {
+  } catch (error) {
+    requireServerMutation(error)
     const player = playerById(playerId)
     if (!player) return
     player.coupon = ready
@@ -3856,6 +4112,7 @@ async function startMatchApi(match, court = '') {
     }))
     state.tab = 'liveboard'
   } catch (error) {
+    requireServerMutation(error)
     if (error?.status) {
       showToast(error.message || 'เริ่มการแข่งขันไม่สำเร็จ')
       throw error
@@ -3872,6 +4129,7 @@ async function createManualMatchApi(match) {
       body: JSON.stringify(match)
     }))
   } catch (error) {
+    requireServerMutation(error)
     if (error?.status) {
       showToast(error.message || 'สร้างทีมไม่สำเร็จ')
       throw error
@@ -3885,7 +4143,8 @@ async function confirmPendingMatchApi(match) {
   try {
     applyServerState(await api(`/api/sessions/${state.session.id}/pending/${match.id}/confirm`, { method: 'POST' }))
     state.tab = 'queue'
-  } catch {
+  } catch (error) {
+    requireServerMutation(error)
     confirmPendingMatch(match)
     state.tab = 'queue'
   }
@@ -3895,7 +4154,8 @@ async function cancelPendingMatchApi(match) {
   if (!ensureSessionActive()) return
   try {
     applyServerState(await api(`/api/sessions/${state.session.id}/pending/${match.id}`, { method: 'DELETE' }))
-  } catch {
+  } catch (error) {
+    requireServerMutation(error)
     cancelPendingMatch(match)
   }
 }
@@ -3904,7 +4164,8 @@ async function cancelQueuedMatchApi(match) {
   if (!ensureSessionActive()) return
   try {
     applyServerState(await api(`/api/sessions/${state.session.id}/queue/${match.id}`, { method: 'DELETE' }))
-  } catch {
+  } catch (error) {
+    requireServerMutation(error)
     cancelQueuedMatch(match)
   }
 }
@@ -3917,6 +4178,7 @@ async function adjustShuttleApi(match, delta, brandId = defaultShuttleBrand().id
       body: JSON.stringify({ delta, brandId })
     }))
   } catch (error) {
+    requireServerMutation(error)
     if (error?.status) {
       showToast(error.message || 'บันทึกการใช้ลูกแบดไม่สำเร็จ')
       throw error
@@ -3939,6 +4201,7 @@ async function returnShuttleApi(match) {
       method: 'POST'
     }))
   } catch (error) {
+    requireServerMutation(error)
     if (error?.status) {
       showToast(error.message || 'คืนลูกแบดไม่สำเร็จ')
       throw error
@@ -3956,6 +4219,7 @@ async function closeLiveApi(match, cancelled = false, note = '', shuttleReturned
     }))
     forms.finishNote = ''
   } catch (error) {
+    requireServerMutation(error)
     if (error?.status) {
       showToast(error.message || 'บันทึกผลการแข่งขันไม่สำเร็จ')
       throw error
@@ -3973,6 +4237,7 @@ async function updateHistoryWinnerApi(match, winner, scores) {
     }))
     await loadMatchHistory(state.historyView.page, state.historyView.search)
   } catch (error) {
+    requireServerMutation(error)
     if (error?.status) throw error
     if (scores !== undefined) {
       const result = validateMatchScores(scores)
@@ -4026,7 +4291,8 @@ async function addCoupleApi() {
     }))
     forms.coupleAId = ''
     forms.coupleBId = ''
-  } catch {
+  } catch (error) {
+    requireServerMutation(error)
     addCouple()
   }
 }
@@ -4035,7 +4301,8 @@ async function removeCoupleApi(id) {
   if (!ensureSessionActive()) return
   try {
     applyServerState(await api(`/api/sessions/${state.session.id}/couples/${id}`, { method: 'DELETE' }))
-  } catch {
+  } catch (error) {
+    requireServerMutation(error)
     removeCouple(id)
   }
 }
@@ -4051,8 +4318,8 @@ async function saveSettingsApi() {
       method: 'PUT',
       body: JSON.stringify({ ...state.settings, sessionName: state.session.name })
     }))
-  } catch {
-    // Local fallback keeps manual testing usable if the backend is offline.
+  } catch (error) {
+    requireServerMutation(error)
   }
 }
 
@@ -4082,6 +4349,7 @@ async function saveLiveShareHoursApi() {
 
 const pageProps = computed(() => ({
   apiRequest: api,
+  compactMatch: auth.compact,
   state,
   forms,
   ui,
@@ -4201,6 +4469,7 @@ const pageProps = computed(() => ({
   resetPassword,
   openOwnedSession,
   refreshAdminSupervisor,
+  loadMatchDefaults,
   navigateAdminFeature,
   backToAdminDashboard,
   logout,
@@ -4429,6 +4698,7 @@ const pageProps = computed(() => ({
     <main class="mx-auto max-w-7xl px-4 pb-28 pt-4 md:pb-8 md:pt-5">
       <AuthPage v-if="!auth.user && !isAdmin" v-bind="pageProps" />
 
+      <div v-else-if="auth.user && auth.restoringNavigation" class="py-16 text-center text-sm font-semibold text-stone-500">กำลังเปิด Session เดิม...</div>
       <AdminSupervisorPage v-else-if="auth.user && !isAdmin" v-bind="pageProps" />
 
       <div v-if="ui.loadingTab" class="mb-3 rounded-md border border-court-200 bg-court-500/10 p-3 text-sm font-bold text-court-700 dark:border-court-900/60 dark:text-court-300">
@@ -4639,7 +4909,13 @@ const pageProps = computed(() => ({
               <div class="min-w-0"><p class="font-black" :class="item.delta > 0 ? 'text-court-700 dark:text-court-300' : 'text-red-700 dark:text-red-300'">{{ coinReasonText(item) }}</p><p class="mt-1 text-xs font-semibold text-stone-500">{{ item.createdAt }} · คงเหลือ {{ Number(item.balance || 0).toLocaleString('th-TH') }}</p></div>
               <p class="shrink-0 text-lg font-black tabular-nums" :class="item.delta > 0 ? 'text-court-700 dark:text-court-300' : 'text-red-700 dark:text-red-300'">{{ item.delta > 0 ? '+' : '' }}{{ item.delta }}</p>
             </article>
-            <p v-if="!auth.coinLedger.length" class="rounded-xl bg-white p-8 text-center text-sm font-semibold text-stone-500 dark:bg-stone-800">ยังไม่มีประวัติ Coin</p>
+            <p v-if="auth.coinLedgerLoading && !auth.coinLedger.length" class="p-4 text-center text-sm text-stone-500">กำลังโหลดประวัติ Coin...</p>
+            <p v-else-if="!auth.coinLedger.length" class="rounded-xl bg-white p-8 text-center text-sm font-semibold text-stone-500 dark:bg-stone-800">ยังไม่มีประวัติ Coin</p>
+            <nav v-if="auth.coinLedgerPagination?.totalPages > 1" class="flex items-center justify-between gap-2 text-sm font-bold">
+              <button class="rounded-md border px-3 py-2 disabled:opacity-40" :disabled="auth.coinLedgerLoading || auth.coinLedgerPagination.page <= 1" @click="loadMatchCoinLedger(auth.coinLedgerPagination.page - 1)">ก่อนหน้า</button>
+              <span>หน้า {{ auth.coinLedgerPagination.page }} / {{ auth.coinLedgerPagination.totalPages }}</span>
+              <button class="rounded-md border px-3 py-2 disabled:opacity-40" :disabled="auth.coinLedgerLoading || auth.coinLedgerPagination.page >= auth.coinLedgerPagination.totalPages" @click="loadMatchCoinLedger(auth.coinLedgerPagination.page + 1)">ถัดไป</button>
+            </nav>
           </section>
         </main>
       </div>
