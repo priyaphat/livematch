@@ -397,6 +397,22 @@ func (a *app) effectivePOSPromptPay(ctx context.Context, adminID string, setting
 	return promptPaySettings{ID: settings.PromptPayID, Type: settings.PromptPayType, ReceiverName: settings.PromptPayReceiverName}, "pos"
 }
 
+func (a *app) posCheckoutSettings(ctx context.Context, adminID string) (posSettingsRecord, error) {
+	var s posSettingsRecord
+	err := a.db.QueryRowContext(ctx, `select promptpay_type,promptpay_id,promptpay_receiver_name,inherit_booking_promptpay,
+		tax_rate_percent,prices_include_tax,secondary_stock_enabled,sale_stock_location from pos_settings where admin_id=$1`, adminID).
+		Scan(&s.PromptPayType, &s.PromptPayID, &s.PromptPayReceiverName, &s.InheritBookingPromptPay,
+			&s.TaxRatePercent, &s.PricesIncludeTax, &s.SecondaryStockEnabled, &s.SaleStockLocation)
+	if errors.Is(err, sql.ErrNoRows) {
+		return a.ensurePOSSettings(ctx, adminID)
+	}
+	if !supportedPromptPayType(s.PromptPayType) {
+		s.PromptPayType = "mobile"
+		s.PromptPayID = ""
+	}
+	return s, err
+}
+
 func maskedPromptPayID(value string) string {
 	value = strings.TrimSpace(value)
 	if len(value) <= 4 {
@@ -656,7 +672,11 @@ func (a *app) listPOSProducts(ctx context.Context, adminID string) ([]posProduct
 }
 
 func (a *app) writePOSProducts(w http.ResponseWriter, r *http.Request, adminID string) {
-	settings, _ := a.ensurePOSSettings(r.Context(), adminID)
+	settings, err := a.posCheckoutSettings(r.Context(), adminID)
+	if err != nil {
+		writePOSInternalError(w, r, err)
+		return
+	}
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	pageSize, _ := strconv.Atoi(r.URL.Query().Get("pageSize"))
 	if page < 1 {
@@ -705,6 +725,14 @@ func (a *app) writePOSProducts(w http.ResponseWriter, r *http.Request, adminID s
 }
 
 func (a *app) listPOSSales(ctx context.Context, adminID, status string, limit, offset int) ([]posSaleRecord, error) {
+	return queryPOSSales(ctx, a.db, adminID, status, "", limit, offset)
+}
+
+type posSaleReader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func queryPOSSales(ctx context.Context, db posSaleReader, adminID, status, saleID string, limit, offset int) ([]posSaleRecord, error) {
 	if limit < 1 || limit > 200 {
 		limit = 100
 	}
@@ -712,7 +740,7 @@ func (a *app) listPOSSales(ctx context.Context, adminID, status string, limit, o
 		offset = 0
 	}
 	items := []posSaleRecord{}
-	rows, err := a.db.QueryContext(ctx, `select s.id,coalesce(s.billing_account_id,''),s.buyer_name,s.status,s.total_thb,s.cost_thb,s.cost_satang,coalesce(s.payment_id,''),s.note,to_char(s.created_at at time zone 'Asia/Bangkok','YYYY-MM-DD HH24:MI'),s.created_by,s.created_by_type,s.created_by_name,s.subtotal_satang,s.discount_type,s.discount_rate_bps,s.discount_satang,s.net_before_vat_satang,s.vat_rate_bps,s.vat_satang,s.prices_include_tax,s.total_satang,coalesce(bp.method,''),coalesce(bp.cash_received_satang,0),coalesce(bp.change_satang,0),coalesce(bp.reference_number,''),s.stock_location,s.split_mode,s.split_count from pos_sales s left join billing_payments bp on bp.id=s.payment_id where s.admin_id=$1 and ($2='' or $2='all' or s.status=$2) order by s.created_at desc limit $3 offset $4`, adminID, status, limit, offset)
+	rows, err := db.QueryContext(ctx, `select s.id,coalesce(s.billing_account_id,''),s.buyer_name,s.status,s.total_thb,s.cost_thb,s.cost_satang,coalesce(s.payment_id,''),s.note,to_char(s.created_at at time zone 'Asia/Bangkok','YYYY-MM-DD HH24:MI'),s.created_by,s.created_by_type,s.created_by_name,s.subtotal_satang,s.discount_type,s.discount_rate_bps,s.discount_satang,s.net_before_vat_satang,s.vat_rate_bps,s.vat_satang,s.prices_include_tax,s.total_satang,coalesce(bp.method,''),coalesce(bp.cash_received_satang,0),coalesce(bp.change_satang,0),coalesce(bp.reference_number,''),s.stock_location,s.split_mode,s.split_count from pos_sales s left join billing_payments bp on bp.id=s.payment_id where s.admin_id=$1 and ($2='' or $2='all' or s.status=$2) and ($5='' or s.id=$5) order by s.created_at desc limit $3 offset $4`, adminID, status, limit, offset, saleID)
 	if err != nil {
 		return items, err
 	}
@@ -734,7 +762,10 @@ func (a *app) listPOSSales(ctx context.Context, adminID, status string, limit, o
 	for _, sale := range items {
 		ids = append(ids, sale.ID)
 	}
-	itemRows, err := a.db.QueryContext(ctx, `select sale_id,coalesce(product_id,''),product_name,sku,quantity,unit_price_thb,unit_cost_satang,line_total_thb,unit_price_satang,line_total_satang,note from pos_sale_items where sale_id=any($1) order by id`, ids)
+	if err = rows.Close(); err != nil {
+		return items, err
+	}
+	itemRows, err := db.QueryContext(ctx, `select sale_id,coalesce(product_id,''),product_name,sku,quantity,unit_price_thb,unit_cost_satang,line_total_thb,unit_price_satang,line_total_satang,note from pos_sale_items where sale_id=any($1) order by id`, ids)
 	if err != nil {
 		return items, err
 	}
@@ -750,6 +781,40 @@ func (a *app) listPOSSales(ctx context.Context, adminID, status string, limit, o
 		}
 	}
 	return items, itemRows.Err()
+}
+
+func posCheckoutDetails(ctx context.Context, tx *sql.Tx, adminID, saleID string, response map[string]any) error {
+	sales, err := queryPOSSales(ctx, tx, adminID, "paid", saleID, 1, 0)
+	if err != nil {
+		return err
+	}
+	if len(sales) != 1 {
+		return sql.ErrNoRows
+	}
+	response["sale"] = sales[0]
+	rows, err := tx.QueryContext(ctx, `select p.id,p.stock_quantity,p.secondary_stock_quantity from pos_products p
+		where p.admin_id=$1 and p.id in (
+		select product_id from pos_sale_items where sale_id=$2
+		union select product_id from pos_stock_movements where admin_id=$1 and sale_id=$2)`, adminID, saleID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type stockBalance struct {
+		ID        string `json:"id"`
+		Primary   int    `json:"primaryStock"`
+		Secondary int    `json:"secondaryStock"`
+	}
+	balances := []stockBalance{}
+	for rows.Next() {
+		var balance stockBalance
+		if err = rows.Scan(&balance.ID, &balance.Primary, &balance.Secondary); err != nil {
+			return err
+		}
+		balances = append(balances, balance)
+	}
+	response["stockBalances"] = balances
+	return rows.Err()
 }
 
 func (a *app) writePOSSales(w http.ResponseWriter, r *http.Request, adminID string) {
@@ -1934,7 +1999,7 @@ func (a *app) writePOSSpecialReport(w http.ResponseWriter, r *http.Request, admi
 	var matchEntry, matchShuttle int64
 	matchPlayers, matchShuttleQuantity := 0, 0
 	for _, ref := range refs {
-		state, loadErr := a.loadState(r.Context(), ref.id)
+		state, loadErr := a.loadStateWithPaymentTotals(r.Context(), ref.id, false)
 		if loadErr != nil {
 			writePOSInternalError(w, r, loadErr)
 			return
@@ -3509,13 +3574,21 @@ func (a *app) createPOSSale(w http.ResponseWriter, r *http.Request, user adminUs
 	if (b.DiscountAmountSatang > 0 || b.DiscountRateBPS > 0) && !requirePOSPermission(w, user, "discounts") {
 		return
 	}
+	settings, err := a.posCheckoutSettings(r.Context(), user.ID)
+	if err != nil {
+		writePOSInternalError(w, r, err)
+		return
+	}
+	var effective promptPaySettings
+	if b.Action == "pay" {
+		effective, _ = a.effectivePOSPromptPay(r.Context(), user.ID, settings)
+	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		writePOSInternalError(w, r, err)
 		return
 	}
 	defer tx.Rollback()
-	settings, _ := a.ensurePOSSettings(r.Context(), user.ID)
 	saleStockLocation := settings.SaleStockLocation
 	if !settings.SecondaryStockEnabled || !validStockLocation(saleStockLocation) {
 		saleStockLocation = "primary"
@@ -3528,7 +3601,14 @@ func (a *app) createPOSSale(w http.ResponseWriter, r *http.Request, user adminUs
 		var existingID, existingStatus string
 		var existingTotal int64
 		if tx.QueryRowContext(r.Context(), `select id,status,total_satang from pos_sales where admin_id=$1 and request_id=$2`, user.ID, b.RequestID).Scan(&existingID, &existingStatus, &existingTotal) == nil {
-			writeJSON(w, 200, map[string]any{"saleId": existingID, "status": existingStatus, "totalSatang": existingTotal, "duplicate": true})
+			response := map[string]any{"saleId": existingID, "status": existingStatus, "totalSatang": existingTotal, "duplicate": true}
+			if existingStatus == "paid" {
+				if err = posCheckoutDetails(r.Context(), tx, user.ID, existingID, response); err != nil {
+					writePOSInternalError(w, r, err)
+					return
+				}
+			}
+			writeJSON(w, 200, response)
 			return
 		}
 	}
@@ -3682,7 +3762,6 @@ func (a *app) createPOSSale(w http.ResponseWriter, r *http.Request, user adminUs
 	paymentID := ""
 	if b.Action == "pay" {
 		status, paymentID = "paid", "payment-"+randHex(8)
-		effective, _ := a.effectivePOSPromptPay(r.Context(), user.ID, settings)
 		changeSatang := int64(0)
 		if b.Method == "cash" {
 			changeSatang = b.CashReceivedSatang - totalSatang
@@ -3798,11 +3877,18 @@ func (a *app) createPOSSale(w http.ResponseWriter, r *http.Request, user adminUs
 		writePOSInternalError(w, r, err)
 		return
 	}
+	response := map[string]any{"saleId": saleID, "status": status, "totalThb": roundedBaht(totalSatang), "totalSatang": totalSatang, "paymentId": paymentID, "billingAccountId": accountID, "splitMode": b.SplitMode, "splitCount": len(splitAccountIDs)}
+	if status == "paid" {
+		if err = posCheckoutDetails(r.Context(), tx, user.ID, saleID, response); err != nil {
+			writePOSInternalError(w, r, err)
+			return
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		writePOSInternalError(w, r, err)
 		return
 	}
-	writeJSON(w, 201, map[string]any{"saleId": saleID, "status": status, "totalThb": roundedBaht(totalSatang), "totalSatang": totalSatang, "paymentId": paymentID, "billingAccountId": accountID, "splitMode": b.SplitMode, "splitCount": len(splitAccountIDs)})
+	writeJSON(w, 201, response)
 }
 
 func (a *app) voidPOSSale(w http.ResponseWriter, r *http.Request, user adminUser, saleID string) {
@@ -4146,80 +4232,134 @@ func billingLinePaymentLabel(line billingLine) (string, string) {
 	return "สินค้า · " + strings.Join(names, ", "), "เลขที่ " + line.SourceID
 }
 
+type billingSummaryCache struct {
+	states    map[string]SessionState
+	snapshots map[string]json.RawMessage
+}
+
 func (a *app) billingSummaryForAccount(ctx context.Context, adminID, accountID string, includePOS bool) (billingSummary, error) {
 	accountID, memberID, name, err := a.billingAccountIdentity(ctx, adminID, accountID)
 	if err != nil {
 		return billingSummary{}, err
 	}
-	result := billingSummary{BillingAccountID: accountID, MemberID: memberID, DisplayName: name, POSEnabled: a.features(ctx, adminID).POSEnabled, Lines: []billingLine{}, CalculatedAt: time.Now().UTC()}
-	{
-		rows, queryErr := a.db.QueryContext(ctx, `select p.session_id,p.id,coalesce(s.name,p.session_id) from players p join sessions s on s.id=p.session_id where s.admin_id=$1 and ((nullif($2,'') is not null and p.member_id=$2) or p.billing_account_id=$3) and p.active and not p.paid order by s.updated_at`, adminID, memberID, accountID)
-		if queryErr != nil {
-			return result, queryErr
+	result := billingSummary{BillingAccountID: accountID, MemberID: memberID, DisplayName: name, POSEnabled: a.features(ctx, adminID).POSEnabled}
+	cache := billingSummaryCache{states: map[string]SessionState{}, snapshots: map[string]json.RawMessage{}}
+	return a.loadBillingSummary(ctx, adminID, result, includePOS, true, &cache)
+}
+
+func (a *app) loadBillingSummary(ctx context.Context, adminID string, result billingSummary, includePOS, includeQR bool, cache *billingSummaryCache) (billingSummary, error) {
+	result.Lines = []billingLine{}
+	result.CalculatedAt = time.Now().UTC()
+	type matchRef struct {
+		sessionID, sessionName string
+		playerID               int
+	}
+	var matchRefs []matchRef
+	rows, err := a.db.QueryContext(ctx, `select p.session_id,p.id,coalesce(s.name,p.session_id) from players p join sessions s on s.id=p.session_id where s.admin_id=$1 and ((nullif($2,'') is not null and p.member_id=$2) or p.billing_account_id=$3) and p.active and not p.paid order by s.updated_at`, adminID, result.MemberID, result.BillingAccountID)
+	if err != nil {
+		return result, err
+	}
+	for rows.Next() {
+		var ref matchRef
+		if err = rows.Scan(&ref.sessionID, &ref.playerID, &ref.sessionName); err != nil {
+			rows.Close()
+			return result, err
 		}
-		for rows.Next() {
-			var sessionID, sessionName string
-			var playerID int
-			if err = rows.Scan(&sessionID, &playerID, &sessionName); err != nil {
-				rows.Close()
-				return result, err
-			}
-			state, loadErr := a.loadState(ctx, sessionID)
+		matchRefs = append(matchRefs, ref)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return result, err
+	}
+	for _, ref := range matchRefs {
+		state, ok := cache.states[ref.sessionID]
+		if !ok {
+			var loadErr error
+			state, loadErr = a.loadStateWithPaymentTotals(ctx, ref.sessionID, false)
 			if loadErr != nil {
 				continue
 			}
-			for _, player := range state.Players {
-				if player.ID == playerID && player.Active && !player.Paid {
-					detail := playerPaymentSummary(state, player)
-					snapshot, _ := json.Marshal(map[string]any{"sessionId": sessionID, "sessionName": sessionName, "playerId": playerID, "playerName": player.Name, "items": detail.Items, "matchHistory": detail.MatchHistory, "amountSatang": detail.TotalSatang})
-					result.MatchTotalSatang += detail.TotalSatang
-					result.Lines = append(result.Lines, billingLine{SourceType: "match", SourceID: fmt.Sprintf("%s:%d", sessionID, playerID), Label: "ค่าแข่งขัน · " + sessionName, AmountTHB: roundedBaht(detail.TotalSatang), AmountSatang: detail.TotalSatang, Snapshot: snapshot})
-				}
+			cache.states[ref.sessionID] = state
+		}
+		for _, player := range state.Players {
+			if player.ID == ref.playerID && player.Active && !player.Paid {
+				detail := playerPaymentSummary(state, player)
+				snapshot, _ := json.Marshal(map[string]any{"sessionId": ref.sessionID, "sessionName": ref.sessionName, "playerId": ref.playerID, "playerName": player.Name, "items": detail.Items, "matchHistory": detail.MatchHistory, "amountSatang": detail.TotalSatang})
+				result.MatchTotalSatang += detail.TotalSatang
+				result.Lines = append(result.Lines, billingLine{SourceType: "match", SourceID: fmt.Sprintf("%s:%d", ref.sessionID, ref.playerID), Label: "ค่าแข่งขัน · " + ref.sessionName, AmountTHB: roundedBaht(detail.TotalSatang), AmountSatang: detail.TotalSatang, Snapshot: snapshot})
+				break
 			}
 		}
-		rows.Close()
 	}
 	if includePOS && result.POSEnabled {
-		rows, queryErr := a.db.QueryContext(ctx, `select id,total_thb,total_satang from pos_sales where admin_id=$1 and billing_account_id=$2 and status='open' order by created_at`, adminID, accountID)
+		var saleLines []billingLine
+		rows, queryErr := a.db.QueryContext(ctx, `select id,total_thb,total_satang from pos_sales where admin_id=$1 and billing_account_id=$2 and status='open' order by created_at`, adminID, result.BillingAccountID)
 		if queryErr != nil {
 			return result, queryErr
 		}
 		for rows.Next() {
-			var id string
-			var amount int
-			var amountSatang int64
-			if err = rows.Scan(&id, &amount, &amountSatang); err != nil {
+			line := billingLine{SourceType: "pos"}
+			if err = rows.Scan(&line.SourceID, &line.AmountTHB, &line.AmountSatang); err != nil {
 				rows.Close()
 				return result, err
 			}
-			result.POSTotalSatang += amountSatang
-			result.Lines = append(result.Lines, billingLine{SourceType: "pos", SourceID: id, Label: "สินค้า · " + id, AmountTHB: amount, AmountSatang: amountSatang, Snapshot: a.posSaleBillingSnapshot(ctx, adminID, id)})
+			line.Label = "สินค้า · " + line.SourceID
+			saleLines = append(saleLines, line)
 		}
+		err = rows.Err()
 		rows.Close()
-		splitRows, queryErr := a.db.QueryContext(ctx, `select sp.id,sp.sale_id,sp.position,sp.share_satang,s.split_count,(select count(*) from pos_sale_splits paid where paid.sale_id=sp.sale_id and paid.status='paid') from pos_sale_splits sp join pos_sales s on s.id=sp.sale_id where s.admin_id=$1 and sp.billing_account_id=$2 and sp.status='open' and s.status='open' order by s.created_at,sp.position`, adminID, accountID)
+		if err != nil {
+			return result, err
+		}
+		getSnapshot := func(id string) json.RawMessage {
+			if raw, ok := cache.snapshots[id]; ok {
+				return raw
+			}
+			raw := a.posSaleBillingSnapshot(ctx, adminID, id)
+			cache.snapshots[id] = raw
+			return raw
+		}
+		for _, line := range saleLines {
+			line.Snapshot = getSnapshot(line.SourceID)
+			result.POSTotalSatang += line.AmountSatang
+			result.Lines = append(result.Lines, line)
+		}
+		type splitRef struct {
+			splitID, saleID            string
+			position, count, paidCount int
+			share                      int64
+		}
+		var splits []splitRef
+		splitRows, queryErr := a.db.QueryContext(ctx, `select sp.id,sp.sale_id,sp.position,sp.share_satang,s.split_count,(select count(*) from pos_sale_splits paid where paid.sale_id=sp.sale_id and paid.status='paid') from pos_sale_splits sp join pos_sales s on s.id=sp.sale_id where s.admin_id=$1 and sp.billing_account_id=$2 and sp.status='open' and s.status='open' order by s.created_at,sp.position`, adminID, result.BillingAccountID)
 		if queryErr != nil {
 			return result, queryErr
 		}
 		for splitRows.Next() {
-			var splitID, saleID string
-			var position, count, paidCount int
-			var share int64
-			if err = splitRows.Scan(&splitID, &saleID, &position, &share, &count, &paidCount); err != nil {
+			var split splitRef
+			if err = splitRows.Scan(&split.splitID, &split.saleID, &split.position, &split.share, &split.count, &split.paidCount); err != nil {
 				splitRows.Close()
 				return result, err
 			}
-			raw := a.posSaleBillingSnapshot(ctx, adminID, saleID)
-			result.POSTotalSatang += share
-			result.Lines = append(result.Lines, billingLine{SourceType: "pos", SourceID: splitPOSSourceID(splitID), Label: fmt.Sprintf("สินค้าแบ่งจ่าย · %s · ส่วนที่ %d/%d", saleID, position+1, count), AmountTHB: roundedBaht(share), AmountSatang: share, Snapshot: splitPOSBillingSnapshot(raw, splitID, position, count, paidCount, share)})
+			splits = append(splits, split)
 		}
+		err = splitRows.Err()
 		splitRows.Close()
+		if err != nil {
+			return result, err
+		}
+		for _, split := range splits {
+			raw := getSnapshot(split.saleID)
+			result.POSTotalSatang += split.share
+			result.Lines = append(result.Lines, billingLine{SourceType: "pos", SourceID: splitPOSSourceID(split.splitID), Label: fmt.Sprintf("สินค้าแบ่งจ่าย · %s · ส่วนที่ %d/%d", split.saleID, split.position+1, split.count), AmountTHB: roundedBaht(split.share), AmountSatang: split.share, Snapshot: splitPOSBillingSnapshot(raw, split.splitID, split.position, split.count, split.paidCount, split.share)})
+		}
 	}
 	result.TotalSatang = result.MatchTotalSatang + result.POSTotalSatang
 	result.MatchTotalTHB = roundedBaht(result.MatchTotalSatang)
 	result.POSTotalTHB = roundedBaht(result.POSTotalSatang)
 	result.TotalTHB = roundedBaht(result.TotalSatang)
-	if result.TotalSatang > 0 && includePOS && result.POSEnabled {
-		settings, _ := a.ensurePOSSettings(ctx, adminID)
+	if includeQR && result.TotalSatang > 0 && includePOS && result.POSEnabled {
+		settings, _ := a.posCheckoutSettings(ctx, adminID)
 		effective, _ := a.effectivePOSPromptPay(ctx, adminID, settings)
 		result.ReceiverName = effective.ReceiverName
 		result.PromptPayPayload, _ = promptPayPayloadSatang(effective, result.TotalSatang)
@@ -4309,23 +4449,34 @@ func (a *app) writePOSReceivables(w http.ResponseWriter, r *http.Request, adminI
 			}
 		}
 		item.SearchAliases = []string{item.MatchDisplayName, item.MemberName, billingName}
-		summary, summaryErr := a.billingSummaryForAccount(r.Context(), adminID, item.BillingAccountID, true)
+		items = append(items, item)
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	rows.Close()
+	if err != nil {
+		writePOSInternalError(w, r, err)
+		return
+	}
+	cache := billingSummaryCache{states: map[string]SessionState{}, snapshots: map[string]json.RawMessage{}}
+	posEnabled := a.features(r.Context(), adminID).POSEnabled
+	receivables := items[:0]
+	for _, item := range items {
+		identity := billingSummary{BillingAccountID: item.BillingAccountID, MemberID: item.MemberID, DisplayName: item.DisplayName, POSEnabled: posEnabled}
+		summary, summaryErr := a.loadBillingSummary(r.Context(), adminID, identity, true, false, &cache)
 		if summaryErr != nil || summary.TotalSatang <= 0 {
 			continue
 		}
 		item.MatchTotalSatang, item.POSTotalSatang, item.TotalSatang = summary.MatchTotalSatang, summary.POSTotalSatang, summary.TotalSatang
 		item.Lines, item.LineCount, item.CalculatedAt = summary.Lines, len(summary.Lines), summary.CalculatedAt
-		items = append(items, item)
-	}
-	if err != nil {
-		writePOSInternalError(w, r, err)
-		return
+		receivables = append(receivables, item)
 	}
 	totalPages := (total + pageSize - 1) / pageSize
 	if totalPages == 0 {
 		totalPages = 1
 	}
-	writeJSON(w, 200, map[string]any{"items": items, "page": page, "pageSize": pageSize, "total": total, "totalPages": totalPages, "calculatedAt": time.Now().UTC()})
+	writeJSON(w, 200, map[string]any{"items": receivables, "page": page, "pageSize": pageSize, "total": total, "totalPages": totalPages, "calculatedAt": time.Now().UTC()})
 }
 
 func (a *app) listBillingPaymentHistory(ctx context.Context, adminID, sessionID string, page, pageSize int) ([]billingPaymentHistory, int, error) {
@@ -4735,7 +4886,7 @@ func (a *app) writePOSQR(w http.ResponseWriter, r *http.Request, adminID string)
 		writeJSON(w, 400, map[string]string{"error": "invalid amount"})
 		return
 	}
-	settings, err := a.ensurePOSSettings(r.Context(), adminID)
+	settings, err := a.posCheckoutSettings(r.Context(), adminID)
 	if err != nil {
 		writePOSInternalError(w, r, err)
 		return
@@ -4743,6 +4894,10 @@ func (a *app) writePOSQR(w http.ResponseWriter, r *http.Request, adminID string)
 	effective, source := a.effectivePOSPromptPay(r.Context(), adminID, settings)
 	payload, err := promptPayPayloadSatang(effective, amountSatang)
 	if err != nil {
+		if err := a.db.QueryRowContext(r.Context(), `select payment_qr_image from pos_settings where admin_id=$1`, adminID).Scan(&settings.PaymentQRImage); err != nil {
+			writePOSInternalError(w, r, err)
+			return
+		}
 		if settings.PaymentQRImage != "" {
 			writeJSON(w, 200, map[string]any{"promptPayPayload": "", "receiverName": effective.ReceiverName, "amountSatang": amountSatang, "source": "image", "fallbackImage": settings.PaymentQRImage})
 			return
@@ -4750,7 +4905,7 @@ func (a *app) writePOSQR(w http.ResponseWriter, r *http.Request, adminID string)
 		writeJSON(w, 409, map[string]string{"error": "ยังไม่ได้ตั้งค่า PromptPay หรือ QR สำหรับ POS"})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"promptPayPayload": payload, "receiverName": effective.ReceiverName, "amountThb": float64(amountSatang) / 100, "amountSatang": amountSatang, "source": source, "fallbackImage": settings.PaymentQRImage})
+	writeJSON(w, 200, map[string]any{"promptPayPayload": payload, "receiverName": effective.ReceiverName, "amountThb": float64(amountSatang) / 100, "amountSatang": amountSatang, "source": source})
 }
 
 func (a *app) writeCombinedPlayerPaymentSummary(w http.ResponseWriter, r *http.Request, state SessionState, player Player) {

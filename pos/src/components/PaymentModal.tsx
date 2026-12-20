@@ -33,12 +33,17 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
   const [qrError, setQrError] = useState<string>('');
   const [qrReceiverName, setQrReceiverName] = useState<string>('');
   const [isCompleting, setIsCompleting] = useState(false);
+  const completingRef = useRef(false);
+  const [qrAttempt, setQrAttempt] = useState(0);
+  const [qrAmountSatang, setQrAmountSatang] = useState<number | null>(null);
   const wasOpenRef = useRef(false);
 
   const totalDue = cartTotals.total;
   const cashGiven = parseFloat(cashInput) || 0;
   const change = Math.max(0, cashGiven - totalDue);
   const isCashSufficient = cashGiven >= totalDue;
+  const qrReady = !!qrDataUrl && qrAmountSatang === Math.round(totalDue * 100) && !isQrLoading && !qrError;
+  const canConfirm = !isCompleting && cart.length > 0 && (method === 'cash' ? isCashSufficient : qrReady);
 
   // Initialize cash input with exact total on open
   useEffect(() => {
@@ -102,7 +107,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
       totalDue,
       cashReceived: method === 'cash' ? cashGiven : undefined,
       change: method === 'cash' ? change : undefined,
-      qrDataUrl: method === 'promptpay' ? qrDataUrl : undefined,
+      qrDataUrl: method === 'promptpay' && qrReady ? qrDataUrl : undefined,
       qrError: method === 'promptpay' ? qrError : undefined,
       qrReceiverName: method === 'promptpay' ? qrReceiverName : undefined,
     };
@@ -117,7 +122,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
       type: 'PAYMENT_MODAL_STATE',
       payload: modalPayload,
     });
-  }, [isOpen, method, cashGiven, change, totalDue, qrDataUrl, qrError, qrReceiverName]);
+  }, [isOpen, method, cashGiven, change, totalDue, qrDataUrl, qrReady, qrError, qrReceiverName]);
 
   // Generate dynamic EMVCo PromptPay QR Code
   useEffect(() => {
@@ -128,19 +133,28 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
       setQrError('');
       setQrReceiverName('');
       setIsQrLoading(false);
+      setQrAmountSatang(null);
       return;
     }
     let isCancelled = false;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 10000);
+    setQrDataUrl('');
+    setQrPayload('');
+    setQrAmountSatang(null);
+    setQrGeneratedTime(120);
 
     const generateQr = async () => {
       try {
         setIsQrLoading(true);
         setQrError('');
-        const result = await getPOSPaymentQR(amountSatang);
+        const result = await getPOSPaymentQR(amountSatang, controller.signal);
         if (isCancelled) return;
+        if (result.amountSatang !== amountSatang) throw new Error('ยอด QR ไม่ตรงกับยอดที่ต้องชำระ กรุณาสร้างใหม่');
         setQrReceiverName(result.receiverName || settings.promptPayReceiverName || settings.storeName);
         if (!result.promptPayPayload && result.fallbackImage) {
           setQrDataUrl(result.fallbackImage);
+          setQrAmountSatang(amountSatang);
           setQrPayload('');
           setIsQrLoading(false);
           return;
@@ -157,6 +171,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
 
         if (!isCancelled) {
           setQrDataUrl(url);
+          setQrAmountSatang(amountSatang);
           setQrPayload(result.promptPayPayload);
           setIsQrLoading(false);
         }
@@ -164,8 +179,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
         if (isCancelled) return;
         console.error('Error generating QR code:', err);
         setQrDataUrl('');
-        setQrError(err instanceof Error ? err.message : 'ไม่สามารถสร้าง QR ได้');
+        setQrError(controller.signal.aborted ? 'สร้าง QR ใช้เวลานานเกินไป กรุณาลองอีกครั้ง' : err instanceof Error ? err.message : 'ไม่สามารถสร้าง QR ได้');
         setIsQrLoading(false);
+      } finally {
+        window.clearTimeout(timeout);
       }
     };
 
@@ -173,8 +190,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
 
     return () => {
       isCancelled = true;
+      window.clearTimeout(timeout);
+      controller.abort();
     };
-  }, [isOpen, method, totalDue, settings.promptPayReceiverName, settings.storeName]);
+  }, [isOpen, method, totalDue, settings.promptPayReceiverName, settings.storeName, qrAttempt]);
 
   // PromptPay Countdown timer
   useEffect(() => {
@@ -189,15 +208,18 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
 
   // Quick cash buttons
   const handleSetCash = (val: number) => {
+    if (completingRef.current) return;
     setCashInput(val.toString());
   };
 
   const handleAddCash = (increment: number) => {
+    if (completingRef.current) return;
     const current = parseFloat(cashInput) || 0;
     setCashInput((current + increment).toString());
   };
 
   const handleNumpadPress = (char: string) => {
+    if (completingRef.current) return;
     if (char === 'C') {
       setCashInput('');
     } else if (char === 'DEL') {
@@ -212,28 +234,25 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
   };
 
   const handleComplete = async () => {
-    if (method === 'cash' && !isCashSufficient) {
-      return;
-    }
-    if (method === 'promptpay' && !qrDataUrl) {
-      return;
-    }
-
+    if (!canConfirm || completingRef.current) return;
+    completingRef.current = true;
     setIsCompleting(true);
-    const completedOrder = await processPayment({
-      paymentMethod: method,
-      cashReceived: method === 'cash' ? cashGiven : undefined,
-      referenceNumber: referenceNumber || undefined,
-      customerNote: customerNote || undefined,
-    });
-
-    setIsCompleting(false);
-    if (!completedOrder) return;
-    onClose();
+    try {
+      const completedOrder = await processPayment({
+        paymentMethod: method,
+        cashReceived: method === 'cash' ? cashGiven : undefined,
+        referenceNumber: referenceNumber || undefined,
+        customerNote: customerNote || undefined,
+      });
+      if (completedOrder) onClose();
+    } finally {
+      completingRef.current = false;
+      setIsCompleting(false);
+    }
   };
 
   const handlePrintQrOnly = async () => {
-    if (!qrDataUrl) return;
+    if (!qrReady) return;
     try {
       await printPaymentQrSlip({
         storeName: settings.storeName,
@@ -278,6 +297,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
           <button
             id="close-payment-modal-btn"
             onClick={onClose}
+            disabled={isCompleting}
             className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           >
             <X className="w-5 h-5" />
@@ -305,6 +325,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
           <div className="grid grid-cols-2 gap-3">
             <button
               id="pay-method-cash-btn"
+              disabled={isCompleting}
               onClick={() => setMethod('cash')}
               className={`flex items-center justify-center gap-3 p-3.5 rounded-2xl border transition-all ${
                 method === 'cash'
@@ -323,6 +344,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
 
             <button
               id="pay-method-promptpay-btn"
+              disabled={isCompleting}
               onClick={() => setMethod('promptpay')}
               className={`flex items-center justify-center gap-3 p-3.5 rounded-2xl border transition-all ${
                 method === 'promptpay'
@@ -490,7 +512,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
 
                 {/* Dynamic EMVCo QR Code */}
                 <div className="p-2 border-2 border-slate-900 rounded-xl bg-white relative flex items-center justify-center min-h-[176px]">
-                  {qrDataUrl ? (
+                  {qrReady ? (
                     <img
                       src={qrDataUrl}
                       alt="PromptPay QR Code"
@@ -500,6 +522,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
                     <div className="w-44 h-44 flex flex-col items-center justify-center text-red-600 gap-2 px-3">
                       <AlertCircle className="w-12 h-12" />
                       <span className="text-xs font-bold">{qrError}</span>
+                      <button type="button" disabled={isCompleting} onClick={() => setQrAttempt(value => value + 1)} className="rounded-md border border-slate-300 px-2 py-1 text-xs font-bold">ลองสร้าง QR ใหม่</button>
                     </div>
                   ) : (
                     <div className="w-44 h-44 flex flex-col items-center justify-center text-slate-400 gap-2">
@@ -541,6 +564,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
             type="button"
             title={method === 'promptpay' ? 'ยกเลิก' : undefined}
             aria-label="ยกเลิกการชำระเงิน"
+            disabled={isCompleting}
             className={`${method === 'promptpay' ? 'h-11 w-11 shrink-0 p-0' : 'px-5 py-2.5'} inline-flex items-center justify-center rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-sm font-bold transition-colors`}
           >
             {method === 'promptpay' ? <X className="h-5 w-5" aria-hidden="true" /> : 'ยกเลิก (Cancel)'}
@@ -550,7 +574,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
             <button
               id="print-promptpay-qr-only-btn"
               type="button"
-              disabled={!qrDataUrl || isQrLoading}
+              disabled={!qrReady || isCompleting}
               onClick={() => void handlePrintQrOnly()}
               className="inline-flex h-11 shrink-0 items-center gap-2 rounded-xl border border-sky-300 bg-sky-50 px-4 text-xs font-black text-sky-700 transition-colors hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-300 dark:hover:bg-sky-500/20"
             >
@@ -561,18 +585,17 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
 
           <button
             id="confirm-checkout-btn"
-            disabled={isCompleting || (method === 'cash' && !isCashSufficient) || (method === 'promptpay' && (!qrDataUrl || !!qrError || isQrLoading))}
+            disabled={!canConfirm}
             onClick={handleComplete}
             className={`flex-1 flex items-center justify-center gap-2 py-3 px-6 rounded-xl font-black text-sm shadow-md transition-all ${
-              isCompleting || (method === 'cash' && !isCashSufficient) || (method === 'promptpay' && (!qrDataUrl || !!qrError || isQrLoading))
+              !canConfirm
                 ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 cursor-not-allowed border border-slate-300 dark:border-slate-700'
                 : 'bg-gradient-to-r from-red-600 to-red-500 hover:from-red-500 hover:to-red-600 text-white shadow-red-600/30 scale-[1.01] active:scale-[0.99]'
             }`}
           >
             <CheckCircle2 className="w-5 h-5 text-yellow-300" />
             <span>
-              ยืนยันการรับชำระเงิน{' '}
-              {formatCurrency(totalDue, settings.currencySymbol, settings.decimalPlaces)}
+              {isCompleting ? 'กำลังยืนยันการชำระเงิน…' : `ยืนยันการรับชำระเงิน ${formatCurrency(totalDue, settings.currencySymbol, settings.decimalPlaces)}`}
             </span>
           </button>
         </div>

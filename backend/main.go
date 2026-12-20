@@ -3769,6 +3769,10 @@ func sessionUsageStarted(state SessionState) bool {
 }
 
 func (a *app) loadState(ctx context.Context, id string) (SessionState, error) {
+	return a.loadStateWithPaymentTotals(ctx, id, true)
+}
+
+func (a *app) loadStateWithPaymentTotals(ctx context.Context, id string, includePaymentTotals bool) (SessionState, error) {
 	var name, sessionTypeValue, passcode, adminID string
 	var stateVersion int64
 	var createdAt, updatedAt time.Time
@@ -3945,7 +3949,7 @@ func (a *app) loadState(ctx context.Context, id string) (SessionState, error) {
 		case "live":
 			state.Live = append(state.Live, match)
 		case "history":
-			state.History = append([]Match{match}, state.History...)
+			state.History = append(state.History, match)
 		}
 		if match.ID < 0 && -match.ID > state.NextIDs.Pending {
 			state.NextIDs.Pending = -match.ID
@@ -3957,6 +3961,7 @@ func (a *app) loadState(ctx context.Context, id string) (SessionState, error) {
 	if err := rows.Err(); err != nil {
 		return SessionState{}, err
 	}
+	slices.Reverse(state.History)
 
 	rows, err = a.db.QueryContext(ctx, `
 		select brand_id, shuttle_number
@@ -4012,7 +4017,9 @@ func (a *app) loadState(ctx context.Context, id string) (SessionState, error) {
 	}
 
 	normalizePlayerWaitState(&state)
-	refreshPlayerOutstandingAmounts(&state)
+	if includePaymentTotals {
+		refreshPlayerOutstandingAmounts(&state)
+	}
 	applySessionReadOnly(&state, createdAt)
 	return state, nil
 }

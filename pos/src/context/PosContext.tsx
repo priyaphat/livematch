@@ -363,7 +363,8 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [selectedOrderForReceipt, setSelectedOrderForReceipt] = useState<Order | null>(null);
   const [receiptBatch, setReceiptBatch] = useState<Order[]>([]);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'info' | 'error' | 'warning' } | null>(null);
-  const checkoutRequestIDRef = useRef('');
+  const checkoutAttemptRef = useRef<{ requestId: string; fingerprint: string } | null>(null);
+  const checkoutInFlightRef = useRef(false);
   const holdRequestIDRef = useRef('');
   const [editingHeldOrder, setEditingHeldOrder] = useState<{
     saleIds: string[];
@@ -723,7 +724,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   };
 
+  const catalogRevisionRef = useRef(0);
   const refreshPOSCatalog = async () => {
+    const revision = catalogRevisionRef.current;
     try {
       const [apiCategories, apiUnits] = await Promise.all([listPOSCategories(), listPOSUnits()]);
       const firstPage = await listPOSProducts({ page: 1, pageSize: 100, status: 'all' });
@@ -734,7 +737,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       setCategories(apiCategories.map(catalogCategory));
       setUnits(apiUnits.map((item) => ({ id: item.id, name: item.name })));
-      setProducts(allProducts.map((item) => apiProduct(item, apiCategories)));
+      if (catalogRevisionRef.current === revision) setProducts(allProducts.map((item) => apiProduct(item, apiCategories)));
     } catch (requestError) {
       if (requestError instanceof POSApiError && requestError.status !== 401) {
         showToast(requestError.message, 'error');
@@ -856,6 +859,10 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   useEffect(() => {
+	if (activeTab === 'stock' && permissions.stock) {
+	  void refreshPOSStock();
+	  return;
+	}
 	if (activeTab !== 'dashboard') return;
 	void refreshPOSSales({
 	  includeMembers: false,
@@ -864,7 +871,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 	  includePayments: true,
 	  skipIfEditing: true,
 	}).catch(() => undefined);
-  }, [activeTab]);
+  }, [activeTab, permissions.stock]);
 
   const updateSettings = async (newSettings: Partial<StoreSettings>, successMessage = 'บันทึกการตั้งค่าเรียบร้อยแล้ว', remoteScope: 'all' | 'store' | 'stock' | 'customer-display' | 'printer' | 'tax' | 'local' = 'all'): Promise<boolean> => {
     setSettings((prev) => ({ ...prev, ...newSettings }));
@@ -1146,13 +1153,24 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const refreshHeldOrders = () => refreshPOSSales({
-    includeMembers: false,
-    includeSettings: false,
-    includeReceivables: true,
-    includePayments: false,
-    skipIfEditing: true,
-  });
+  const heldRefreshRef = useRef<Promise<void> | null>(null);
+  const lastHeldRefreshRef = useRef(0);
+  const refreshHeldOrders = () => {
+    if (heldRefreshRef.current) return heldRefreshRef.current;
+    if (Date.now() - lastHeldRefreshRef.current < 1000) return Promise.resolve();
+    lastHeldRefreshRef.current = Date.now();
+    const refresh = refreshPOSSales({
+      includeMembers: false,
+      includeSettings: false,
+      includeReceivables: true,
+      includePayments: false,
+      skipIfEditing: true,
+    }).finally(() => {
+      heldRefreshRef.current = null;
+    });
+    heldRefreshRef.current = refresh;
+    return refresh;
+  };
 
   // Function to open standalone Customer Display Window
   const openCustomerDisplayWindow = async () => {
@@ -1284,13 +1302,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             // Respond with current cart state
             bc.postMessage({
               type: 'CART_UPDATE',
-              payload: {
-                cart,
-                cartTotals,
-                discount,
-                discountType,
-                settings,
-              },
+              payload: latestCustomerDisplayStateRef.current,
             });
           }
         };
@@ -1300,15 +1312,17 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
     return () => {
-      if (broadcastChannelRef.current) {
+      const channel = broadcastChannelRef.current;
+      broadcastChannelRef.current = null;
+      if (channel) {
         try {
-          broadcastChannelRef.current.close();
+          channel.close();
         } catch (e) {
           // ignore
         }
       }
     };
-  }, [cart, cartTotals, discount, discountType, settings]);
+  }, []);
 
   // Window postMessage listener (Solves Chrome iframe partition isolation)
   useEffect(() => {
@@ -1358,8 +1372,10 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }) => {
     try {
       // 1. BroadcastChannel for cross-tab/cross-window
-      if (broadcastChannelRef.current) {
-        broadcastChannelRef.current.postMessage(data);
+      try {
+        broadcastChannelRef.current?.postMessage(data);
+      } catch {
+        // Other display transports must still receive this update.
       }
       // 2. CustomEvent for same-window component listeners
       if (typeof window !== 'undefined') {
@@ -1367,11 +1383,15 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       // 3. LocalStorage for fallback storage event
       if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('siampure_customer_payment_event', JSON.stringify({
-          type: data.type,
-          ...data.payload,
-          _timestamp: Date.now(),
-        }));
+        try {
+          localStorage.setItem('siampure_customer_payment_event', JSON.stringify({
+            type: data.type,
+            ...data.payload,
+            _timestamp: Date.now(),
+          }));
+        } catch {
+          // Storage may be unavailable or full.
+        }
       }
       // 4. Direct window postMessage to all tracked customer popups
       customerWindowsRef.current = customerWindowsRef.current.filter((w) => {
@@ -1848,124 +1868,92 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     paymentMethod,
     cashReceived,
     referenceNumber,
-    customerNote,
   }: {
     paymentMethod: 'cash' | 'promptpay';
     cashReceived?: number;
     referenceNumber?: string;
     customerNote?: string;
   }): Promise<Order | null> => {
-    try {
-      const requestId = checkoutRequestIDRef.current || crypto.randomUUID(); checkoutRequestIDRef.current = requestId;
-      const result = await createPOSSale({
-        requestId, action: 'pay', buyerType: 'anonymous', method: paymentMethod === 'promptpay' ? 'promptpay' : 'cash',
-        discountType, discountAmountSatang: discountType === 'amount' ? Math.round(discount * 100) : 0,
-        discountRateBps: discountType === 'percent' ? Math.round(discount * 100) : 0,
-        expectedTotalSatang: Math.round(cartTotals.total * 100),
-        cashReceivedSatang: Math.round((cashReceived || 0) * 100), referenceNumber,
-        replaceSaleIds: editingHeldOrder?.saleIds || [],
-        items: cart.map((item) => ({ productId: item.product.id, quantity: item.quantity, note: item.note })),
-      });
-      const apiSales = await listPOSSales();
-      const completedSale = apiSales.find((sale) => sale.id === result.saleId);
-      const completedOrder = completedSale ? saleToOrder(completedSale) : null;
-      setHeldOrders(apiSales.filter((sale) => sale.status === 'open').map(saleToHeldOrder));
-      setOrders(apiSales.filter((sale) => sale.status !== 'open').map(saleToOrder));
-      clearCart();
-      checkoutRequestIDRef.current = '';
-      await Promise.all([refreshPOSCatalog(), refreshPOSStock()]);
-      playBeep('success');
-      confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
-      if (completedOrder) {
-        broadcastCustomerDisplay({ type: 'ORDER_COMPLETED', payload: { order: completedOrder } });
-        setSelectedOrderForReceipt(completedOrder);
-      }
-      showToast(`ชำระเงินสำเร็จ บิลเลขที่ ${result.saleId}`, 'success');
-      return completedOrder;
-    } catch (requestError) {
-      showToast(requestError instanceof Error ? requestError.message : 'ชำระเงินไม่สำเร็จ', 'error');
+    if (checkoutInFlightRef.current || cart.length === 0) return null;
+    const input = {
+      action: 'pay' as const, buyerType: 'anonymous' as const, method: paymentMethod,
+      discountType, discountAmountSatang: discountType === 'amount' ? Math.round(discount * 100) : 0,
+      discountRateBps: discountType === 'percent' ? Math.round(discount * 100) : 0,
+      expectedTotalSatang: Math.round(cartTotals.total * 100),
+      cashReceivedSatang: Math.round((cashReceived || 0) * 100), referenceNumber,
+      replaceSaleIds: editingHeldOrder?.saleIds || [],
+      items: cart.map(item => ({ productId: item.product.id, quantity: item.quantity, note: item.note })),
+    };
+    const fingerprint = JSON.stringify(input);
+    const previous = checkoutAttemptRef.current;
+    if (previous && previous.fingerprint !== fingerprint) {
+      showToast('ยังไม่ได้รับผลยืนยันรายการก่อนหน้า กรุณาตรวจสอบและยืนยันด้วยยอดและวิธีชำระเดิม', 'error');
       return null;
     }
-
-    /* Legacy local calculation retained below only as a readable UI model; API return above is authoritative. */
-    const orderSeq = String(orders.length + 1).padStart(4, '0');
-    const datePrefix = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const orderNumber = `INV-${datePrefix}-${orderSeq}`;
-
-    const orderItems = cart.map((item) => ({
-      productId: item.product.id,
-      name: item.product.name,
-      sku: item.product.sku,
-      price: item.product.price,
-      cost: item.product.cost,
-      quantity: item.quantity,
-      total: item.product.price * item.quantity,
-      note: item.note,
-    }));
-
-    const change = cashReceived ? Math.max(0, cashReceived - cartTotals.total) : 0;
-
-    const newOrder: Order = {
-      id: 'ord-' + Date.now(),
-      orderNumber,
-      items: orderItems,
-      subtotal: cartTotals.subtotal,
-      discount: cartTotals.discountAmount,
-      discountType,
-      discountRate: discountType === 'percent' ? discount : undefined,
-      vatRate: settings.vatEnabled ? settings.vatRate : 0,
-      vatAmount: cartTotals.vatAmount,
-      isVatIncluded: settings.vatEnabled && settings.vatType === 'included',
-      total: cartTotals.total,
-      paymentMethod,
-      cashReceived,
-      change,
-      status: 'completed',
-      createdAt: new Date().toISOString(),
-      cashierName: currentPOSActorNameRef.current,
-      customerNote,
-      referenceNumber: referenceNumber || (paymentMethod === 'promptpay' ? `PP-${Date.now().toString().slice(-8)}` : undefined),
-    };
-
-    // Deduct stock for each product
-    setProducts((prevProducts) =>
-      prevProducts.map((prod) => {
-        const cartMatch = cart.find((item) => item.product.id === prod.id);
-        if (cartMatch) {
-          return withSaleStockDelta(prod, -cartMatch.quantity);
-        }
-        return prod;
-      })
-    );
-
-    // Save order
-    setOrders((prev) => [newOrder, ...prev]);
-
-    // Clear cart
-    clearCart();
-
-    // Celebration & Audio
-    playBeep('success');
-    confetti({
-      particleCount: 80,
-      spread: 70,
-      origin: { y: 0.6 },
-    });
-
-    // Broadcast order completed to Customer Display
-    broadcastCustomerDisplay({
-      type: 'ORDER_COMPLETED',
-      payload: {
-        order: newOrder,
-      },
-    });
-
-    showToast(`ชำระเงินสำเร็จ บิลเลขที่ ${orderNumber}`, 'success');
-
-    // Auto open receipt if enabled
-    setSelectedOrderForReceipt(newOrder);
-
-    return newOrder;
+    const attempt = previous || { requestId: crypto.randomUUID(), fingerprint };
+    checkoutAttemptRef.current = attempt;
+    checkoutInFlightRef.current = true;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 20000);
+    try {
+      const result = await createPOSSale({ ...input, requestId: attempt.requestId }, controller.signal);
+      if (!result.saleId || !result.status) {
+        throw new Error('ยังไม่ได้รับผลการชำระเงิน กรุณากดยืนยันรายการเดิมอีกครั้ง');
+      }
+      if (result.status !== 'paid') {
+        checkoutAttemptRef.current = null;
+        showToast('บิลนี้ไม่ได้อยู่ในสถานะชำระแล้ว กรุณาตรวจสอบรายการ', 'error');
+        return null;
+      }
+      // Older servers return only the sale ID. Keep the same idempotency key
+      // if reading that receipt fails, so retrying cannot create a second bill.
+      const completedSale = result.sale || (await listPOSSales('all', controller.signal)).find(sale => sale.id === result.saleId);
+      if (!completedSale || completedSale.status !== 'paid' || completedSale.id !== result.saleId) {
+        throw new Error('บันทึกการขายแล้ว แต่ยังอ่านใบเสร็จไม่ได้ กรุณายืนยันรายการเดิมอีกครั้ง');
+      }
+      const completedOrder = saleToOrder(completedSale);
+      setOrders(current => [completedOrder, ...current.filter(order => order.id !== completedOrder.id)]);
+      if (editingHeldOrder) {
+        const replaced = new Set([editingHeldOrder.heldNumber, ...editingHeldOrder.saleIds]);
+        setHeldOrders(current => current.filter(order => !replaced.has(order.id)));
+      }
+      if (result.stockBalances) {
+        catalogRevisionRef.current += 1;
+        const balances = new Map(result.stockBalances.map(balance => [balance.id, balance]));
+        setProducts(current => current.map(product => {
+          const balance = balances.get(product.id);
+          if (!balance) return product;
+          return { ...product, primaryStock: balance.primaryStock, secondaryStock: balance.secondaryStock,
+            totalStock: balance.primaryStock + balance.secondaryStock,
+            stock: settings.secondaryStockEnabled && settings.saleStockLocation === 'secondary' ? balance.secondaryStock : balance.primaryStock };
+        }));
+      } else {
+        void refreshPOSCatalog();
+      }
+      checkoutAttemptRef.current = null;
+      clearCart();
+      setSelectedOrderForReceipt(completedOrder);
+      broadcastCustomerDisplay({ type: 'ORDER_COMPLETED', payload: { order: completedOrder } });
+      showToast(`ชำระเงินสำเร็จ บิลเลขที่ ${result.saleId}`, 'success');
+      try {
+        playBeep('success');
+        confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
+      } catch {
+        // Receipt and stock updates are already complete.
+      }
+      return completedOrder;
+    } catch (requestError) {
+      if (requestError instanceof POSApiError && requestError.status >= 400 && requestError.status < 500 && requestError.status !== 408 && !previous) {
+        checkoutAttemptRef.current = null;
+      }
+      showToast(controller.signal.aborted
+        ? 'ยังไม่ได้รับผลการชำระเงิน กรุณากดยืนยันรายการเดิมอีกครั้ง ระบบจะตรวจสอบบิลเดิม'
+        : requestError instanceof Error ? requestError.message : 'ชำระเงินไม่สำเร็จ', 'error');
+      return null;
+    } finally {
+      window.clearTimeout(timeout);
+      checkoutInFlightRef.current = false;
+    }
   };
 
   const refundOrder = (orderId: string, reason?: string) => {

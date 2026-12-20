@@ -964,4 +964,31 @@ func TestPOSEditHeldSaleStockDiscountAndProfitIntegration(t *testing.T) {
 	if splitParentTotal != 9000 || splitShares != 9000 {
 		t.Fatalf("discounted split parent=%d shares=%d want 9000", splitParentTotal, splitShares)
 	}
+	checkout := map[string]any{"requestId": "checkout-" + randHex(4), "action": "pay", "buyerType": "anonymous", "method": "cash",
+		"expectedTotalSatang": 10000, "cashReceivedSatang": 12000, "items": []map[string]any{{"productId": productID, "quantity": 1}}}
+	var completedID string
+	for _, wantStatus := range []int{http.StatusCreated, http.StatusOK} {
+		code, payload := requestSale(checkout)
+		if code != wantStatus {
+			t.Fatalf("checkout status=%d want=%d payload=%#v", code, wantStatus, payload)
+		}
+		raw, _ := json.Marshal(payload)
+		var response struct {
+			Sale          posSaleRecord
+			StockBalances []struct {
+				ID           string
+				PrimaryStock int
+			}
+		}
+		if err := json.Unmarshal(raw, &response); err != nil || response.Sale.Status != "paid" ||
+			response.Sale.TotalSatang != 10000 || response.Sale.ChangeSatang != 2000 ||
+			len(response.Sale.Items) != 1 || len(response.StockBalances) != 1 ||
+			response.StockBalances[0].ID != productID || response.StockBalances[0].PrimaryStock != 2 {
+			t.Fatalf("checkout must return its receipt and authoritative stock: %s (%v)", raw, err)
+		}
+		if completedID != "" && completedID != response.Sale.ID {
+			t.Fatal("duplicate checkout created a new sale")
+		}
+		completedID = response.Sale.ID
+	}
 }

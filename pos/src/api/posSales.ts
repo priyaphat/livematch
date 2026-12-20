@@ -172,8 +172,8 @@ export function createPOSMember(input: { name: string; phone: string; memberType
   });
 }
 
-export function listPOSSales(status = 'all') {
-  return posRequest<{ items: POSSale[]; total: number }>(`/api/admin/pos/sales?status=${encodeURIComponent(status)}`).then((result) => result.items);
+export function listPOSSales(status = 'all', signal?: AbortSignal) {
+  return posRequest<{ items: POSSale[]; total: number }>(`/api/admin/pos/sales?status=${encodeURIComponent(status)}`, { signal }).then((result) => result.items);
 }
 
 export function createPOSSale(input: {
@@ -192,10 +192,11 @@ export function createPOSSale(input: {
   referenceNumber?: string;
   replaceSaleIds?: string[];
   items: Array<{ productId: string; quantity: number; note?: string }>;
-}) {
-  return posRequest<{ saleId: string; status: string; totalSatang: number; paymentId?: string; billingAccountId?: string }>('/api/admin/pos/sales', {
+}, signal?: AbortSignal) {
+  return posRequest<{ saleId: string; status: string; totalSatang: number; paymentId?: string; billingAccountId?: string; sale?: POSSale; stockBalances?: { id: string; primaryStock: number; secondaryStock: number }[] }>('/api/admin/pos/sales', {
     method: 'POST',
     body: JSON.stringify(input),
+    signal,
   });
 }
 
@@ -248,6 +249,6 @@ export function savePOSSettings(input: Partial<POSSettingsRecord>) {
   return posRequest<unknown>('/api/admin/pos/settings', { method: 'PUT', body: JSON.stringify(input) });
 }
 
-export function getPOSPaymentQR(amountSatang: number) {
-  return posRequest<{ promptPayPayload: string; receiverName: string; amountSatang: number; source: string; fallbackImage?: string }>(`/api/admin/pos/qr?amountSatang=${amountSatang}`);
+export function getPOSPaymentQR(amountSatang: number, signal?: AbortSignal) {
+  return posRequest<{ promptPayPayload: string; receiverName: string; amountSatang: number; source: string; fallbackImage?: string }>(`/api/admin/pos/qr?amountSatang=${amountSatang}`, { signal });
 }
