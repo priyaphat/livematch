@@ -25,8 +25,10 @@ import {
   XCircle,
 } from "@lucide/vue";
 import { exportBookingAdminExcel } from "../adminExcelExport";
+import AdminWorkspace from "../components/AdminWorkspace.vue";
 
-const props = defineProps(["apiRequest", "auth"]);
+const props = defineProps(["apiRequest", "auth", "theme"]);
+const emit = defineEmits(["toggle-theme"]);
 const AUTO_REFRESH_MS = 10000;
 const today = new Date().toLocaleDateString("en-CA", {
   timeZone: "Asia/Bangkok",
@@ -48,6 +50,8 @@ const editor = ref(null);
 const review = ref(null);
 const reschedule = ref(null);
 const historyDetail = ref(null);
+const bookingRefund = ref(null);
+const refundBusy = ref(false);
 const qrModal = ref(false);
 const qrDataUrl = ref("");
 const qrStatus = ref("");
@@ -114,9 +118,9 @@ let memberSearchRequest = 0;
 const tabs = computed(() => [
   {
     id: "pending",
-    label: "รอตรวจสอบ",
+    label: "รอตรวจสอบ · จอง",
     icon: ClipboardList,
-    count: pendingBookings.value.length,
+    count: pendingTotal.value,
   },
   { id: "dashboard", label: "Dashboard", icon: BarChart3 },
   { id: "history", label: "ประวัติการจอง", icon: History },
@@ -216,6 +220,34 @@ const activeCourts = computed(() => courts.value.filter((court) => court.active)
 const pendingTotalPages = computed(() =>
   Math.max(1, Math.ceil(pendingTotal.value / pendingPageSize)),
 );
+const calendarWeekdays = ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"];
+const calendarMonthLabel = computed(() => new Intl.DateTimeFormat("th-TH", { month: "long", year: "numeric", timeZone: "Asia/Bangkok" }).format(new Date(`${state.date}T12:00:00+07:00`)));
+const calendarDays = computed(() => {
+  const [year, month] = state.date.split("-").map(Number);
+  const first = new Date(Date.UTC(year, month - 1, 1));
+  const count = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const days = Array.from({ length: first.getUTCDay() }, (_, index) => ({ key: `blank-${index}` }));
+  for (let day = 1; day <= count; day++) days.push({ key: day, day, date: new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0,10) });
+  return days;
+});
+const dailySlots = computed(() => {
+  const result = { total: 0, free: 0, busy: 0, pending: 0, hold: 0, closed: 0 };
+  for (const court of activeCourts.value) for (const minute of slots.value) {
+    result.total++;
+    const info = cell(court, minute);
+    const status = info.kind === "free" ? "free" : info.kind === "closure" ? "closed" : info.item.status === "pending_review" ? "pending" : info.item.status === "hold" ? "hold" : "busy";
+    result[status]++;
+  }
+  return result;
+});
+const availabilityRing = computed(() => {
+  const { total, busy, free, pending, hold } = dailySlots.value;
+  if (!total) return { background: "var(--ws-soft)" };
+  const bookedEnd = busy / total * 100;
+  const freeEnd = (busy + free) / total * 100;
+  const pendingEnd = (busy + free + pending + hold) / total * 100;
+  return { background: `conic-gradient(var(--booking-ring-busy) 0 ${bookedEnd}%, var(--booking-ring-free) ${bookedEnd}% ${freeEnd}%, var(--booking-ring-pending) ${freeEnd}% ${pendingEnd}%, var(--booking-ring-closed) ${pendingEnd}% 100%)` };
+});
 const pagedPendingBookings = computed(() => {
   if (pendingIsServerPaginated.value) return pendingBookings.value;
   const start = (pendingPage.value - 1) * pendingPageSize;
@@ -372,7 +404,22 @@ function goToday() {
   loadOverview();
 }
 
+function selectCalendarDate(date) {
+  if (!date || date === state.date) return;
+  state.date = date;
+  editor.value = null;
+  review.value = null;
+  if (scheduleScroll.value) scheduleScroll.value.scrollLeft = 0;
+  loadOverview();
+}
+
+function changeCalendarMonth(delta) {
+  const [year, month] = state.date.split("-").map(Number);
+  selectCalendarDate(new Date(Date.UTC(year, month - 1 + delta, 1)).toISOString().slice(0,10));
+}
+
 function openNewBooking() {
+  activeTab.value = "pending";
   const court = activeCourts.value[0];
   const minute = slots.value[0];
   if (court && minute !== undefined) openCell(court, minute);
@@ -585,6 +632,7 @@ function changeTab(tab) {
   editor.value = null;
   review.value = null;
   historyDetail.value = null;
+  if (tab === "pending") loadOverview(false, false);
   if (tab === "dashboard") loadBookingDashboard();
   if (tab === "history") loadHistory();
   if (tab === "blacklist") loadIncidents(1);
@@ -722,6 +770,25 @@ async function openCell(court, minute) {
 
 function openHistoryDetail(booking) {
   historyDetail.value = booking;
+  bookingRefund.value = null;
+}
+
+function openBookingRefund() {
+  bookingRefund.value = { amount: '', refundedAt: localDateTimeInput(new Date()), note: '', requestId: crypto.randomUUID() };
+}
+
+async function submitBookingRefund() {
+  if (refundBusy.value || !bookingRefund.value || !historyDetail.value) return;
+  const form = bookingRefund.value;
+  refundBusy.value = true;
+  try {
+    await props.apiRequest(`/api/admin/booking/bookings/${historyDetail.value.id}/refund`, {
+      method: 'POST', body: JSON.stringify({ requestId: form.requestId, amountSatang: Math.round(Number(form.amount) * 100), refundedAt: form.refundedAt, note: form.note })
+    });
+    bookingRefund.value = null;
+    showAdminToast('บันทึกการคืนเงินจริงแล้ว');
+  } catch (error) { showAdminToast(error.message || 'บันทึกการคืนเงินไม่สำเร็จ', 'error'); }
+  finally { refundBusy.value = false; }
 }
 
 function localDateTimeInput(value) {
@@ -1085,72 +1152,18 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section
-    class="mx-auto grid max-w-[1500px] gap-4 p-4 text-stone-900 dark:text-stone-100"
-  >
+  <AdminWorkspace :auth="auth" title="ระบบจองสนาม" navigation-label="เมนูระบบจองสนาม" :current-view="activeTab" :theme="theme" @back="goBack" @toggle-theme="emit('toggle-theme')">
+    <template #navigation>
+      <button v-for="tab in tabs" :key="tab.id" class="workspace-nav" :class="{'workspace-nav-active':activeTab===tab.id}" @click="changeTab(tab.id)">
+        <component :is="tab.icon" :size="17" /><span>{{ tab.label }}</span><span v-if="tab.count" class="booking-nav-count">{{ tab.count }}</span>
+      </button>
+    </template>
+    <div class="booking-renew">
     <div v-if="adminToast.message" class="fixed right-4 top-4 z-[100] flex max-w-sm items-center gap-3 rounded-xl px-4 py-3 font-bold text-white shadow-2xl" :class="adminToast.tone === 'error' ? 'bg-red-600' : 'bg-court-600'" role="status">
       <CheckCircle2 v-if="adminToast.tone !== 'error'" class="h-5 w-5 shrink-0" /><XCircle v-else class="h-5 w-5 shrink-0" />{{ adminToast.message }}
     </div>
-    <header class="booking-command-bar">
-      <div class="flex min-w-0 items-center gap-3">
-        <button
-          class="booking-icon-button"
-          aria-label="กลับ Admin dashboard"
-          @click="goBack"
-        >
-          <ArrowLeft class="h-5 w-5" />
-        </button>
-        <img
-          v-if="auth?.branding?.logoData"
-          :src="auth.branding.logoData"
-          alt="โลโก้ระบบ"
-          class="h-10 w-10 shrink-0 rounded-lg border border-stone-200 bg-white object-cover dark:border-stone-700"
-        />
-        <div class="min-w-0">
-          <p
-            class="text-xs font-black uppercase tracking-[0.16em] text-court-700"
-          >
-            ระบบจองสนาม {{ auth?.branding?.systemName || 'LiveMatch' }}
-          </p>
-          <h1 class="truncate text-xl font-black sm:text-2xl">
-            ศูนย์จัดการตารางจองสนาม
-          </h1>
-        </div>
-      </div>
-
-      <div class="booking-date-control">
-        <button
-          type="button"
-          class="booking-date-arrow"
-          aria-label="วันก่อนหน้า"
-          @click="changeDate(-1)"
-        >
-          &lt;
-        </button>
-        <label class="booking-date-label">
-          <CalendarDays class="h-5 w-5 text-court-700" />
-          <span class="hidden font-black md:inline">{{ displayDate }}</span>
-          <input
-            v-model="state.date"
-            type="date"
-            class="booking-date-input"
-            aria-label="วันที่แสดงตาราง"
-            @change="loadOverview()"
-          />
-        </label>
-        <button
-          type="button"
-          class="booking-date-arrow"
-          aria-label="วันถัดไป"
-          @click="changeDate(1)"
-        >
-          &gt;
-        </button>
-        <button type="button" class="booking-today-button" @click="goToday">
-          วันนี้
-        </button>
-      </div>
-
+    <header class="booking-page-heading workspace-page-heading">
+      <div><h1 class="workspace-page-title">ระบบจองสนาม</h1><p>{{ activeTab === 'pending' ? displayDate : tabs.find(tab => tab.id === activeTab)?.label }}</p></div>
       <div class="booking-command-actions flex items-center justify-end gap-2">
         <span
           v-if="lastUpdated"
@@ -1190,12 +1203,18 @@ onUnmounted(() => {
       {{ state.error }}
     </p>
 
+    <div v-if="activeTab === 'pending'" class="booking-daily-summary">
+      <div class="workspace-panel workspace-stat workspace-stat-primary"><div class="workspace-stat-top"><span class="workspace-stat-label">สนามเปิดใช้งาน</span><span class="workspace-stat-icon"><CalendarDays :size="17" /></span></div><div><strong class="workspace-stat-value">{{ activeCourts.length }}</strong><small class="workspace-stat-note">สนาม</small></div></div>
+      <div class="workspace-panel workspace-stat"><div class="workspace-stat-top"><span class="workspace-stat-label">ช่องเวลาว่าง</span><span class="workspace-stat-icon"><Clock3 :size="17" /></span></div><div><strong class="workspace-stat-value">{{ dailySlots.free }}</strong><small class="workspace-stat-note">จาก {{ dailySlots.total }} ช่องเวลา</small></div></div>
+      <div class="workspace-panel workspace-stat"><div class="workspace-stat-top"><span class="workspace-stat-label">ช่องที่จองสำเร็จ</span><span class="workspace-stat-icon"><CheckCircle2 :size="17" /></span></div><div><strong class="workspace-stat-value">{{ dailySlots.busy }}</strong><small class="workspace-stat-note">ช่องเวลาของวันที่เลือก</small></div></div>
+      <div class="workspace-panel workspace-stat"><div class="workspace-stat-top"><span class="workspace-stat-label">รอตรวจสอบทั้งหมด</span><span class="workspace-stat-icon"><ClipboardList :size="17" /></span></div><div><strong class="workspace-stat-value">{{ pendingTotal }}</strong><small class="workspace-stat-note">ชุดการจอง</small></div></div>
+    </div>
     <div
-      class="booking-workspace"
+      v-show="activeTab === 'pending'" class="booking-workspace booking-renew-schedule"
       :class="editor && 'booking-workspace--inspecting'"
     >
       <section
-        class="min-w-0 overflow-hidden rounded-[1.15rem] border bg-white dark:border-stone-700 dark:bg-stone-900"
+        class="workspace-panel min-w-0 overflow-hidden"
       >
         <div
           class="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3"
@@ -1215,8 +1234,43 @@ onUnmounted(() => {
             · ช่องละ {{ savedScheduleSettings.intervalMinutes || 60 }} นาที
           </p>
         </div>
-        <div ref="scheduleScroll" class="max-w-full overflow-x-auto overscroll-x-contain">
-          <table class="w-full min-w-[720px] border-collapse">
+        <div class="booking-schedule-date">
+      <div class="booking-date-control">
+        <button
+          type="button"
+          class="booking-date-arrow"
+          aria-label="วันก่อนหน้า"
+          @click="changeDate(-1)"
+        >
+          &lt;
+        </button>
+        <label class="booking-date-label">
+          <CalendarDays class="h-5 w-5 text-court-700" />
+          <span class="hidden font-black md:inline">{{ displayDate }}</span>
+          <input
+            v-model="state.date"
+            type="date"
+            class="booking-date-input"
+            aria-label="วันที่แสดงตาราง"
+            @change="loadOverview()"
+          />
+        </label>
+        <button
+          type="button"
+          class="booking-date-arrow"
+          aria-label="วันถัดไป"
+          @click="changeDate(1)"
+        >
+          &gt;
+        </button>
+        <button type="button" class="booking-today-button" @click="goToday">
+          วันนี้
+        </button>
+      </div>
+
+        </div>
+        <div ref="scheduleScroll" class="booking-schedule-scroll max-w-full overflow-x-auto overscroll-x-contain">
+          <table class="booking-schedule-table w-full border-collapse">
             <thead>
               <tr class="booking-table-head">
                 <th class="sticky left-0 z-10 min-w-28 p-3">เวลา / สนาม</th>
@@ -1250,6 +1304,7 @@ onUnmounted(() => {
             </tbody>
           </table>
         </div>
+        <p v-if="!activeCourts.length && !state.loading" class="workspace-empty"><CalendarDays :size="24" />ยังไม่มีสนามที่เปิดใช้งาน</p>
         <div
           class="flex flex-wrap items-center gap-x-5 gap-y-2 border-t px-4 py-3 text-xs font-bold text-stone-500"
         >
@@ -1264,6 +1319,17 @@ onUnmounted(() => {
         </div>
       </section>
 
+      <aside v-if="!editor" class="booking-calendar-rail">
+        <section class="workspace-panel workspace-rail-panel booking-calendar-panel">
+          <div class="booking-calendar-heading"><h2 class="workspace-panel-title">{{ calendarMonthLabel }}</h2><div class="flex gap-1"><button class="booking-calendar-arrow" aria-label="เดือนก่อนหน้า" @click="changeCalendarMonth(-1)">‹</button><button class="booking-calendar-arrow" aria-label="เดือนถัดไป" @click="changeCalendarMonth(1)">›</button></div></div>
+          <div class="booking-mini-calendar"><span v-for="weekday in calendarWeekdays" :key="weekday" class="booking-calendar-weekday">{{ weekday }}</span><template v-for="day in calendarDays" :key="day.key"><span v-if="!day.date"></span><button v-else type="button" :class="{'booking-calendar-selected':day.date===state.date,'booking-calendar-today':day.date===today}" :aria-label="`เลือกวันที่ ${day.date}`" :aria-pressed="day.date===state.date" @click="selectCalendarDate(day.date)">{{ day.day }}</button></template></div>
+        </section>
+        <section class="workspace-panel workspace-rail-panel booking-availability-panel">
+          <h2 class="workspace-panel-title">ภาพรวมช่องเวลา</h2><p class="workspace-panel-caption">วันที่เลือกในตาราง</p>
+          <div class="workspace-ring" :style="availabilityRing" role="img" :aria-label="`ช่องจองสำเร็จ ${dailySlots.busy} จาก ${dailySlots.total}`"><div class="workspace-ring-inner"><strong>{{ dailySlots.total ? Math.round(dailySlots.busy / dailySlots.total * 100) : 0 }}%</strong><small>จองแล้ว</small></div></div>
+          <div class="workspace-legend"><span class="workspace-legend-label"><i></i>จองแล้ว</span><b>{{ dailySlots.busy }}</b></div><div class="workspace-legend"><span class="workspace-legend-label"><i class="booking-legend-free"></i>ว่าง</span><b>{{ dailySlots.free }}</b></div><div class="workspace-legend"><span class="workspace-legend-label"><i class="booking-legend-pending"></i>รอตรวจสอบ / กำลังจอง</span><b>{{ dailySlots.pending + dailySlots.hold }}</b></div><div class="workspace-legend"><span class="workspace-legend-label"><i class="booking-legend-closed"></i>ปิดสนาม</span><b>{{ dailySlots.closed }}</b></div>
+        </section>
+      </aside>
       <aside v-if="editor" class="booking-inspector" role="dialog" aria-modal="true" aria-labelledby="booking-inspector-title" @keydown.esc="closeEditor">
         <div class="flex items-start justify-between gap-3 border-b pb-4">
           <div>
@@ -1489,29 +1555,7 @@ onUnmounted(() => {
       </aside>
     </div>
 
-    <nav
-      class="scrollbar-none flex gap-2 overflow-x-auto rounded-xl border bg-white p-2 dark:border-stone-700 dark:bg-stone-900"
-      aria-label="เมนูระบบจองสนาม"
-    >
-      <button
-        v-for="tab in tabs"
-        :key="tab.id"
-        class="inline-flex h-11 shrink-0 items-center gap-2 rounded-lg px-4 font-black"
-        :class="
-          activeTab === tab.id
-            ? 'bg-court-500 text-white'
-            : 'hover:bg-paper-100 dark:hover:bg-stone-800'
-        "
-        @click="changeTab(tab.id)"
-      >
-        <component :is="tab.icon" class="h-4 w-4" />{{ tab.label }}
-        <span
-          v-if="tab.count"
-          class="rounded-full bg-purple-600 px-2 py-0.5 text-xs text-white"
-          >{{ tab.count }}</span
-        >
-      </button>
-    </nav>
+
 
     <section
       v-if="activeTab === 'pending'"
@@ -1524,7 +1568,7 @@ onUnmounted(() => {
         <article
           v-for="booking in pagedPendingBookings"
           :key="booking.id"
-          class="grid gap-3 rounded-lg bg-purple-50 p-3 dark:bg-purple-950/20 sm:grid-cols-[1fr_auto] sm:items-center"
+          class="booking-pending-row grid gap-3 sm:grid-cols-[1fr_auto] sm:items-center"
         >
           <div>
             <p class="font-black">
@@ -1547,7 +1591,7 @@ onUnmounted(() => {
         </article>
         <p
           v-if="!pendingBookings.length"
-          class="py-8 text-center text-stone-500"
+          class="workspace-empty !py-5"
         >
           ไม่มีรายการรอตรวจสอบ
         </p>
@@ -1561,16 +1605,16 @@ onUnmounted(() => {
 
     <section
       v-else-if="activeTab === 'dashboard'"
-      class="relative min-h-[42rem] overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm dark:border-stone-700 dark:bg-stone-900"
+      class="booking-business-dashboard relative min-w-0"
       data-testid="booking-dashboard"
     >
-      <header class="flex flex-wrap items-end justify-between gap-4 px-4 py-5 sm:px-6 lg:px-8">
+      <header class="booking-dashboard-header workspace-panel flex flex-wrap items-end justify-between gap-3 p-4">
         <div>
-          <p class="text-xs font-black uppercase tracking-[0.16em] text-court-700 dark:text-court-300">Booking intelligence</p>
+
           <h2 class="mt-1 text-2xl font-black sm:text-3xl">ภาพรวมการจอง</h2>
           <p class="mt-2 inline-flex items-center gap-2 text-sm font-bold text-stone-500"><CalendarDays class="h-4 w-4" />{{ dashboardRangeLabel || 'ข้อมูลการจองตามช่วงเวลาที่เลือก' }}</p>
         </div>
-        <div class="grid min-w-[22rem] grid-cols-4 overflow-hidden rounded-lg border border-stone-300 dark:border-stone-600">
+        <div class="booking-period-switch grid grid-cols-4 overflow-hidden">
           <button v-for="option in [{ id: 'day', label: 'Day' }, { id: 'week', label: 'Week' }, { id: 'month', label: 'Month' }, { id: 'custom', label: 'กำหนดเอง' }]" :key="option.id" type="button" class="h-11 border-r border-stone-300 px-3 text-sm font-black transition last:border-r-0 dark:border-stone-600" :class="dashboardPeriod === option.id ? 'bg-court-700 text-white' : 'bg-white text-stone-600 hover:bg-paper-100 dark:bg-stone-900 dark:text-stone-300 dark:hover:bg-stone-800'" :disabled="dashboardLoading" @click="loadBookingDashboard(option.id)">{{ option.label }}</button>
         </div>
       </header>
@@ -1584,15 +1628,15 @@ onUnmounted(() => {
       <p v-if="dashboardError" class="mx-4 mb-4 rounded-xl bg-red-50 p-3 font-bold text-red-700 dark:bg-red-950/30 dark:text-red-200 sm:mx-6 lg:mx-8">{{ dashboardError }}</p>
       <div v-if="dashboardLoading" class="pointer-events-none absolute inset-x-0 top-0 z-20 flex h-1 overflow-hidden bg-court-100 dark:bg-court-950"><span class="h-full w-1/3 animate-pulse rounded-full bg-court-600"></span><span class="sr-only">กำลังโหลด Dashboard...</span></div>
       <div :class="dashboardLoading ? 'pointer-events-none opacity-60' : ''" class="transition-opacity">
-        <div class="grid grid-cols-2 border-y border-stone-200 bg-paper-50/70 dark:border-stone-700 dark:bg-stone-950/35 md:grid-cols-5">
-          <div class="border-b border-r border-stone-200 px-4 py-5 dark:border-stone-700 md:border-b-0 sm:px-6"><p class="flex items-center gap-2 text-xs font-black text-stone-500"><Coins class="h-4 w-4 text-court-700" />รายรับสุทธิ</p><p class="mt-2 text-2xl font-black text-court-800 dark:text-court-300">฿{{ Number(dashboard.summary.paidRevenueThb || 0).toLocaleString('th-TH') }}</p></div>
-          <div class="border-b border-stone-200 px-4 py-5 dark:border-stone-700 md:border-b-0 md:border-r sm:px-6"><p class="text-xs font-black text-stone-500">ยอดค้างชำระ</p><p class="mt-2 text-2xl font-black text-amber-600">฿{{ Number(dashboard.summary.outstandingRevenueThb || 0).toLocaleString('th-TH') }}</p></div>
-          <div class="border-b border-r border-stone-200 px-4 py-5 dark:border-stone-700 md:border-b-0 sm:px-6"><p class="text-xs font-black text-stone-500">การจองยืนยัน</p><p class="mt-2 text-2xl font-black">{{ Number(dashboard.summary.confirmedBookings || 0).toLocaleString('th-TH') }} <small class="text-xs text-stone-500">ชุด</small></p></div>
-          <div class="border-b border-stone-200 px-4 py-5 dark:border-stone-700 md:border-b-0 md:border-r sm:px-6"><p class="flex items-center gap-2 text-xs font-black text-stone-500"><Users class="h-4 w-4" />สมาชิกใหม่</p><p class="mt-2 text-2xl font-black">{{ Number(dashboard.summary.newCustomers || 0).toLocaleString('th-TH') }} <small class="text-xs text-stone-500">คน</small></p></div>
-          <div class="col-span-2 px-4 py-5 md:col-span-1 sm:px-6"><p class="flex items-center gap-2 text-xs font-black text-stone-500"><RefreshCw class="h-4 w-4" />กลับมาจองซ้ำ</p><p class="mt-2 text-2xl font-black">{{ Number(dashboard.summary.returningCustomers || 0).toLocaleString('th-TH') }} <small class="text-xs text-stone-500">คน</small></p></div>
+        <div class="booking-dashboard-metrics">
+          <div class="workspace-panel workspace-stat"><p class="flex items-center gap-2 text-xs font-black text-stone-500"><Coins class="h-4 w-4 text-court-700" />รายรับสุทธิ</p><p class="mt-2 text-2xl font-black text-court-800 dark:text-court-300">฿{{ Number(dashboard.summary.paidRevenueThb || 0).toLocaleString('th-TH') }}</p></div>
+          <div class="workspace-panel workspace-stat"><p class="text-xs font-black text-stone-500">ยอดค้างชำระ</p><p class="mt-2 text-2xl font-black text-amber-600">฿{{ Number(dashboard.summary.outstandingRevenueThb || 0).toLocaleString('th-TH') }}</p></div>
+          <div class="workspace-panel workspace-stat"><p class="text-xs font-black text-stone-500">การจองยืนยัน</p><p class="mt-2 text-2xl font-black">{{ Number(dashboard.summary.confirmedBookings || 0).toLocaleString('th-TH') }} <small class="text-xs text-stone-500">ชุด</small></p></div>
+          <div class="workspace-panel workspace-stat"><p class="flex items-center gap-2 text-xs font-black text-stone-500"><Users class="h-4 w-4" />สมาชิกใหม่</p><p class="mt-2 text-2xl font-black">{{ Number(dashboard.summary.newCustomers || 0).toLocaleString('th-TH') }} <small class="text-xs text-stone-500">คน</small></p></div>
+          <div class="workspace-panel workspace-stat"><p class="flex items-center gap-2 text-xs font-black text-stone-500"><RefreshCw class="h-4 w-4" />กลับมาจองซ้ำ</p><p class="mt-2 text-2xl font-black">{{ Number(dashboard.summary.returningCustomers || 0).toLocaleString('th-TH') }} <small class="text-xs text-stone-500">คน</small></p></div>
         </div>
 
-        <section class="px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        <section class="workspace-panel booking-dashboard-chart p-4">
           <div class="flex flex-wrap items-end justify-between gap-3"><div><h3 class="text-lg font-black">รายรับสุทธิและจำนวนการจอง</h3><p class="mt-1 text-xs font-semibold text-stone-500">แท่งสีเขียวคือรายรับที่ชำระแล้ว · ตัวเลขด้านบนคือจำนวนชุดจอง</p></div><span class="rounded-lg bg-court-50 px-3 py-2 text-xs font-black text-court-800 dark:bg-court-950/30 dark:text-court-300">สูงสุด ฿{{ Number(dashboardMaxRevenue || 0).toLocaleString('th-TH') }}</span></div>
           <div class="mt-6 overflow-x-auto overflow-y-hidden pb-7">
             <div class="relative flex h-64 min-w-[34rem] items-end gap-3 border-b border-stone-300 px-2 dark:border-stone-600">
@@ -1608,8 +1652,8 @@ onUnmounted(() => {
           </div>
         </section>
 
-        <div class="grid border-t border-stone-200 dark:border-stone-700 lg:grid-cols-[0.95fr_1.35fr]">
-          <section class="border-b border-stone-200 px-4 py-6 dark:border-stone-700 sm:px-6 lg:border-b-0 lg:border-r lg:px-8">
+        <div class="booking-dashboard-bottom">
+          <section class="workspace-panel p-4">
             <div class="flex items-center justify-between gap-3"><div><h3 class="text-lg font-black">ลูกค้า</h3><p class="mt-1 text-xs font-semibold text-stone-500">สัดส่วนสมาชิกที่เข้ามาจองในช่วงนี้</p></div><Users class="h-7 w-7 text-court-700 dark:text-court-300" /></div>
             <div class="mt-6 grid grid-cols-2 divide-x divide-stone-200 dark:divide-stone-700">
               <div class="pr-5"><p class="text-xs font-black text-stone-500">สมาชิกใหม่</p><p class="mt-2 text-3xl font-black">{{ dashboard.summary.newCustomers || 0 }}</p><p class="mt-1 text-sm font-black text-court-700 dark:text-court-300">{{ dashboardNewRate }}%</p></div>
@@ -1619,7 +1663,7 @@ onUnmounted(() => {
             <div class="mt-5 flex items-center justify-between border-t border-stone-200 pt-4 text-sm dark:border-stone-700"><span class="font-bold text-stone-500">จองซ้ำสูงสุดต่อคน</span><strong class="text-xl text-court-800 dark:text-court-300">{{ dashboard.summary.maxRepeatBookings || 0 }} ครั้ง</strong></div>
           </section>
 
-          <section class="px-4 py-6 sm:px-6 lg:px-8">
+          <section class="workspace-panel p-4">
             <div class="flex items-center justify-between gap-3"><div><h3 class="text-lg font-black">การกระจายสนาม</h3><p class="mt-1 text-xs font-semibold text-stone-500">จำนวนช่องเวลาที่ได้รับการยืนยันและชั่วโมงใช้งาน</p></div><span class="text-xs font-black text-stone-500">รวม {{ dashboardCourtTotal }} ช่อง</span></div>
             <div v-if="dashboard.courts.length" class="mt-4 grid gap-4">
               <div v-for="court in dashboard.courts" :key="court.courtId">
@@ -2320,6 +2364,16 @@ onUnmounted(() => {
             <p v-if="!historyDetail.items?.length" class="rounded-xl bg-paper-100 p-5 text-center text-sm font-bold text-stone-500 dark:bg-stone-800">ไม่พบรายละเอียดช่วงเวลา</p>
           </div>
           <p v-if="historyDetail.note" class="mt-4 rounded-xl bg-paper-100 p-3 text-sm font-semibold dark:bg-stone-800"><b>หมายเหตุ:</b> {{ historyDetail.note }}</p>
+          <section v-if="historyDetail.memberId && historyDetail.paymentStatus === 'paid'" class="mt-4 rounded-xl border p-3 dark:border-stone-700">
+            <button v-if="!bookingRefund" type="button" class="booking-secondary-button h-10" @click="openBookingRefund">บันทึกการคืนเงินจริง</button>
+            <form v-else class="grid gap-3" @submit.prevent="submitBookingRefund">
+              <h3 class="font-bold">บันทึกเงินที่คืนให้สมาชิกแล้ว</h3>
+              <label class="booking-field"><span>จำนวนเงิน (บาท)</span><input v-model="bookingRefund.amount" type="number" min="0.01" step="0.01" required /></label>
+              <label class="booking-field"><span>วันเวลาที่คืนเงินจริง</span><input v-model="bookingRefund.refundedAt" type="datetime-local" required /></label>
+              <label class="booking-field"><span>หมายเหตุ</span><input v-model="bookingRefund.note" required /></label>
+              <div class="flex flex-wrap gap-2"><button type="button" class="booking-secondary-button h-10" :disabled="refundBusy" @click="bookingRefund=null">ยกเลิก</button><button class="booking-primary-button h-10" :disabled="refundBusy">{{ refundBusy ? 'กำลังบันทึก...' : 'ยืนยันบันทึกเงินคืน' }}</button></div>
+            </form>
+          </section>
 		  <section v-if="historyDetail.slipUrl" class="mt-4 rounded-xl border p-3 dark:border-stone-700">
 			<h3 class="font-black">สลิปที่ลูกค้าอัปโหลด</h3>
 			<img :src="historyDetail.slipUrl" alt="สลิปชำระเงินของการจอง" class="mt-3 max-h-96 w-full rounded-lg bg-paper-100 object-contain dark:bg-stone-800" />
@@ -2383,5 +2437,7 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
-  </section>
+    </div>
+  </AdminWorkspace>
 </template>
+<style src="./bookingAdminRenew.css"></style>

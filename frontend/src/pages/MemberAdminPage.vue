@@ -1,11 +1,15 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { ArrowLeft, CalendarDays, CreditCard, Download, Eye, History, ImagePlus, Pencil, Plus, RefreshCw, Trash2, UserRound, Users, X } from '@lucide/vue'
+import { BarChart3, CalendarDays, CreditCard, Download, Eye, History, ImagePlus, Link, Pencil, Plus, RefreshCw, Search, Trash2, UserRound, Users, X } from '@lucide/vue'
+import AdminWorkspace from '../components/AdminWorkspace.vue'
+import MemberSalesReport from '../components/MemberSalesReport.vue'
 import { statusText } from '../statusDefinitions'
 import { exportMembersAdminExcel } from '../adminExcelExport'
 import { uploadCompressedProfileImage } from '../profileImage'
 
-const props = defineProps(['apiRequest', 'auth', 'showToast'])
+const props = defineProps(['apiRequest', 'auth', 'showToast', 'theme'])
+const emit = defineEmits(['toggle-theme'])
+const currentView = ref('members')
 const state = reactive({ items: [], total: 0, page: 1, pageSize: 20, search: '', loading: false, error: '' })
 const modal = ref(null)
 const detail = ref(null)
@@ -24,6 +28,19 @@ const avatarUploading = ref(false)
 let searchTimer
 let managerSearchTimer
 const totalPages = computed(() => Math.max(1, Math.ceil(state.total / state.pageSize)))
+const activeCount = computed(() => state.items.filter(item => item.active).length)
+const linkedCount = computed(() => state.items.filter(item => item.linked).length)
+const activePercent = computed(() => state.items.length ? Math.round(activeCount.value / state.items.length * 100) : 0)
+const memberTypeName = item => item.memberTypeName || (item.memberType === 'club' ? 'สมาชิกชมรม' : 'สมาชิกทั่วไป')
+const typeDistribution = computed(() => {
+  const counts = new Map()
+  for (const item of state.items) {
+    const name = memberTypeName(item)
+    counts.set(name, (counts.get(name) || 0) + 1)
+  }
+  return Array.from(counts, ([name, count]) => ({ name, count, percent: Math.round(count / state.items.length * 100) })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'th'))
+})
+const memberInitial = item => Array.from(String(item.name || '').trim())[0] || '–'
 const reportNeedsMember = computed(() => reportForm.reportType !== 'members')
 const memberNameLength = computed(() => Array.from(String(modal.value?.name || '').trim()).length)
 const memberNameChanged = computed(() => Boolean(modal.value?.id) && String(modal.value?.name || '').trim() !== String(modal.value?.originalName || '').trim())
@@ -212,51 +229,84 @@ onUnmounted(() => { clearTimeout(searchTimer); clearTimeout(managerSearchTimer) 
 </script>
 
 <template>
-  <section class="mx-auto grid min-w-0 max-w-6xl gap-4 overflow-x-hidden p-3 text-stone-900 dark:text-stone-100 sm:p-4">
-    <header class="lm-hero-bg overflow-hidden rounded-xl border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900 sm:p-5">
-      <div class="flex min-w-0 flex-wrap items-center justify-between gap-3">
-        <div class="flex items-center gap-3">
-          <button class="grid h-10 w-10 place-items-center rounded-lg border border-stone-200 dark:border-stone-700" aria-label="กลับ Admin dashboard" @click="goBack"><ArrowLeft class="h-5 w-5" /></button>
-          <img
-            v-if="auth?.branding?.logoData"
-            :src="auth.branding.logoData"
-            alt="โลโก้ระบบ"
-            class="h-10 w-10 rounded-lg border border-stone-200 bg-white object-cover dark:border-stone-700"
-          />
-          <div><p class="text-sm font-black text-court-700 dark:text-court-300">{{ auth?.branding?.systemName || 'LiveMatch' }} · แดชบอร์ดผู้ดูแล</p><h1 class="text-2xl font-black">ระบบสมาชิก</h1></div>
-        </div>
-        <div class="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
-          <button class="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-stone-200 bg-white/70 px-4 font-bold transition hover:border-court-400 hover:text-court-700 dark:border-stone-700 dark:bg-stone-900/70 dark:hover:text-court-300" @click="load()"><RefreshCw class="h-4 w-4" :class="state.loading ? 'animate-spin' : ''" />รีเฟรช</button>
-          <button class="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-stone-200 bg-white/70 px-4 font-bold transition hover:border-court-400 hover:text-court-700 disabled:opacity-50 dark:border-stone-700 dark:bg-stone-900/70 dark:hover:text-court-300" :disabled="exportLoading" @click="openReportModal"><Download class="h-4 w-4" />{{ exportLoading ? 'กำลังโหลด...' : 'รายงาน' }}</button>
-          <button class="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-court-200 bg-court-500/10 px-4 font-black text-court-700 dark:border-court-900 dark:text-court-300" @click="openManager"><Users class="h-4 w-4" />จัดการสมาชิก</button>
-          <button class="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-court-200 bg-court-500/10 px-4 font-black text-court-700 dark:border-court-900 dark:text-court-300" @click="openTypeManager"><Pencil class="h-4 w-4" />จัดการประเภท</button>
-          <button class="col-span-2 inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-court-500 px-4 font-black text-white shadow-soft transition hover:bg-court-600 sm:col-span-1" @click="openCreate"><Plus class="h-4 w-4" />ลงทะเบียนสมาชิก</button>
-        </div>
+  <AdminWorkspace :auth="auth" title="ระบบสมาชิก" :current-view="currentView" :theme="theme" @back="goBack" @toggle-theme="emit('toggle-theme')">
+    <template #navigation>
+      <button class="workspace-nav" :class="currentView === 'members' && 'workspace-nav-active'" @click="currentView='members'"><Users class="h-5 w-5" />สมาชิก</button>
+      <button class="workspace-nav" :class="currentView === 'sales' && 'workspace-nav-active'" @click="currentView='sales'"><BarChart3 class="h-5 w-5" />รายงานยอดขาย</button>
+    </template>
+    <MemberSalesReport v-if="currentView === 'sales'" :api-request="apiRequest" />
+    <div v-else class="member-directory">
+      <div class="workspace-page-heading">
+        <div><h1 class="workspace-page-title">ระบบสมาชิก</h1><p>จัดการสมาชิกและข้อมูลการใช้งานสนาม</p></div>
+        <button class="workspace-button workspace-button-primary" @click="openCreate"><Plus :size="17" />ลงทะเบียนสมาชิก</button>
       </div>
-    </header>
-    <input v-model="state.search" type="search" autocomplete="off" aria-label="ค้นหาสมาชิก" class="h-12 w-full rounded-lg border border-stone-200 bg-white px-4 text-base font-semibold outline-none transition placeholder:font-normal placeholder:text-stone-400 focus:border-court-500 focus:ring-2 focus:ring-court-500/10 dark:border-stone-700 dark:bg-stone-900 dark:focus:border-court-400" placeholder="ค้นหาชื่อ เบอร์โทร หรืออีเมล" />
-    <section class="min-w-0 rounded-xl border border-stone-200 bg-white p-3 shadow-soft dark:border-stone-700 dark:bg-stone-900 sm:p-4">
-      <div class="flex items-center justify-between gap-3 border-b border-stone-100 pb-3 dark:border-stone-800">
-        <div><h2 class="text-lg font-black">รายชื่อสมาชิก</h2><p class="text-sm font-medium text-stone-500">จัดการข้อมูล สถานะ และดูประวัติสมาชิก</p></div>
-        <Users class="h-6 w-6 shrink-0 text-court-600 dark:text-court-300" />
-      </div>
-      <p v-if="state.error" class="mt-3 rounded-lg bg-red-50 p-3 font-bold text-red-700 dark:bg-red-950/40 dark:text-red-200">{{ state.error }}</p>
-      <div class="mt-4 hidden max-w-full overflow-x-auto md:block">
-        <table class="w-full min-w-[760px] text-sm"><thead><tr class="bg-paper-100 text-left text-stone-600 dark:bg-stone-800 dark:text-stone-300"><th class="rounded-l-lg p-3">ชื่อ</th><th class="p-3">เบอร์</th><th class="p-3">อีเมล</th><th class="p-3">ประเภท</th><th class="p-3">สถานะ</th><th class="rounded-r-lg p-3 text-right">จัดการ</th></tr></thead>
-          <tbody><tr v-for="item in state.items" :key="item.id" class="border-b border-stone-100 transition hover:bg-paper-50 dark:border-stone-800 dark:hover:bg-stone-800/60"><td class="p-3"><div class="flex items-center gap-2 font-black"><span class="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-full bg-court-500/10 text-court-700"><img v-if="item.avatarUrl" :src="item.avatarUrl" alt="" class="h-full w-full object-cover" /><UserRound v-else class="h-5 w-5" /></span><span class="truncate">{{ item.name }}</span></div></td><td class="p-3 font-semibold">{{ item.phone }}</td><td class="p-3 text-stone-500">{{ item.email || '-' }}</td><td class="p-3">{{ item.memberTypeName || (item.memberType === 'club' ? 'สมาชิกชมรม' : 'สมาชิกทั่วไป') }}</td><td class="p-3"><span class="rounded-full px-2 py-1 text-xs font-black" :class="item.active ? 'bg-green-100 text-green-700' : 'bg-stone-200 text-stone-600'">{{ item.active ? 'ใช้งาน' : 'ปิดใช้งาน' }}</span></td><td class="p-3"><div class="flex justify-end gap-2"><button class="inline-flex h-9 items-center gap-1 rounded-lg border border-stone-200 px-2 font-bold transition hover:border-court-400 hover:text-court-700 dark:border-stone-700 dark:hover:text-court-300" @click="openDetail(item)"><Eye class="h-4 w-4" />ดูข้อมูล</button><button class="grid h-9 w-9 place-items-center rounded-lg border border-stone-200 transition hover:border-court-400 hover:text-court-700 dark:border-stone-700 dark:hover:text-court-300" aria-label="แก้ไข" @click="openEdit(item)"><Pencil class="h-4 w-4" /></button><button class="grid h-9 w-9 place-items-center rounded-lg border border-red-200 text-red-700 transition hover:bg-red-50 dark:hover:bg-red-950/30" aria-label="ลบ" @click="confirmDelete=item"><Trash2 class="h-4 w-4" /></button></div></td></tr></tbody>
-        </table>
-        <p v-if="!state.loading && !state.items.length" class="p-8 text-center text-stone-500"><Users class="mx-auto mb-2 h-8 w-8" />ยังไม่มีสมาชิก</p>
-      </div>
-      <div class="mt-4 grid gap-3 md:hidden">
-        <article v-for="item in state.items" :key="item.id" class="min-w-0 rounded-xl border border-stone-200 bg-paper-50/60 p-3 shadow-sm dark:border-stone-700 dark:bg-stone-800/50" data-i18n-ignore>
-          <div class="flex min-w-0 items-start justify-between gap-3"><div class="flex min-w-0 items-center gap-2"><span class="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-full bg-court-500/10 text-court-700"><img v-if="item.avatarUrl" :src="item.avatarUrl" alt="" class="h-full w-full object-cover" /><UserRound v-else class="h-6 w-6" /></span><div class="min-w-0"><h2 class="truncate text-lg font-black">{{ item.name }}</h2><p class="break-all text-sm text-stone-500">{{ item.phone }} · {{ item.email || '-' }}</p></div></div><span class="shrink-0 rounded-full px-2 py-1 text-xs font-black" :class="item.active ? 'bg-green-100 text-green-700' : 'bg-stone-200 text-stone-600'">{{ item.active ? 'ใช้งาน' : 'ปิดใช้งาน' }}</span></div>
-          <p class="mt-2 text-sm font-bold">{{ item.memberTypeName || (item.memberType === 'club' ? 'สมาชิกชมรม' : 'สมาชิกทั่วไป') }}</p>
-          <div class="mt-3 grid grid-cols-[1fr_auto_auto] gap-2"><button class="inline-flex h-10 items-center justify-center gap-1 rounded-lg border font-bold dark:border-stone-700" @click="openDetail(item)"><Eye class="h-4 w-4" />ดูข้อมูล</button><button class="grid h-10 w-10 place-items-center rounded-lg border dark:border-stone-700" aria-label="แก้ไข" @click="openEdit(item)"><Pencil class="h-4 w-4" /></button><button class="grid h-10 w-10 place-items-center rounded-lg border border-red-200 text-red-700" aria-label="ลบ" @click="confirmDelete=item"><Trash2 class="h-4 w-4" /></button></div>
+      <div class="workspace-summary">
+        <article class="workspace-panel workspace-stat workspace-stat-primary">
+          <div class="workspace-stat-top"><span class="workspace-stat-label">{{ state.search ? 'สมาชิกที่ค้นพบ' : 'สมาชิกทั้งหมด' }}</span><span class="workspace-stat-icon"><Users :size="17" /></span></div>
+          <div><strong class="workspace-stat-value">{{ state.total.toLocaleString('th-TH') }}</strong><small class="workspace-stat-note">คน</small></div>
         </article>
-        <p v-if="!state.loading && !state.items.length" class="p-8 text-center text-stone-500"><Users class="mx-auto mb-2 h-8 w-8" />ยังไม่มีสมาชิก</p>
+        <article class="workspace-panel workspace-stat">
+          <div class="workspace-stat-top"><span class="workspace-stat-label">ประเภทที่เปิดใช้งาน</span><span class="workspace-stat-icon"><UserRound :size="17" /></span></div>
+          <div><strong class="workspace-stat-value">{{ memberTypes.filter(type => type.active).length }}</strong><button class="workspace-type-manage" @click="openTypeManager"><Pencil :size="12" />จัดการประเภท</button></div>
+        </article>
+        <article class="workspace-panel workspace-stat">
+          <div class="workspace-stat-top"><span class="workspace-stat-label">เชื่อม Google</span><span class="workspace-stat-icon"><Link :size="17" /></span></div>
+          <div><strong class="workspace-stat-value">{{ linkedCount }}<span class="text-base font-normal tracking-normal" style="color:var(--ws-muted)"> / {{ state.items.length }}</span></strong><small class="workspace-stat-note">สมาชิกในหน้านี้</small></div>
+          <div class="workspace-progress" aria-hidden="true"><span :style="{width:`${state.items.length ? linkedCount / state.items.length * 100 : 0}%`}"></span></div>
+        </article>
       </div>
-      <div class="mt-4 flex items-center justify-between rounded-lg bg-paper-100 p-2 dark:bg-stone-800"><button class="rounded-lg border border-stone-200 bg-white px-3 py-2 font-bold disabled:opacity-40 dark:border-stone-700 dark:bg-stone-900" :disabled="state.page<=1" @click="load(state.page-1)">ก่อนหน้า</button><span class="text-sm font-black">หน้า {{ state.page }} / {{ totalPages }}</span><button class="rounded-lg border border-stone-200 bg-white px-3 py-2 font-bold disabled:opacity-40 dark:border-stone-700 dark:bg-stone-900" :disabled="state.page>=totalPages" @click="load(state.page+1)">ถัดไป</button></div>
-    </section>
+      <div class="workspace-directory-layout">
+        <section class="workspace-panel">
+          <div class="workspace-directory-tools">
+            <div><h2 class="workspace-panel-title">รายชื่อสมาชิก</h2><p class="workspace-panel-caption">{{ state.total }} คน · หน้า {{ state.page }} / {{ totalPages }}</p></div>
+            <div class="workspace-directory-actions">
+              <button class="workspace-button" :disabled="state.loading" aria-label="รีเฟรช" @click="load()"><RefreshCw :size="15" :class="state.loading ? 'animate-spin' : ''" /></button>
+              <button class="workspace-button" :disabled="exportLoading" @click="openReportModal"><Download :size="15" />{{ exportLoading ? 'กำลังโหลด...' : 'รายงาน Excel' }}</button>
+              <button class="workspace-button" @click="openManager"><Users :size="15" />จัดการสมาชิก</button>
+            </div>
+            <label class="workspace-search workspace-directory-search"><Search :size="15" /><input v-model="state.search" type="search" autocomplete="off" aria-label="ค้นหาสมาชิก" class="workspace-input" placeholder="ค้นหาชื่อ เบอร์โทร หรืออีเมล" /></label>
+          </div>
+          <p v-if="state.error" role="alert" class="mx-3 mb-3 rounded-md bg-red-50 p-3 text-red-700 dark:bg-red-950/40 dark:text-red-200">{{ state.error }}</p>
+          <div class="workspace-table-wrap">
+            <table class="workspace-table" style="min-width:630px">
+              <thead><tr><th>ชื่อสมาชิก</th><th>เบอร์โทร</th><th>ประเภท</th><th>สถานะ</th><th class="text-right">จัดการ</th></tr></thead>
+              <tbody>
+                <tr v-for="item in state.items" :key="item.id">
+                  <td><div class="workspace-person"><span class="workspace-person-avatar"><img v-if="item.avatarUrl" :src="item.avatarUrl" alt="" /><span v-else>{{ memberInitial(item) }}</span></span><div class="min-w-0"><span class="workspace-person-name">{{ item.name }}</span><span class="workspace-person-email" :title="item.email || ''">{{ item.email || '—' }}</span></div></div></td>
+                  <td class="whitespace-nowrap tabular-nums">{{ item.phone }}</td>
+                  <td>{{ memberTypeName(item) }}</td>
+                  <td><span class="workspace-status" :class="{'workspace-status-active':item.active}">{{ item.active ? 'ใช้งาน' : 'ปิดใช้งาน' }}</span></td>
+                  <td><div class="workspace-row-actions"><button class="workspace-row-view" @click="openDetail(item)"><Eye :size="15" />ดูข้อมูล</button><button class="workspace-row-action" aria-label="แก้ไข" @click="openEdit(item)"><Pencil :size="15" /></button><button class="workspace-row-action workspace-row-action-danger" aria-label="ลบ" @click="confirmDelete=item"><Trash2 :size="15" /></button></div></td>
+                </tr>
+              </tbody>
+            </table>
+            <p v-if="!state.loading && !state.items.length" class="workspace-empty"><Users :size="24" />ยังไม่มีสมาชิก</p>
+          </div>
+          <div class="workspace-mobile-list">
+            <article v-for="item in state.items" :key="item.id" class="workspace-mobile-member" data-i18n-ignore>
+              <div class="workspace-person"><span class="workspace-person-avatar"><img v-if="item.avatarUrl" :src="item.avatarUrl" alt="" /><span v-else>{{ memberInitial(item) }}</span></span><div class="min-w-0"><span class="workspace-person-name">{{ item.name }}</span><span class="workspace-person-email">{{ item.phone }} · {{ memberTypeName(item) }}</span><span v-if="item.email" class="workspace-person-email">{{ item.email }}</span></div></div>
+              <span class="workspace-status" :class="{'workspace-status-active':item.active}">{{ item.active ? 'ใช้งาน' : 'ปิดใช้งาน' }}</span>
+              <div class="workspace-row-actions"><button class="workspace-row-view" @click="openDetail(item)"><Eye :size="15" />ดูข้อมูล</button><button class="workspace-row-action" aria-label="แก้ไข" @click="openEdit(item)"><Pencil :size="15" /></button><button class="workspace-row-action workspace-row-action-danger" aria-label="ลบ" @click="confirmDelete=item"><Trash2 :size="15" /></button></div>
+            </article>
+            <p v-if="!state.loading && !state.items.length" class="workspace-empty"><Users :size="24" />ยังไม่มีสมาชิก</p>
+          </div>
+          <div class="workspace-pagination"><button class="workspace-button" :disabled="state.page<=1" @click="load(state.page-1)">ก่อนหน้า</button><span>หน้า {{ state.page }} / {{ totalPages }}</span><button class="workspace-button" :disabled="state.page>=totalPages" @click="load(state.page+1)">ถัดไป</button></div>
+        </section>
+        <aside class="workspace-rail">
+          <section class="workspace-panel workspace-rail-panel">
+            <h2 class="workspace-panel-title">สถานะสมาชิก</h2><p class="workspace-panel-caption">สมาชิกในหน้านี้</p>
+            <div class="workspace-ring" :style="{'--ws-percent':`${activePercent}%`}" role="img" :aria-label="`ใช้งาน ${activePercent}%`"><div class="workspace-ring-inner"><strong>{{ activePercent }}%</strong><small>ใช้งาน</small></div></div>
+            <div class="workspace-legend"><span class="workspace-legend-label"><i></i>ใช้งาน</span><b>{{ activeCount }}</b></div>
+            <div class="workspace-legend"><span class="workspace-legend-label"><i class="workspace-legend-inactive"></i>ปิดใช้งาน</span><b>{{ state.items.length-activeCount }}</b></div>
+          </section>
+          <section class="workspace-panel workspace-rail-panel">
+            <h2 class="workspace-panel-title">ประเภทสมาชิก</h2><p class="workspace-panel-caption">สมาชิกในหน้านี้</p>
+            <div v-for="type in typeDistribution" :key="type.name" class="workspace-type-row"><div class="workspace-legend"><span>{{ type.name }}</span><b>{{ type.count }}</b></div><div class="workspace-progress" aria-hidden="true"><span :style="{width:`${type.percent}%`}"></span></div></div>
+            <p v-if="!typeDistribution.length" class="workspace-empty !p-3">ยังไม่มีสมาชิก</p>
+          </section>
+        </aside>
+      </div>
+    </div>
     <div v-if="manager.open" class="fixed inset-0 z-50 grid place-items-end bg-black/50 p-3 sm:place-items-center" role="dialog" aria-modal="true" aria-label="จัดการประเภทสมาชิก" @click.self="closeManager">
       <section class="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-white dark:bg-stone-900">
         <header class="flex items-start justify-between gap-3 border-b p-4 dark:border-stone-700">
@@ -284,15 +334,28 @@ onUnmounted(() => { clearTimeout(searchTimer); clearTimeout(managerSearchTimer) 
       </section>
     </div>
     <div v-if="detail" class="fixed inset-0 z-50 grid place-items-end bg-black/50 p-3 sm:place-items-center" role="dialog" aria-modal="true" aria-labelledby="member-detail-title" @click.self="detail=null" @keydown.esc="detail=null">
-      <div class="max-h-[90vh] w-full max-w-4xl overflow-auto rounded-xl bg-white p-4 dark:bg-stone-900" tabindex="-1">
-        <div class="flex items-start justify-between gap-3"><div><p class="text-sm font-black text-court-700">ข้อมูลสมาชิก</p><h2 id="member-detail-title" class="text-2xl font-black" data-i18n-ignore>{{ detail.member.name }}</h2></div><button aria-label="ปิด" @click="detail=null"><X class="h-5 w-5" /></button></div>
-        <div class="mt-4 grid gap-3 rounded-lg bg-paper-100 p-4 dark:bg-stone-800 sm:grid-cols-2 lg:grid-cols-4"><div><small class="font-bold text-stone-500">เบอร์โทร</small><p class="font-black">{{ detail.member.phone }}</p></div><div><small class="font-bold text-stone-500">อีเมล</small><p class="break-all font-black">{{ detail.member.email || '-' }}</p></div><div><small class="font-bold text-stone-500">ประเภท</small><p class="font-black">{{ detail.member.memberTypeName || (detail.member.memberType==='club'?'สมาชิกชมรม':'สมาชิกทั่วไป') }}</p></div><div><small class="font-bold text-stone-500">สถานะ</small><p class="font-black">{{ detail.member.active?'ใช้งาน':'ปิดใช้งาน' }} · {{ detail.member.linked?'เชื่อม Google แล้ว':'ยังไม่เชื่อม Google' }}</p></div></div>
-        <div class="mt-4 grid gap-4 lg:grid-cols-2">
+      <div class="workspace-detail-shell" tabindex="-1">
+        <div class="flex items-center justify-between gap-3"><div><h2 id="member-detail-title" class="workspace-page-title">ข้อมูลสมาชิก</h2><p class="workspace-panel-caption">ประวัติและรายละเอียดการใช้งาน</p></div><button class="workspace-icon" aria-label="ปิด" @click="detail=null"><X :size="18" /></button></div>
+        <div class="workspace-detail-grid">
+          <section class="workspace-panel workspace-detail-profile">
+            <span class="workspace-person-avatar"><img v-if="detail.member.avatarUrl" :src="detail.member.avatarUrl" alt="" /><span v-else>{{ memberInitial(detail.member) }}</span></span>
+            <h3 class="workspace-panel-title" data-i18n-ignore>{{ detail.member.name }}</h3>
+            <p class="workspace-panel-caption mt-1">{{ memberTypeName(detail.member) }}</p>
+            <span class="workspace-status mt-2" :class="{'workspace-status-active':detail.member.active}">{{ detail.member.active?'ใช้งาน':'ปิดใช้งาน' }}</span>
+            <div class="workspace-detail-profile-info"><div><small>เบอร์โทร</small><p>{{ detail.member.phone }}</p></div><div><small>อีเมล</small><p>{{ detail.member.email || '—' }}</p></div><div><small>ประเภท</small><p>{{ memberTypeName(detail.member) }}</p></div><div><small>Google</small><p>{{ detail.member.linked?'เชื่อมแล้ว':'ยังไม่เชื่อม' }}</p></div></div>
+            <button class="workspace-button workspace-button-primary mt-4 w-full" @click="editFromDetail"><Pencil :size="14" />แก้ไขข้อมูล</button>
+          </section>
+          <div class="workspace-detail-history">
+          <div class="workspace-detail-metrics">
+            <div class="workspace-panel"><span class="workspace-panel-caption">การจองสนาม</span><strong>{{ detail.pagination?.bookings?.total ?? detail.bookings.length }}</strong></div>
+            <div class="workspace-panel"><span class="workspace-panel-caption">การชำระเงิน</span><strong>{{ detail.pagination?.payments?.total ?? detail.payments.length }}</strong></div>
+            <div class="workspace-panel"><span class="workspace-panel-caption">การแข่งขัน</span><strong>{{ detail.pagination?.matches?.total ?? detail.matches.length }}</strong></div>
+          </div>
           <section class="rounded-lg border p-3"><h3 class="flex items-center gap-2 font-black"><CalendarDays class="h-4 w-4" />ประวัติจองสนาม</h3><div class="mt-2 grid gap-2"><article v-for="booking in detail.bookings" :key="booking.id" class="rounded-lg bg-paper-100 p-3 dark:bg-stone-800"><div class="flex justify-between gap-2"><b>{{ booking.courtName }}</b><b class="text-court-700">{{ statusText(booking.status) }}</b></div><p class="text-sm text-stone-500">{{ new Date(booking.startAt).toLocaleString('th-TH') }} · ฿{{ booking.totalPriceThb }}</p></article><p v-if="!detail.bookings.length" class="text-sm text-stone-500">ยังไม่มีประวัติการจอง</p></div><div v-if="detail.pagination?.bookings?.total > detailPages.pageSize" class="mt-3 flex items-center justify-between gap-2 text-xs font-bold"><button class="rounded border px-2 py-1 disabled:opacity-40" :disabled="detailPages.bookings<=1" @click="loadDetailPage('bookings',detailPages.bookings-1)">ก่อนหน้า</button><span>{{ detailPages.bookings }} / {{ detailTotalPages('bookings') }}</span><button class="rounded border px-2 py-1 disabled:opacity-40" :disabled="detailPages.bookings>=detailTotalPages('bookings')" @click="loadDetailPage('bookings',detailPages.bookings+1)">ถัดไป</button></div></section>
           <section class="rounded-lg border p-3"><h3 class="flex items-center gap-2 font-black"><CreditCard class="h-4 w-4" />ประวัติการชำระเงิน</h3><div class="mt-2 grid gap-2"><article v-for="payment in detail.payments" :key="`${payment.kind}-${payment.id}-${payment.createdAt}`" class="rounded-lg bg-paper-100 p-3 dark:bg-stone-800"><div class="flex justify-between gap-3"><b class="min-w-0 truncate">{{ payment.kind==='booking'?'ค่าจองสนาม':payment.kind.startsWith('pos')?`สินค้า POS · ${payment.id}`:`ค่าแข่งขัน · ${payment.sessionName || '-'}` }}</b><b class="shrink-0">฿{{ Number(payment.amountThb || 0).toLocaleString('th-TH',{minimumFractionDigits:2}) }}</b></div><div class="mt-2 flex flex-wrap items-center gap-2"><span class="rounded-md px-2 py-1 text-xs font-black" :class="paymentStatusClass(payment)">{{ paymentStatusText(payment) }}</span><span class="text-xs font-semibold text-stone-500">{{ payment.createdAt }}</span><button type="button" class="ml-auto rounded-md border px-2 py-1 text-xs font-black dark:border-stone-600" @click="paymentDetail=payment">ดูเพิ่มเติม</button></div></article><p v-if="!detail.payments.length" class="text-sm text-stone-500">ยังไม่มีประวัติการชำระเงิน</p></div><div v-if="detail.pagination?.payments?.total > detailPages.pageSize" class="mt-3 flex items-center justify-between gap-2 text-xs font-bold"><button class="rounded border px-2 py-1 disabled:opacity-40" :disabled="detailPages.payments<=1" @click="loadDetailPage('payments',detailPages.payments-1)">ก่อนหน้า</button><span>{{ detailPages.payments }} / {{ detailTotalPages('payments') }}</span><button class="rounded border px-2 py-1 disabled:opacity-40" :disabled="detailPages.payments>=detailTotalPages('payments')" @click="loadDetailPage('payments',detailPages.payments+1)">ถัดไป</button></div></section>
           <section class="rounded-lg border p-3 lg:col-span-2"><h3 class="flex items-center gap-2 font-black"><History class="h-4 w-4" />ประวัติการแข่งขัน</h3><div class="mt-2 grid gap-2 sm:grid-cols-2"><article v-for="match in detail.matches" :key="`${match.sessionName}-${match.matchId}`" class="rounded-lg bg-paper-100 p-3 dark:bg-stone-800" data-i18n-ignore><div class="flex justify-between"><b>{{ match.sessionName }} · เกม {{ match.matchId }}</b><b>{{ match.court }}</b></div><p class="text-sm text-stone-500">{{ match.startedAt }} - {{ match.endedAt }} · ลูกแบด {{ match.shuttles || 0 }} ลูก · {{ statusText(match.status) }}</p></article><p v-if="!detail.matches.length" class="text-sm text-stone-500">ยังไม่มีประวัติการแข่งขัน</p></div><div v-if="detail.pagination?.matches?.total > detailPages.pageSize" class="mt-3 flex items-center justify-between gap-2 text-xs font-bold"><button class="rounded border px-2 py-1 disabled:opacity-40" :disabled="detailPages.matches<=1" @click="loadDetailPage('matches',detailPages.matches-1)">ก่อนหน้า</button><span>{{ detailPages.matches }} / {{ detailTotalPages('matches') }}</span><button class="rounded border px-2 py-1 disabled:opacity-40" :disabled="detailPages.matches>=detailTotalPages('matches')" @click="loadDetailPage('matches',detailPages.matches+1)">ถัดไป</button></div></section>
         </div>
-        <div class="mt-4 grid grid-cols-2 gap-2"><button class="h-11 rounded-lg border font-bold" @click="detail=null">ปิด</button><button class="h-11 rounded-lg bg-court-500 font-black text-white" @click="editFromDetail">แก้ไขข้อมูล</button></div>
+        </div><div class="mt-3 flex justify-end"><button class="workspace-button" @click="detail=null">ปิด</button></div>
       </div>
     </div>
 	<div v-if="paymentDetail" class="fixed inset-0 z-[60] grid place-items-end bg-black/55 p-3 sm:place-items-center" role="dialog" aria-modal="true" aria-label="รายละเอียดการชำระเงิน" @click.self="paymentDetail=null">
@@ -353,5 +416,5 @@ onUnmounted(() => { clearTimeout(searchTimer); clearTimeout(managerSearchTimer) 
     <div v-if="modal" class="fixed inset-0 z-50 grid place-items-end bg-black/50 p-3 sm:place-items-center" @click.self="modal=null"><form class="w-full max-w-md rounded-xl bg-white p-4 dark:bg-stone-900" @submit.prevent="save"><div class="flex justify-between"><h2 class="text-xl font-black">{{ modal.id ? 'แก้ไขสมาชิก' : 'ลงทะเบียนสมาชิก' }}</h2><button type="button" @click="modal=null"><X class="h-5 w-5" /></button></div><div class="mt-4 grid gap-3"><div v-if="modal.id" class="flex items-center gap-3 rounded-xl border p-3 dark:border-stone-700"><span class="grid h-20 w-20 shrink-0 place-items-center overflow-hidden rounded-full bg-court-500/10 text-court-700"><img v-if="modal.avatarUrl" :src="modal.avatarUrl" alt="รูปโปรไฟล์" class="h-full w-full object-cover" /><UserRound v-else class="h-8 w-8" /></span><div class="min-w-0 flex-1"><b>รูปโปรไฟล์</b><p class="text-xs text-stone-500">ไม่เกิน 5 MB · บีบเหลือไม่เกิน 720px</p><div class="mt-2 flex gap-2"><label class="inline-flex h-9 cursor-pointer items-center gap-1 rounded-lg bg-court-500 px-3 text-sm font-black text-white" :class="avatarUploading && 'pointer-events-none opacity-60'"><ImagePlus class="h-4 w-4" />เลือกรูป<input class="sr-only" type="file" accept="image/jpeg,image/png,image/webp" data-testid="admin-member-avatar-input" :disabled="avatarUploading" @change="uploadAvatar" /></label><button v-if="modal.avatarUrl" type="button" class="h-9 rounded-lg border border-red-200 px-3 text-sm font-black text-red-700" :disabled="avatarUploading" @click="deleteAvatar">ลบ</button></div></div></div><label class="grid gap-1 text-sm font-bold">ชื่อ<input v-model="modal.name" required :maxlength="modal.id && (memberNameChanged || memberNameLength <= 30) ? 30 : undefined" class="h-11 rounded-lg border bg-transparent px-3" /><span v-if="modal.id" class="flex justify-between text-xs" :class="memberNameTooLong ? 'text-red-600' : 'text-stone-500'"><span>{{ memberNameTooLong ? 'ชื่อสมาชิกต้องไม่เกิน 30 ตัวอักษร' : 'จำกัด 30 ตัวอักษรเมื่อเปลี่ยนชื่อ' }}</span><span>{{ memberNameLength }}/30</span></span></label><label class="grid gap-1 text-sm font-bold">เบอร์โทร<input v-model="modal.phone" required inputmode="tel" class="h-11 rounded-lg border bg-transparent px-3" /></label><label class="grid gap-1 text-sm font-bold">ประเภท<select v-model="modal.memberTypeId" required class="h-11 rounded-lg border bg-transparent px-3"><option v-for="type in memberTypes.filter(type => type.active || type.id === modal.memberTypeId)" :key="type.id" :value="type.id">{{ type.name }}</option></select></label><label v-if="modal.id" class="flex items-center gap-2 font-bold"><input v-model="modal.active" type="checkbox" />เปิดใช้งาน</label><button class="h-11 rounded-lg bg-court-500 font-black text-white disabled:cursor-not-allowed disabled:opacity-50" :disabled="memberNameTooLong">บันทึก</button></div></form></div>
     <div v-if="typeManager.open" class="fixed inset-0 z-[60] grid place-items-end bg-black/50 p-3 sm:place-items-center" @click.self="typeManager.open=false"><section class="max-h-[90dvh] w-full max-w-xl overflow-auto rounded-xl bg-white p-4 dark:bg-stone-900"><div class="flex items-start justify-between gap-3"><div><p class="text-sm font-black text-court-700">ระบบสมาชิก</p><h2 class="text-xl font-black">จัดการประเภทสมาชิก</h2></div><button class="grid h-9 w-9 place-items-center rounded-lg border" @click="typeManager.open=false"><X class="h-5 w-5" /></button></div><form class="mt-4 flex gap-2" @submit.prevent="createMemberType"><input v-model="typeManager.name" required maxlength="80" class="h-11 min-w-0 flex-1 rounded-lg border bg-transparent px-3" placeholder="ชื่อประเภทใหม่" /><button class="h-11 rounded-lg bg-court-500 px-4 font-black text-white disabled:opacity-50" :disabled="typeManager.saving">เพิ่ม</button></form><p v-if="typeManager.error" class="mt-3 rounded-lg bg-red-50 p-3 font-bold text-red-700">{{ typeManager.error }}</p><div class="mt-4 grid gap-2"><article v-for="type in memberTypes" :key="type.id" class="rounded-lg border p-3 dark:border-stone-700"><div class="flex flex-wrap items-center gap-2"><input v-if="typeManager.editingId===type.id" v-model="type.name" class="h-10 min-w-0 flex-1 rounded-lg border bg-transparent px-2" /><b v-else class="min-w-0 flex-1 truncate">{{ type.name }}</b><span v-if="type.system" class="rounded bg-court-500/10 px-2 py-1 text-xs font-black text-court-700">ประเภทหลัก</span><button v-if="typeManager.editingId===type.id" class="rounded-lg border px-3 py-2 font-bold" @click="updateMemberType(type,{name:type.name})">บันทึก</button><button v-else class="rounded-lg border px-3 py-2 font-bold disabled:opacity-40" :disabled="type.inUse && !type.system" @click="typeManager.editingId=type.id">แก้ชื่อ</button><button v-if="!type.system" class="rounded-lg border px-3 py-2 font-bold disabled:opacity-40" :disabled="type.inUse" @click="updateMemberType(type,{active:!type.active})">{{ type.active ? 'ปิดใช้' : 'เปิดใช้' }}</button><button v-if="!type.system" class="rounded-lg border border-red-200 px-3 py-2 font-bold text-red-700 disabled:opacity-40" :disabled="type.inUse" @click="deleteMemberType(type)">ลบ</button></div><p class="mt-1 text-xs font-semibold text-stone-500">{{ type.inUse ? 'มีสมาชิกใช้งานอยู่ จึงล็อกการจัดการ' : type.hasHistory ? 'มีประวัติการใช้งาน ลบแล้วจะซ่อนโดยไม่ทำลายประวัติ' : 'ยังไม่เคยถูกใช้งาน' }}</p></article></div></section></div>
     <div v-if="confirmDelete" class="fixed inset-0 z-50 grid place-items-center bg-black/50 p-3"><div class="w-full max-w-sm rounded-xl bg-white p-4 dark:bg-stone-900"><h2 class="text-xl font-black">ยืนยันการลบ</h2><p class="mt-2">ลบ {{ confirmDelete.name }}? หากมีประวัติ ระบบจะปิดใช้งานแทน</p><div class="mt-4 grid grid-cols-2 gap-2"><button class="h-11 rounded-lg border" @click="confirmDelete=null">ยกเลิก</button><button class="h-11 rounded-lg bg-red-600 font-black text-white" @click="remove">ยืนยัน</button></div></div></div>
-  </section>
+  </AdminWorkspace>
 </template>

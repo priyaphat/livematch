@@ -1,0 +1,184 @@
+@import "../components/workspaceTheme.css";
+
+/* Public booking uses the same LiveMatch palette with a customer-first layout. */
+.public-renew-stage {min-height:100dvh;background:var(--ws-canvas);padding:18px;color:var(--ws-text);}
+#app .public-renew {width:min(100%,1260px);max-width:1260px;min-height:calc(100dvh - 36px);margin:0 auto;padding:16px;display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;gap:14px;background:var(--ws-bg);color:var(--ws-text);border-radius:12px;font-size:13px;line-height:1.5;}
+#app .public-renew button {letter-spacing:normal;}
+#app .public-renew button:not(:disabled):hover {box-shadow:none;}
+#app .public-renew .font-black {font-weight:650;}
+#app .public-renew .font-bold {font-weight:550;}
+#app .public-renew .rounded-xl,#app .public-renew .rounded-2xl {border-radius:9px;}
+#app .public-renew .public-booking-header {background:var(--ws-panel);border:1px solid var(--ws-line);box-shadow:none;border-radius:8px;padding:12px 17px;min-height:65px;gap:10px;}
+.public-brand-logo {width:36px;height:36px;border-radius:6px;object-fit:contain;flex:none;}
+.public-brand-mark {width:31px;height:31px;display:grid;place-content:center;gap:3px;transform:rotate(-38deg);flex:none;}
+.public-brand-mark i {display:block;width:22px;height:3px;border-radius:1px;background:var(--ws-accent);}
+.public-brand-mark i:nth-child(2) {width:15px;background:var(--ws-deep);}
+.public-brand-mark i:nth-child(3) {width:9px;}
+.public-brand-caption {color:var(--ws-muted);font-size:10px;line-height:1.4;font-weight:500;}
+.public-page-title {font-size:20px;color:var(--ws-ink);font-weight:650;line-height:1.35;letter-spacing:-.035em;}
+#app .public-renew .booking-icon-button {width:36px;height:36px;display:grid;place-items:center;border:0;border-radius:6px;color:var(--ws-deep);background:var(--ws-lime);font-weight:550;}
+#app .public-renew .booking-primary-button,#app .public-renew .booking-secondary-button {display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:39px;height:auto;padding:9px 13px;background:var(--ws-panel);color:var(--ws-text);border:1px solid var(--ws-line);border-radius:6px;font-size:13px;font-weight:600;box-shadow:none;line-height:1.35;}
+#app .public-renew .booking-primary-button {background:var(--ws-accent);border-color:var(--ws-accent);color:#fff;}
+#app .public-renew .booking-primary-button:hover {background:var(--ws-deep);color:#fff;}
+.dark #app .public-renew .booking-primary-button {color:#102e26;}
+#app .public-renew .booking-primary-button:disabled {opacity:.5;cursor:not-allowed;}
+#app .public-renew .booking-secondary-button:hover {background:var(--ws-soft);color:var(--ws-deep);}
+.public-court-pattern {position:relative;isolation:isolate;overflow:hidden;}
+.public-court-pattern::before {content:"";position:absolute;right:-5%;bottom:-25%;width:60%;height:140%;border:1px solid var(--ws-deep);transform:rotate(-28deg);opacity:.16;z-index:-1;background:repeating-linear-gradient(90deg,transparent 0 25%,var(--ws-deep) 25% calc(25% + 1px),transparent calc(25% + 1px) 50%);pointer-events:none;}
+.public-court-pattern::after {content:"";position:absolute;right:4%;bottom:7%;width:40%;height:76%;border:1px solid var(--ws-deep);transform:rotate(-28deg);opacity:.16;z-index:-1;pointer-events:none;}
+#app .public-renew .public-auth-panel {display:grid;grid-template-columns:minmax(240px,.7fr) minmax(0,1.6fr);align-items:start;justify-content:stretch;gap:14px;min-height:0;padding:0;border:0;box-shadow:none;background:transparent;text-align:left;overflow:visible;}
+.public-auth-intro {display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;min-height:320px;padding:24px 21px;border-radius:9px;background:var(--ws-lime);color:var(--ws-deep);}
+.public-auth-icon {width:44px;height:44px;border-radius:7px;background:color-mix(in srgb,var(--ws-panel) 70%,transparent);color:var(--ws-deep);display:grid;place-items:center;}
+#app .public-renew .public-auth-intro h2 {color:var(--ws-ink);font-size:24px;line-height:1.3;font-weight:650;letter-spacing:-.04em;}
+.public-auth-intro p {max-width:100%;font-size:12px;color:var(--ws-deep);}
+#app .public-renew .public-auth-intro .text-stone-500,#app .public-renew .public-auth-intro .text-stone-400 {color:var(--ws-deep);}
+.public-auth-intro .booking-primary-button {width:100%;margin-top:18px;}
+.public-auth-intro > p:last-child {line-height:1.4;font-size:10px;}
+.public-guest-preview {background:var(--ws-panel);border:1px solid var(--ws-line);border-radius:9px;padding:16px;min-width:0;max-width:100%;text-align:left;}
+.public-guest-preview > div:first-child h3 {font-size:17px;color:var(--ws-ink);font-weight:650;}
+.public-availability-caption {font-size:12px;color:var(--ws-deep);font-weight:550;margin-top:5px;}
+.public-guest-preview .public-schedule-card {border-radius:6px;margin-top:13px;}
+.public-renew .public-guest-preview .booking-date-arrow {width:34px;height:34px;border-radius:5px;}
+.public-renew .public-guest-preview .booking-today-button {padding:6px 7px;border:1px solid var(--ws-line);border-radius:5px;min-height:34px;align-items:center;justify-content:center;font-weight:550;font-size:12px;}
+#app .public-renew .public-register-panel {margin:10px auto 30px;width:min(100%,440px);padding:22px;background:var(--ws-panel);border:1px solid var(--ws-line);border-radius:9px;box-shadow:none;}
+.public-register-panel > div:first-child {position:relative;padding:14px;border-radius:6px;background:var(--ws-lime);}
+#app .public-renew .public-register-panel h2 {font-size:22px;color:var(--ws-ink);}
+#app .public-renew .public-register-panel .booking-field {color:var(--ws-muted);font-size:12px;font-weight:550;gap:5px;}
+#app .public-renew .public-register-panel input {border:1px solid var(--ws-line);border-radius:6px;color:var(--ws-text);background:var(--ws-panel);font-size:14px;min-height:42px;padding:8px 10px;}
+.public-member-layout {display:grid;grid-template-columns:minmax(0,1fr) 268px;gap:14px;align-items:start;min-width:0;}
+.public-member-main {display:grid;gap:10px;min-width:0;}
+.public-booking-aside {display:grid;gap:12px;min-width:0;position:sticky;top:14px;}
+.public-availability-card {background:var(--ws-lime);border-radius:8px;padding:17px;color:var(--ws-deep);}
+.public-availability-header {display:flex;align-items:center;gap:7px;color:var(--ws-deep);font-size:12px;font-weight:600;}
+.public-availability-number {font-size:36px;font-weight:650;letter-spacing:-.06em;line-height:1.15;margin:12px 0 5px;position:relative;}
+.public-availability-number small {font-size:13px;letter-spacing:normal;font-weight:500;}
+.public-availability-card > p {font-size:12px;}
+.public-availability-meter {height:6px;border-radius:2px;background:color-mix(in srgb,var(--ws-panel) 65%,transparent);overflow:hidden;margin-top:13px;}
+.public-availability-meter span {display:block;height:100%;background:var(--ws-accent);}
+#app .public-renew .public-date-bar {min-width:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;border:1px solid var(--ws-line);background:var(--ws-panel);border-radius:8px;padding:13px 15px;gap:9px;box-shadow:none;}
+#app .public-renew .public-date-bar #public-booking-date-title {font-size:17px;font-weight:650;color:var(--ws-ink);letter-spacing:-.02em;}
+#app .public-renew .public-date-bar > div:first-child > p {font-size:11px;letter-spacing:normal;font-weight:550;}
+#app .public-renew .booking-date-control {display:flex;height:36px;border:1px solid var(--ws-line);border-radius:6px;background:var(--ws-panel);overflow:hidden;}
+#app .public-renew .booking-date-arrow {display:grid;place-items:center;width:34px;height:100%;min-height:34px;color:var(--ws-deep);background:var(--ws-panel);font-size:17px;font-weight:500;border:0;}
+#app .public-renew .booking-date-arrow:hover {background:var(--ws-soft);}
+#app .public-renew .booking-date-label {min-width:0;gap:4px;padding:0 8px;border-color:var(--ws-line);flex:1;}
+#app .public-renew .booking-date-label input {min-width:0;width:100%;font-size:12px;color:var(--ws-text);background:transparent;border-radius:0;padding:0;}
+#app .public-renew .booking-today-button {min-height:35px;border-radius:6px;border:1px solid var(--ws-line);color:var(--ws-deep);background:var(--ws-panel);padding:6px 10px;font-size:11px;font-weight:550;display:inline-flex;align-items:center;}
+:root.dark #app .public-renew .booking-date-arrow,
+:root.dark #app .public-renew .booking-today-button,
+:root.dark #app .public-renew .booking-secondary-button {background-color:var(--ws-panel);color:var(--ws-deep);}
+:root.dark #app .public-renew .booking-icon-button {background-color:var(--ws-lime);color:var(--ws-deep);}
+:root.dark #app .public-renew .booking-date-label input {color:var(--ws-ink);background-color:transparent;color-scheme:dark;}
+#app .public-renew .public-schedule-card {min-width:0;max-width:100%;border-radius:8px;background:var(--ws-panel);border:1px solid var(--ws-line);box-shadow:none;overflow:hidden;}
+.public-schedule-heading {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 14px;border-bottom:1px solid var(--ws-line);}
+.public-schedule-heading h3 {font-size:15px;color:var(--ws-ink);font-weight:650;}
+.public-schedule-heading p {font-size:11px;color:var(--ws-muted);margin-top:3px;}
+.public-status-label {display:flex;align-items:center;gap:5px;border-radius:4px;padding:5px 7px;background:var(--ws-lime);color:var(--ws-deep);font-size:10px;white-space:nowrap;}
+.public-status-label i {width:6px;height:6px;border-radius:50%;background:var(--ws-accent);}
+#app .public-renew .public-schedule-scroll {padding:7px;overflow-x:auto;min-width:0;max-width:100%;scrollbar-gutter:auto;}
+#app .public-renew .public-timeline-table {border-collapse:separate;border-spacing:3px;width:max-content;min-width:100%;table-layout:auto;font-size:12px;}
+#app .public-renew .public-timeline-table thead,#app .public-renew .booking-table-head {background:transparent;color:var(--ws-text);}
+#app .public-renew .booking-table-head th {background:var(--ws-soft);border-radius:4px;font-size:11px;font-weight:600;padding:9px 5px;min-width:81px;text-align:center;}
+#app .public-renew .public-court-sticky {width:108px;min-width:108px;max-width:132px;position:sticky;left:0;background:var(--ws-panel);color:var(--ws-ink);padding:8px;text-align:left;font-size:12px;font-weight:600;border:0;}
+#app .public-renew .booking-table-head .public-court-sticky {background:var(--ws-soft);}
+#app .public-renew .public-court-row-heading small {color:var(--ws-muted);font-size:10px;font-weight:400;}
+#app .public-renew .public-timeline-table tbody tr {background:none;}
+#app .public-renew .public-slot-cell {min-width:84px;width:84px;padding:0;}
+#app .public-renew .public-time-heading {width:84px;min-width:84px;padding:7px 5px;}
+#app .public-renew .public-slot {display:flex;align-items:center;justify-content:center;min-height:50px;width:100%;padding:6px 5px;border:1px solid transparent;border-radius:5px;font-size:11px;line-height:1.35;font-weight:550;overflow-wrap:anywhere;transform:none;box-shadow:none;white-space:normal;}
+#app .public-renew .public-slot--free {color:var(--ws-deep);background:var(--ws-soft);border-color:var(--ws-line);}
+#app .public-renew .public-slot--busy {background:#dceee4;color:#205c50;border-color:#dceee4;}
+#app .public-renew .public-slot--pending {background:#f0e5cc;color:#795c24;border-color:#f0e5cc;}
+#app .public-renew .public-slot--hold {background:#e4ecd4;color:#526b35;border-color:#e4ecd4;}
+#app .public-renew .public-slot--closed {background:repeating-linear-gradient(135deg,#e5e6e2 0 5px,#eef0eb 5px 10px);color:#656963;border-color:#e3e6de;}
+#app .public-renew .public-slot--selected {background:var(--ws-accent);border-color:var(--ws-accent);color:white;}
+#app .public-renew .public-slot:not(:disabled):hover {border-color:var(--ws-accent);}
+#app .public-renew .public-slot:disabled {cursor:default;}
+.dark #app .public-renew .public-slot--busy {background:#315b4b;color:#c1edda;border-color:#315b4b;}
+.dark #app .public-renew .public-slot--pending {background:#504936;color:#f0d68f;border-color:#504936;}
+.dark #app .public-renew .public-slot--hold {background:#405039;color:#d3e8a6;border-color:#405039;}
+.dark #app .public-renew .public-slot--closed {background:repeating-linear-gradient(135deg,#333d38 0 5px,#3c4841 5px 10px);color:#c2cec4;border-color:#3b4940;}
+.dark #app .public-renew .public-slot--selected {color:#102e26;}
+#app .public-renew .public-booking-legend {display:flex;flex-wrap:wrap;gap:8px 11px;padding:11px 12px;font-size:10px;font-weight:500;color:var(--ws-muted);border-color:var(--ws-line);}
+#app .public-renew .legend-dot {width:10px;height:10px;border-radius:3px;}
+#app .public-renew .legend-dot--free {background:var(--ws-soft);border-color:var(--ws-line);}
+#app .public-renew .legend-dot--selected {background:var(--ws-accent);border-color:var(--ws-accent);}
+#app .public-renew .legend-dot--hold {background:#e4ecd4;border-color:#b0bf91;}
+#app .public-renew .legend-dot--pending {background:#f0e5cc;border-color:#d7bf87;}
+#app .public-renew .legend-dot--busy {background:#dceee4;border-color:#9bc9b3;}
+#app .public-renew .legend-dot--closed {background:repeating-linear-gradient(135deg,#e5e6e2 0 3px,#eef0eb 3px 6px);border-color:#b8bcb5;}
+.dark #app .public-renew .legend-dot--hold {background:#405039;border-color:#738b60;}
+.dark #app .public-renew .legend-dot--pending {background:#504936;border-color:#967e48;}
+.dark #app .public-renew .legend-dot--busy {background:#315b4b;border-color:#628c79;}
+.dark #app .public-renew .legend-dot--closed {background:repeating-linear-gradient(135deg,#333d38 0 3px,#3c4841 3px 6px);border-color:#68746c;}
+#app .public-renew .public-booking-summary {position:relative;inset:auto;width:100%;margin:0;display:grid;grid-template-columns:1fr;gap:11px;border:1px solid var(--ws-line);background:var(--ws-panel);border-radius:8px;padding:16px;box-shadow:none;backdrop-filter:none;}
+.public-renew .public-summary-copy > p:first-child {font-size:13px!important;letter-spacing:normal;font-weight:650;line-height:1.4;color:var(--ws-ink);padding-right:25px;}
+.public-renew .public-selection-list {display:grid;gap:5px;overflow:visible;max-width:100%;}
+.public-renew .public-selection-list span {display:block;border-radius:5px;border:0;background:var(--ws-soft);color:var(--ws-text);font-size:11px;font-weight:500;padding:7px 8px;white-space:normal;}
+.public-renew .public-summary-total {display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:11px;border-top:1px solid var(--ws-line);text-align:left;}
+.public-renew .public-summary-total p:last-child {color:var(--ws-deep);font-size:26px;font-weight:650;letter-spacing:-.04em;}
+.public-renew .public-booking-summary > button.booking-primary-button {width:100%;min-height:42px;}
+#app .public-renew [data-testid="active-booking-queues"] {background:var(--ws-panel);border:1px solid var(--ws-line);border-radius:8px;padding:14px;}
+#app .public-renew [data-testid="active-booking-queues"] article {border:1px solid var(--ws-line);border-radius:6px;background:var(--ws-soft);padding:12px;}
+#app .public-renew .public-payment-sheet {width:min(100%,410px);background:var(--ws-panel);border:1px solid var(--ws-line);border-radius:9px;box-shadow:none;padding:21px;text-align:center;}
+#app .public-renew .public-payment-sheet > svg {margin:auto;color:var(--ws-deep);}
+#app .public-renew .public-payment-sheet h2 {color:var(--ws-ink);font-weight:650;font-size:24px;}
+#app .public-renew .public-payment-sheet img[alt="QR PromptPay"] {width:min(65vw,240px);height:auto;border-radius:6px;background:#fff;border-color:var(--ws-line);}
+#app .public-renew .public-payment-sheet label.booking-primary-button {width:100%;min-height:44px;}
+#app .public-renew .booking-toast {border-radius:8px;box-shadow:0 6px 18px #172d241a;font-weight:550;}
+#app .public-renew .booking-toast--success {background:var(--ws-panel);border-color:var(--ws-chart);color:var(--ws-deep);}
+@media(max-width:950px) {
+  #app .public-renew .public-auth-panel {grid-template-columns:1fr;}
+  .public-auth-intro {min-height:0;padding:18px;}
+  .public-auth-intro .booking-primary-button {width:auto;}
+  .public-member-layout {grid-template-columns:minmax(0,1fr) 220px;gap:10px;}
+}
+@media(max-width:720px) {
+  .public-renew-stage {padding:0;}
+  #app .public-renew {margin:0;padding:10px;gap:10px;border-radius:0;min-height:100dvh;}
+  #app .public-renew.public-has-selection {padding-bottom:calc(120px + env(safe-area-inset-bottom));}
+  #app .public-renew .public-booking-header {padding:10px;min-height:55px;}
+  .public-page-title {font-size:17px;}
+  .public-brand-mark,.public-brand-logo {width:29px;height:29px;}
+  #app .public-renew .public-booking-header .public-brand-logo {width:34px;height:34px;}
+  #app .public-renew .public-profile-button {width:36px;padding:6px;}
+  .public-member-layout {display:flex;flex-direction:column;gap:10px;}
+  .public-member-main,.public-booking-aside {width:100%;}
+  .public-booking-aside {position:static;order:-1;}
+  .public-availability-card {padding:13px;display:grid;grid-template-columns:1fr auto;align-items:center;gap:5px 12px;}
+  .public-availability-number {font-size:31px;margin:0;grid-column:2;grid-row:1/3;}
+  .public-availability-card > p {font-size:11px;}
+  .public-availability-meter {grid-column:1/-1;margin:4px 0 0;}
+  #app .public-renew .public-date-bar {display:grid;grid-template-columns:minmax(0,1fr) auto;padding:11px;}
+  #app .public-renew .public-date-bar > div:first-child {grid-column:1/-1;}
+  .public-schedule-heading {padding:11px;}
+  #app .public-renew .public-schedule-scroll {overflow-x:visible;padding:0 10px;}
+  #app .public-renew .public-timeline-table {width:100%;min-width:0;display:block;}
+  #app .public-renew .public-timeline-table thead {display:none;}
+  #app .public-renew .public-timeline-table tbody {display:grid;gap:0;}
+  #app .public-renew .public-timeline-table tbody tr {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;padding:12px 0;border-bottom:1px solid var(--ws-line);}
+  #app .public-renew .public-timeline-table tbody tr:last-child {border-bottom:0;}
+  #app .public-renew .public-court-row-heading {display:flex;align-items:baseline;justify-content:space-between;grid-column:1/-1;width:100%;max-width:100%;min-width:0;position:static;padding:0 0 4px;background:transparent;font-size:13px;gap:6px;}
+  :root.dark #app .public-renew .public-court-row-heading {background:transparent;color:var(--ws-ink);}
+  #app .public-renew .public-court-row-heading small {font-size:11px;flex:none;}
+  #app .public-renew .public-slot-cell {display:grid;width:auto;min-width:0;gap:3px;}
+  .public-slot-cell::before {content:attr(data-time);text-align:center;font-size:11px;color:var(--ws-muted);font-weight:500;font-variant-numeric:tabular-nums;}
+  #app .public-renew .public-slot {min-height:44px;padding:6px 4px;font-size:11px;}
+  .public-auth-intro {padding:16px;}
+  #app .public-renew .public-auth-intro h2 {font-size:21px;}
+  .public-auth-intro .booking-primary-button {width:100%;}
+  .public-guest-preview {padding:12px;}
+  #app .public-renew .public-booking-summary {position:fixed;right:8px;left:8px;bottom:max(8px,env(safe-area-inset-bottom));width:auto;grid-template-columns:1fr auto;gap:8px;padding:11px 13px 12px;z-index:40;box-shadow:0 5px 25px #142a2425;}
+  .public-renew .public-summary-copy > p:first-child {padding-right:0;font-size:12px!important;}
+  .public-renew .public-summary-total {border:0;padding:0 19px 0 0;display:block;text-align:right;}
+  .public-renew .public-summary-total p:last-child {font-size:22px;}
+  .public-renew .public-booking-summary .public-selection-list {display:none;}
+  .public-renew .public-summary-copy > p:last-child {display:block!important;font-size:11px;}
+  .public-renew .public-booking-summary > button.booking-primary-button {grid-column:1/-1;min-height:44px;}
+  #app .public-renew .public-payment-sheet {width:calc(100% + 24px);max-height:90dvh;margin:-12px;border-radius:12px 12px 0 0;padding:20px 16px calc(18px + env(safe-area-inset-bottom));}
+}
+@media(max-width:355px) {
+  #app .public-renew .public-timeline-table tbody tr {grid-template-columns:repeat(2,minmax(0,1fr));}
+  .public-page-title {font-size:15px;}
+  .public-booking-header .public-brand-caption {font-size:9px;}
+}

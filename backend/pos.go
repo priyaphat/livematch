@@ -3950,7 +3950,8 @@ func (a *app) createPOSSale(w http.ResponseWriter, r *http.Request, user adminUs
 		_, err = tx.ExecContext(r.Context(), `insert into pos_sales (id,admin_id,billing_account_id,buyer_name,status,total_thb,cost_thb,cost_satang,payment_id,note,created_by,created_by_type,created_by_name,request_id,subtotal_satang,discount_type,discount_rate_bps,discount_satang,net_before_vat_satang,vat_rate_bps,vat_satang,prices_include_tax,total_satang,stock_location,split_mode,split_count) values ($1,$2,nullif($3,''),$4,$5,$6,$7,$8,nullif($9,''),$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)`, saleID, user.ID, accountID, buyerName, status, roundedBaht(totalSatang), roundedBaht(costSatang), costSatang, paymentID, strings.TrimSpace(b.Note), posActorID(user), posActorType(user), posActorName(user), b.RequestID, subtotalSatang, b.DiscountType, b.DiscountRateBPS, discountSatang, netBeforeVATSatang, vatRateBPS, vatSatang, settings.PricesIncludeTax, totalSatang, saleStockLocation, splitMode, splitCount)
 	}
 	if err == nil && paymentID != "" {
-		snapshot, _ := json.Marshal(map[string]any{"saleId": saleID, "buyerName": buyerName, "subtotalSatang": subtotalSatang, "discountSatang": discountSatang, "vatSatang": vatSatang, "totalSatang": totalSatang, "pricesIncludeTax": settings.PricesIncludeTax, "items": items})
+		shuttleProducts, _ := a.memberSalesShuttleProducts(r.Context(), user.ID)
+		snapshot, _ := json.Marshal(map[string]any{"saleId": saleID, "buyerName": buyerName, "subtotalSatang": subtotalSatang, "discountSatang": discountSatang, "vatSatang": vatSatang, "totalSatang": totalSatang, "pricesIncludeTax": settings.PricesIncludeTax, "items": items, "shuttleProductIds": shuttleProducts})
 		_, err = tx.ExecContext(r.Context(), `insert into billing_payment_allocations (payment_id,source_type,source_id,amount_thb,amount_satang,label,snapshot) values ($1,'pos',$2,$3,$4,$5,$6)`, paymentID, saleID, roundedBaht(totalSatang), totalSatang, "สินค้า · "+saleID, snapshot)
 	}
 	if err != nil {
@@ -4338,15 +4339,16 @@ func (a *app) billingAccountIdentity(ctx context.Context, adminID, accountID str
 
 func (a *app) posSaleBillingSnapshot(ctx context.Context, adminID, saleID string) json.RawMessage {
 	var sale struct {
-		ID               string `json:"saleId"`
-		BuyerName        string `json:"buyerName"`
-		SubtotalSatang   int64  `json:"subtotalSatang"`
-		DiscountSatang   int64  `json:"discountSatang"`
-		VATSatang        int64  `json:"vatSatang"`
-		TotalSatang      int64  `json:"totalSatang"`
-		PricesIncludeTax bool   `json:"pricesIncludeTax"`
-		CreatedAt        string `json:"createdAt"`
-		Items            []any  `json:"items"`
+		ID                string          `json:"saleId"`
+		BuyerName         string          `json:"buyerName"`
+		SubtotalSatang    int64           `json:"subtotalSatang"`
+		DiscountSatang    int64           `json:"discountSatang"`
+		VATSatang         int64           `json:"vatSatang"`
+		TotalSatang       int64           `json:"totalSatang"`
+		PricesIncludeTax  bool            `json:"pricesIncludeTax"`
+		CreatedAt         string          `json:"createdAt"`
+		Items             []any           `json:"items"`
+		ShuttleProductIDs map[string]bool `json:"shuttleProductIds"`
 	}
 	sale.Items = []any{}
 	if a.db.QueryRowContext(ctx, `select id,buyer_name,subtotal_satang,discount_satang,vat_satang,total_satang,prices_include_tax,to_char(created_at at time zone 'Asia/Bangkok','YYYY-MM-DD HH24:MI') from pos_sales where id=$1 and admin_id=$2`, saleID, adminID).Scan(&sale.ID, &sale.BuyerName, &sale.SubtotalSatang, &sale.DiscountSatang, &sale.VATSatang, &sale.TotalSatang, &sale.PricesIncludeTax, &sale.CreatedAt) != nil {
@@ -4364,7 +4366,9 @@ func (a *app) posSaleBillingSnapshot(ctx context.Context, adminID, saleID string
 				sale.Items = append(sale.Items, map[string]any{"productId": productID, "name": name, "sku": sku, "quantity": quantity, "unitPriceSatang": unitPrice, "unitCostSatang": unitCost, "amountSatang": lineTotal, "note": note, "stockTracked": stockTracked})
 			}
 		}
+		rows.Close()
 	}
+	sale.ShuttleProductIDs, _ = a.memberSalesShuttleProducts(ctx, adminID)
 	raw, _ := json.Marshal(sale)
 	return raw
 }
@@ -4480,7 +4484,7 @@ func (a *app) loadBillingSummary(ctx context.Context, adminID string, result bil
 		for _, player := range state.Players {
 			if player.ID == ref.playerID && player.Active && !player.Paid {
 				detail := playerPaymentSummary(state, player)
-				snapshot, _ := json.Marshal(map[string]any{"sessionId": ref.sessionID, "sessionName": ref.sessionName, "playerId": ref.playerID, "playerName": player.Name, "items": detail.Items, "matchHistory": detail.MatchHistory, "amountSatang": detail.TotalSatang})
+				snapshot, _ := json.Marshal(map[string]any{"sessionId": ref.sessionID, "sessionName": ref.sessionName, "playerId": ref.playerID, "playerName": player.Name, "items": detail.Items, "matchHistory": detail.MatchHistory, "amountSatang": detail.TotalSatang, "shuttleReport": memberSalesShuttleSnapshot(state, player.ID)})
 				result.MatchTotalSatang += detail.TotalSatang
 				result.Lines = append(result.Lines, billingLine{SourceType: "match", SourceID: fmt.Sprintf("%s:%d", ref.sessionID, ref.playerID), Label: "ค่าแข่งขัน · " + ref.sessionName, AmountTHB: roundedBaht(detail.TotalSatang), AmountSatang: detail.TotalSatang, Snapshot: snapshot})
 				break

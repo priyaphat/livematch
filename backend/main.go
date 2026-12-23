@@ -1056,6 +1056,7 @@ func (a *app) migrate(ctx context.Context) error {
 		);
 		alter table player_payment_events add column if not exists amount_satang bigint not null default 0;
 		alter table player_payment_events add column if not exists payment_method text not null default 'cash';
+		alter table player_payment_events add column if not exists sales_snapshot jsonb not null default '{}'::jsonb;
 		update player_payment_events set amount_satang = amount_thb::bigint * 100 where amount_satang = 0 and amount_thb <> 0;
 		create table if not exists booking_settings (
 			admin_id text primary key references admin_users(id) on delete cascade,
@@ -1200,6 +1201,17 @@ func (a *app) migrate(ctx context.Context) error {
 		alter table booking_payments add column if not exists slip_mime_type text not null default '';
 		alter table booking_payments add column if not exists slip_size_bytes bigint not null default 0;
 		alter table booking_payments add column if not exists slip_sha256 text not null default '';
+		create table if not exists member_booking_refunds (
+			id text primary key,
+			admin_id text not null references admin_users(id) on delete cascade,
+			booking_group_id text not null,
+			member_id text not null references members(id) on delete restrict,
+			amount_satang bigint not null check (amount_satang>0),
+			refunded_at timestamptz not null,
+			note text not null default '',
+			created_at timestamptz not null default now()
+		);
+		create index if not exists idx_member_booking_refunds on member_booking_refunds(admin_id,refunded_at);
 		create table if not exists booking_slip_refs (
 			admin_id text not null references admin_users(id) on delete cascade,
 			trans_ref text not null,
@@ -3253,7 +3265,8 @@ func (a *app) respondSavedWithActivity(w http.ResponseWriter, r *http.Request, s
 				if player.MemberID != "" {
 					memberID = player.MemberID
 				}
-				_, _ = a.db.ExecContext(r.Context(), `insert into player_payment_events (session_id,player_id,member_id,paid,amount_thb,amount_satang,payment_method,actor_id) values ($1,$2,$3,$4,$5,$6,$7,$8)`, state.Session.ID, player.ID, memberID, player.Paid, amount, amountSatang, paymentMethod, user.ID)
+				snapshot, _ := json.Marshal(map[string]any{"shuttleReport": memberSalesShuttleSnapshot(state, player.ID), "items": summary.Items})
+				_, _ = a.db.ExecContext(r.Context(), `insert into player_payment_events (session_id,player_id,member_id,paid,amount_thb,amount_satang,payment_method,actor_id,sales_snapshot) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, state.Session.ID, player.ID, memberID, player.Paid, amount, amountSatang, paymentMethod, user.ID, snapshot)
 				break
 			}
 		}

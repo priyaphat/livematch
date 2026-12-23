@@ -1,0 +1,162 @@
+/* Booking uses the shared LiveMatch admin workspace and its color tokens. */
+#app .workspace .booking-renew {display:grid;gap:12px;min-width:0;color:var(--ws-text);}
+.booking-renew .booking-page-heading {margin:0 0 3px;}
+.booking-page-heading .booking-command-actions {flex-wrap:wrap;gap:7px;}
+.booking-nav-count {margin-left:auto;padding:2px 6px;border-radius:4px;background:var(--ws-lime);color:var(--ws-deep);font-size:10px;line-height:1.4;font-weight:600;}
+.workspace-nav-active .booking-nav-count {background:rgba(255,255,255,.22);color:inherit;}
+.booking-daily-summary {display:grid;grid-template-columns:1.2fr 1fr 1fr 1fr;gap:10px;}
+.booking-daily-summary .workspace-stat {min-height:102px;gap:8px;}
+.booking-daily-summary .workspace-stat-value {font-size:29px;}
+#app .workspace .booking-renew .booking-primary-button,
+#app .workspace .booking-renew .booking-secondary-button {height:34px;min-height:34px;max-width:100%;padding:6px 10px;border:1px solid var(--ws-line);border-radius:6px;font-size:12px;font-weight:550;background:var(--ws-panel);color:var(--ws-text);box-shadow:none;gap:6px;}
+#app .workspace .booking-renew .booking-primary-button {background:var(--ws-accent);border-color:var(--ws-accent);color:white;}
+#app .workspace .booking-renew .booking-primary-button:hover {background:var(--ws-deep);color:white;}
+#app .workspace .booking-renew .booking-secondary-button:hover {background:var(--ws-soft);color:var(--ws-deep);}
+.dark #app .workspace .booking-renew .booking-primary-button {color:#112e26;}
+#app .workspace .booking-renew .booking-primary-button:disabled,#app .workspace .booking-renew .booking-secondary-button:disabled {opacity:.4;box-shadow:none;cursor:not-allowed;}
+#app .workspace .booking-renew .booking-renew-schedule {display:grid;grid-template-columns:minmax(0,1fr) 232px;gap:12px;align-items:start;}
+#app .workspace .booking-renew .booking-workspace--inspecting {grid-template-columns:minmax(0,1fr) 310px;}
+.booking-renew-schedule > section {min-width:0;}
+.booking-renew-schedule > section > div:first-child {padding:12px 14px;border-color:var(--ws-line);}
+.booking-renew-schedule > section > div:first-child > div > p {font-size:10px;letter-spacing:normal;font-weight:550;}
+.booking-renew-schedule > section > div:first-child > div > h2 {font-size:15px;font-weight:650;color:var(--ws-ink);}
+.booking-renew-schedule > section > div:first-child > p {font-size:11px;font-weight:500;}
+.booking-schedule-date {padding:10px 14px 12px;border-bottom:1px solid var(--ws-line);display:flex;align-items:center;}
+#app .workspace .booking-renew .booking-date-control {display:flex;height:35px;min-height:35px;max-width:100%;border:1px solid var(--ws-line);border-radius:6px;background:var(--ws-panel);overflow:hidden;}
+#app .workspace .booking-renew .booking-date-arrow {width:32px;height:100%;font-size:17px;font-weight:500;background:var(--ws-panel);color:var(--ws-deep);border:0;border-radius:0;}
+#app .workspace .booking-renew .booking-date-label {height:100%;min-width:0;gap:7px;border-color:var(--ws-line);padding:0 9px;font-size:12px;color:var(--ws-text);}
+.booking-renew .booking-date-label > span {font-weight:550;}
+#app .workspace .booking-renew .booking-date-input {width:21px;border-radius:0;background:transparent;color:transparent;font-size:12px;padding:0;cursor:pointer;}
+#app .workspace .booking-renew .booking-today-button {display:block;border-color:var(--ws-line);font-size:11px;font-weight:550;color:var(--ws-deep);padding:0 10px;}
+.booking-calendar-rail {display:grid;gap:12px;min-width:0;}
+.booking-calendar-heading {display:flex;align-items:center;justify-content:space-between;gap:5px;margin-bottom:10px;}
+.booking-calendar-heading h2 {font-size:13px;white-space:nowrap;}
+.booking-calendar-arrow {display:grid;place-items:center;width:26px;height:26px;border-radius:5px;background:var(--ws-lime);color:var(--ws-deep);font-size:22px;line-height:1;}
+.booking-mini-calendar {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;text-align:center;}
+.booking-mini-calendar > * {min-width:0;}
+.booking-calendar-weekday {color:var(--ws-muted);font-size:10px;padding:4px 0;}
+.booking-mini-calendar button {width:100%;aspect-ratio:1;min-height:23px;display:grid;place-items:center;border-radius:4px;font-size:11px;font-weight:500;color:var(--ws-text);}
+.booking-mini-calendar button:hover {background:var(--ws-soft);}
+.booking-mini-calendar button.booking-calendar-today {border:1px solid var(--ws-accent);color:var(--ws-deep);font-weight:650;}
+.booking-mini-calendar button.booking-calendar-selected {background:var(--ws-accent);color:white;font-weight:650;}
+.dark .booking-mini-calendar button.booking-calendar-selected {color:#112e26;}
+.booking-availability-panel .workspace-ring {width:99px;height:99px;margin:14px auto;}
+.booking-availability-panel .workspace-legend {font-size:11px;}
+.booking-availability-panel .booking-legend-free {background:var(--ws-chart);}
+.booking-availability-panel .booking-legend-pending {background:#dbc17b;}
+.booking-availability-panel .booking-legend-closed {background:#a8aaa2;}
+.booking-schedule-scroll {max-width:100%;overflow-x:auto;padding:0 9px;}
+.booking-schedule-table {min-width:100%;table-layout:auto;border-collapse:separate;border-spacing:3px;font-size:12px;}
+#app .workspace .booking-renew .booking-schedule-table thead,#app .workspace .booking-renew .booking-table-head {background:transparent;color:var(--ws-text);}
+#app .workspace .booking-renew .booking-table-head th {background:var(--ws-soft);border-radius:4px;font-size:11px;font-weight:600;padding:8px 6px;min-width:108px;text-align:center;}
+#app .workspace .booking-renew .booking-schedule-table .booking-table-head th:first-child {background:var(--ws-soft);min-width:72px;width:72px;}
+#app .workspace .booking-renew .booking-schedule-table .booking-time-cell {background:var(--ws-panel);color:var(--ws-muted);font-weight:550;font-size:11px;padding:8px 5px;min-width:72px;white-space:nowrap;border:0;border-radius:4px;}
+#app .workspace .booking-renew .booking-schedule-table tbody tr {background:none;border:0;}
+#app .workspace .booking-renew .booking-schedule-table td {padding:0;min-width:108px;}
+#app .workspace .booking-renew .booking-slot {display:flex;align-items:center;justify-content:center;min-height:54px;padding:6px 5px;border:1px solid transparent;border-radius:5px;font-size:11px;line-height:1.35;font-weight:550;overflow-wrap:anywhere;transform:none;box-shadow:none;}
+#app .workspace .booking-renew .booking-slot.booking-state--free {background:var(--ws-soft);border-color:var(--ws-line);color:var(--ws-muted);}
+#app .workspace .booking-renew .booking-slot.booking-state--busy {background:#dceee4;color:#205c50;border-color:#dceee4;}
+#app .workspace .booking-renew .booking-slot.booking-state--pending {background:#f0e5cc;color:#795c24;border-color:#f0e5cc;}
+#app .workspace .booking-renew .booking-slot.booking-state--hold {background:#e4ecd4;color:#526b35;border-color:#e4ecd4;}
+#app .workspace .booking-renew .booking-slot.booking-state--closed {background:repeating-linear-gradient(135deg,#e5e6e2 0 5px,#eef0eb 5px 10px);color:#656963;border-color:#e3e6de;}
+#app .workspace .booking-renew .booking-slot.booking-state--selected {background:var(--ws-accent);border-color:var(--ws-accent);color:white;box-shadow:none;}
+#app .workspace .booking-renew .booking-slot:hover {border-color:var(--ws-accent);box-shadow:none;}
+.dark #app .workspace .booking-renew .booking-slot.booking-state--busy {background:#315b4b;color:#c1edda;border-color:#315b4b;}
+.dark #app .workspace .booking-renew .booking-slot.booking-state--pending {background:#504936;color:#f0d68f;border-color:#504936;}
+.dark #app .workspace .booking-renew .booking-slot.booking-state--hold {background:#405039;color:#d3e8a6;border-color:#405039;}
+.dark #app .workspace .booking-renew .booking-slot.booking-state--closed {background:repeating-linear-gradient(135deg,#333d38 0 5px,#3c4841 5px 10px);color:#c2cec4;border-color:#3b4940;}
+.dark #app .workspace .booking-renew .booking-slot.booking-state--selected {color:#112e26;}
+.booking-renew-schedule > section > div:last-child {padding:10px 14px;border-color:var(--ws-line);font-size:10px;font-weight:500;}
+#app .workspace .booking-renew .booking-inspector {position:relative;top:auto;max-height:800px;padding:13px;border:1px solid var(--ws-line);background:var(--ws-panel);border-radius:9px;box-shadow:none;min-width:0;}
+#app .workspace .booking-renew .booking-icon-button {width:30px;height:30px;border-radius:6px;border-color:var(--ws-line);background:var(--ws-soft);color:var(--ws-deep);font-weight:550;}
+#app .workspace .booking-renew .booking-field {gap:4px;font-size:11px;color:var(--ws-muted);font-weight:550;}
+#app .workspace .booking-renew .booking-field input,#app .workspace .booking-renew .booking-field select,#app .workspace .booking-renew .booking-field textarea {border:1px solid var(--ws-line);border-radius:6px;padding:7px 9px;color:var(--ws-text);background:var(--ws-panel);font-size:12px;}
+#app .workspace .booking-renew .booking-field input,#app .workspace .booking-renew .booking-field select {height:36px;}
+#app .workspace .booking-renew .booking-field select {appearance:auto;}
+#app .workspace .booking-renew .booking-field input:focus,#app .workspace .booking-renew .booking-field select:focus,#app .workspace .booking-renew .booking-field textarea:focus {border-color:var(--ws-accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--ws-accent) 15%,transparent);}
+#app .workspace .booking-renew .booking-total {background:var(--ws-lime);border-radius:7px;padding:11px;color:var(--ws-deep);}
+#app .workspace .booking-renew .booking-segmented {border-color:var(--ws-line);background:var(--ws-soft);border-radius:6px;padding:3px;gap:3px;}
+#app .workspace .booking-renew .booking-segmented button {font-weight:550;font-size:12px;min-height:32px;border-radius:4px;}
+#app .workspace .booking-renew .booking-segmented button.is-active {background:var(--ws-accent);color:white;box-shadow:none;}
+#app .workspace .booking-renew .font-black {font-weight:650;}
+#app .workspace .booking-renew .font-bold {font-weight:550;}
+#app .workspace .booking-renew .rounded-xl,#app .workspace .booking-renew .rounded-2xl {border-radius:9px;}
+#app .workspace .booking-renew .rounded-lg {border-radius:6px;}
+#app .workspace .booking-renew .rounded-md {border-radius:5px;}
+#app .workspace .booking-renew > section.bg-white,#app .workspace .booking-renew > div > section.bg-white,#app .workspace .booking-renew > div > nav.bg-white {background:var(--ws-panel);border-color:var(--ws-line);box-shadow:none;}
+#app .workspace .booking-renew .text-stone-500 {color:var(--ws-muted);}
+#app .workspace .booking-renew .text-court-700 {color:var(--ws-deep);}
+#app .workspace .booking-renew .bg-court-500,#app .workspace .booking-renew .bg-court-700 {background:var(--ws-accent);}
+#app .workspace .booking-renew .booking-pending-row {padding:10px 12px;border:1px solid var(--ws-line);border-radius:6px;background:var(--ws-soft);align-items:center;}
+.booking-business-dashboard {display:grid;gap:12px;}
+.booking-business-dashboard > div.transition-opacity {display:grid;gap:12px;}
+.booking-dashboard-metrics {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;}
+.booking-dashboard-metrics > .workspace-stat {min-height:99px;}
+.booking-dashboard-metrics > .workspace-stat:first-child {background:var(--ws-lime);border-color:transparent;}
+.booking-dashboard-metrics > .workspace-stat:first-child::before {content:"";position:absolute;z-index:-1;right:-10%;top:-20%;width:55%;height:160%;border:1px solid var(--ws-deep);transform:rotate(-27deg);opacity:.15;}
+.booking-dashboard-metrics p.text-2xl {font-size:24px;font-weight:650;line-height:1.15;letter-spacing:-.045em;overflow-wrap:anywhere;}
+.booking-dashboard-chart h3,.booking-dashboard-bottom h3 {font-size:15px;color:var(--ws-ink);font-weight:650;}
+.booking-dashboard-bottom {display:grid;grid-template-columns:1fr 1.25fr;gap:12px;}
+.booking-period-switch {border:1px solid var(--ws-line);border-radius:6px;}
+.booking-period-switch button {height:32px;border-color:var(--ws-line);font-weight:550;font-size:11px;min-width:50px;}
+.booking-business-dashboard [data-testid="booking-dashboard-custom-filter"] {margin:0;background:var(--ws-panel);border-color:var(--ws-line);}
+.booking-business-dashboard .booking-dashboard-header h2 {font-size:19px;}
+#app .workspace .booking-renew table:not(.booking-schedule-table) {font-size:12px;}
+#app .workspace .booking-renew table:not(.booking-schedule-table) tbody tr:nth-child(even) {background:var(--ws-soft);}
+#app .workspace .booking-renew table:not(.booking-schedule-table) th {background:var(--ws-soft);color:var(--ws-muted);font-weight:550;}
+@media(max-width:1320px) {
+  #app .workspace .booking-renew .booking-renew-schedule {grid-template-columns:minmax(0,1fr) 210px;}
+  #app .workspace .booking-renew .booking-workspace--inspecting {grid-template-columns:minmax(0,1fr) 290px;}
+  .booking-dashboard-metrics {grid-template-columns:repeat(3,minmax(0,1fr));}
+}
+@media(max-width:1100px) {
+  #app .workspace .booking-renew .booking-renew-schedule,#app .workspace .booking-renew .booking-workspace--inspecting {grid-template-columns:1fr;}
+  .booking-calendar-rail {grid-template-columns:repeat(2,minmax(0,1fr));}
+  #app .workspace .booking-renew .booking-inspector {position:fixed;inset:auto 0 0;z-index:60;max-height:min(84dvh,44rem);border-radius:12px 12px 0 0;}
+  .booking-dashboard-bottom {grid-template-columns:1fr;}
+}
+@media(max-width:680px) {
+  .booking-renew .booking-page-heading {flex-wrap:wrap;}
+  .booking-page-heading .booking-command-actions {width:100%;justify-content:flex-end;}
+  .booking-page-heading .booking-command-actions .booking-primary-button {flex:1;}
+  .booking-daily-summary {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
+  .booking-daily-summary .workspace-stat-primary {grid-column:auto;}
+  .booking-daily-summary .workspace-stat {min-height:95px;}
+  .booking-daily-summary .workspace-stat-label {font-size:11px;}
+  .booking-daily-summary .workspace-stat-value {font-size:27px;}
+  .booking-daily-summary .workspace-stat-icon {width:25px;height:25px;}
+  .booking-schedule-date {padding:9px;}
+  #app .workspace .booking-renew .booking-date-control {width:100%;}
+  #app .workspace .booking-renew .booking-date-label {flex:1;}
+  #app .workspace .booking-renew .booking-date-input {width:100%;color:var(--ws-text);}
+  #app .workspace .booking-renew .booking-date-label > svg {display:none;}
+  #app .workspace .booking-renew .booking-slot {min-height:49px;font-size:11px;}
+  .booking-calendar-rail {grid-template-columns:1fr;}
+  .booking-calendar-panel {padding:13px;}
+  .booking-mini-calendar button {aspect-ratio:auto;min-height:34px;}
+  .booking-dashboard-metrics {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
+  .booking-dashboard-metrics > .workspace-stat:first-child {grid-column:1/-1;}
+  .booking-period-switch {width:100%;}
+  .booking-business-dashboard .booking-dashboard-header h2 {font-size:17px;}
+  #app .workspace .booking-renew .booking-primary-button,#app .workspace .booking-renew .booking-secondary-button {min-height:38px;}
+}
+.booking-renew {--booking-ring-busy:#269d86;--booking-ring-free:#b8d7c4;--booking-ring-pending:#dbc17b;--booking-ring-closed:#a8aaa2;}
+.dark .booking-renew {--booking-ring-busy:#44bfa5;--booking-ring-free:#426657;--booking-ring-pending:#ae9051;--booking-ring-closed:#88918b;}
+.booking-availability-panel .workspace-legend-label i {background:var(--booking-ring-busy);}
+.booking-availability-panel .booking-legend-free {background:var(--booking-ring-free);}
+.booking-availability-panel .booking-legend-pending {background:var(--booking-ring-pending);}
+.booking-availability-panel .booking-legend-closed {background:var(--booking-ring-closed);}
+#app .workspace .booking-renew .legend-dot {border-radius:3px;width:11px;height:11px;}
+#app .workspace .booking-renew .legend-dot--free {background:var(--ws-soft);border-color:var(--ws-line);}
+#app .workspace .booking-renew .legend-dot--hold {background:#e4ecd4;border-color:#b0bf91;}
+#app .workspace .booking-renew .legend-dot--pending {background:#f0e5cc;border-color:#d7bf87;}
+#app .workspace .booking-renew .legend-dot--busy {background:#dceee4;border-color:#9bc9b3;}
+#app .workspace .booking-renew .legend-dot--closed {background:repeating-linear-gradient(135deg,#e5e6e2 0 3px,#eef0eb 3px 6px);border-color:#b8bcb5;}
+.dark #app .workspace .booking-renew .legend-dot--hold {background:#405039;border-color:#738b60;}
+.dark #app .workspace .booking-renew .legend-dot--pending {background:#504936;border-color:#967e48;}
+.dark #app .workspace .booking-renew .legend-dot--busy {background:#315b4b;border-color:#628c79;}
+.dark #app .workspace .booking-renew .legend-dot--closed {background:repeating-linear-gradient(135deg,#333d38 0 3px,#3c4841 3px 6px);border-color:#68746c;}
+#app .workspace .booking-renew input[type=checkbox] {accent-color:var(--ws-accent);}
+.booking-availability-panel .workspace-legend-label i.booking-legend-free {background:var(--booking-ring-free);}
+.booking-availability-panel .workspace-legend-label i.booking-legend-pending {background:var(--booking-ring-pending);}
+.booking-availability-panel .workspace-legend-label i.booking-legend-closed {background:var(--booking-ring-closed);}

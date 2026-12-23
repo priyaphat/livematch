@@ -808,6 +808,8 @@ func (a *app) handleAdminMembers(w http.ResponseWriter, r *http.Request, user ad
 		writeJSON(w, 200, map[string]any{"items": items, "total": total, "page": max(1, page), "pageSize": max(1, size)})
 	case r.Method == http.MethodGet && path == "/export":
 		a.writeAdminMembersExport(w, r, user.ID)
+	case r.Method == http.MethodGet && path == "/sales-report":
+		a.writeMemberSalesReport(w, r, user.ID)
 	case r.Method == http.MethodGet && path == "/search":
 		query, searchable := memberSearchQuery(r.URL.Query())
 		if !searchable {
@@ -1238,7 +1240,7 @@ func (a *app) patchMember(w http.ResponseWriter, r *http.Request, adminID, membe
 
 func (a *app) deleteMember(w http.ResponseWriter, r *http.Request, adminID, memberID, actor string) {
 	var refs int
-	_ = a.db.QueryRowContext(r.Context(), `select (select count(*) from players where member_id=$1)+(select count(*) from bookings where member_id=$1)+(select count(*) from booking_payments where member_id=$1)`, memberID).Scan(&refs)
+	_ = a.db.QueryRowContext(r.Context(), `select (select count(*) from players where member_id=$1)+(select count(*) from bookings where member_id=$1)+(select count(*) from booking_payments where member_id=$1)+(select count(*) from billing_accounts where member_id=$1)`, memberID).Scan(&refs)
 	var res sql.Result
 	var err error
 	if refs > 0 {
@@ -1379,6 +1381,9 @@ func (a *app) handleAdminBooking(w http.ResponseWriter, r *http.Request, user ad
 		a.changeBookingCourt(w, r, user, strings.TrimPrefix(path, "/courts/"))
 	case r.Method == http.MethodPost && path == "/bookings":
 		a.createAdminBooking(w, r, user)
+	case r.Method == http.MethodPost && strings.HasPrefix(path, "/bookings/") && strings.HasSuffix(path, "/refund"):
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/bookings/"), "/refund")
+		a.recordMemberBookingRefund(w, r, user.ID, id)
 	case r.Method == http.MethodPatch && strings.HasPrefix(path, "/bookings/") && strings.HasSuffix(path, "/reschedule"):
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/bookings/"), "/reschedule")
 		a.rescheduleAdminBooking(w, r, user, id)
@@ -3387,8 +3392,8 @@ func (a *app) reviewBooking(ctx context.Context, adminID, bookingID, action, not
 	}
 	if action == "approve" || action == "reject" || action == "paid" {
 		payStatus := map[string]string{"approve": "approved", "reject": "rejected", "paid": "manual_paid"}[action]
-		_, err = tx.ExecContext(ctx, `
-			update booking_payments set status=$4,note=$5,reviewed_by=$6,reviewed_at=now()
+		paymentUpdate, updateErr := tx.ExecContext(ctx, `
+			update booking_payments set status=$4,note=$5,reviewed_by=$6,reviewed_at=case when $4='manual_paid' and status in ('approved','manual_paid') then coalesce(reviewed_at,now()) else now() end
 			where id=(
 				select p.id from booking_payments p
 				join bookings b on b.id=p.booking_id
@@ -3396,8 +3401,19 @@ func (a *app) reviewBooking(ctx context.Context, adminID, bookingID, action, not
 				order by p.created_at desc limit 1
 			)
 		`, adminID, bookingID, result.BatchID, payStatus, note, actorID)
-		if err != nil {
-			return result, err
+		if updateErr != nil {
+			return result, updateErr
+		}
+		if affected, _ := paymentUpdate.RowsAffected(); action == "paid" && affected == 0 {
+			// Manual bookings can be paid without a slip. Preserve the actual
+			// amount and confirmation time for member sales history.
+			_, err = tx.ExecContext(ctx, `insert into booking_payments(id,admin_id,booking_id,member_id,amount_thb,status,note,reviewed_by,reviewed_at)
+				select $4,$1,min(b.id),min(b.member_id),sum(b.total_price_thb)::integer,'manual_paid',$5,$6,now()
+				from bookings b where b.admin_id=$1 and (b.id=$2 or ($3<>'' and b.booking_batch_id=$3))
+				having count(*)>0 and count(distinct b.member_id)=1 and count(b.member_id)=count(*)`, adminID, bookingID, result.BatchID, randUUID(), note, actorID)
+			if err != nil {
+				return result, err
+			}
 		}
 	}
 	targetID := bookingID

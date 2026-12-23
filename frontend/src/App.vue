@@ -4576,8 +4576,8 @@ const pageProps = computed(() => ({
         <p class="mt-1 text-sm font-semibold text-stone-500 dark:text-stone-400">{{ adminFeaturePage ? `กำลังเปิด${adminFeaturePage === 'members' ? 'ระบบสมาชิก' : 'ระบบจองสนาม'}...` : 'กำลังกลับเข้าสู่ Admin Dashboard...' }}</p>
       </div>
     </section>
-    <MemberAdminPage v-else-if="adminFeaturePage === 'members' && auth.user" :api-request="api" :auth="auth" :show-toast="showToast" />
-    <BookingAdminPage v-else-if="adminFeaturePage === 'booking' && auth.user" :api-request="api" :auth="auth" />
+    <MemberAdminPage v-else-if="adminFeaturePage === 'members' && auth.user" :api-request="api" :auth="auth" :show-toast="showToast" :theme="state.theme" @toggle-theme="toggleTheme" />
+    <BookingAdminPage v-else-if="adminFeaturePage === 'booking' && auth.user" :api-request="api" :auth="auth" :theme="state.theme" @toggle-theme="toggleTheme" />
     <AuthPage v-else-if="adminFeaturePage" v-bind="pageProps" />
 
     <SharedPlayersPage v-else-if="share.isPublic && share.view === 'players'" :state="state" :share="share" :money="money" :player-cost="playerCost" />

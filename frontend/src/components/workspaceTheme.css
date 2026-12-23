@@ -1,0 +1,31 @@
+.workspace-stage, .public-renew-stage {
+  --ws-canvas: #dce6e2;
+  --ws-bg: #f4f6f3;
+  --ws-panel: #fff;
+  --ws-soft: #f0f4ee;
+  --ws-ink: #1c3832;
+  --ws-text: #303f39;
+  --ws-muted: #68766f;
+  --ws-line: #e3e9e3;
+  --ws-accent: #269d86;
+  --ws-deep: #205c50;
+  --ws-lime: #e4efcf;
+  --ws-chart: #b8d7c4;
+  --ws-danger: #b84e4a;
+}
+.dark .workspace-stage, .dark .public-renew-stage {
+  --ws-canvas: #111d19;
+  --ws-bg: #192621;
+  --ws-panel: #22312b;
+  --ws-soft: #2a3932;
+  --ws-ink: #e5efe6;
+  --ws-text: #d3dfd6;
+  --ws-muted: #a4b5a8;
+  --ws-line: #35463c;
+  --ws-accent: #44bfa5;
+  --ws-deep: #8be0cb;
+  --ws-lime: #324c38;
+  --ws-chart: #426657;
+  --ws-danger: #f29a96;
+}
+

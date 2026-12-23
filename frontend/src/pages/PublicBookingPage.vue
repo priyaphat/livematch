@@ -728,7 +728,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <main class="public-booking-shell">
+  <div class="public-renew-stage">
+  <main class="public-booking-shell public-renew" :class="{'public-has-selection':selections.length}">
     <div v-if="popup.open" class="fixed inset-0 z-[120] grid place-items-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-label="ประกาศ"><div class="relative max-h-[92dvh] w-full max-w-lg overflow-hidden rounded-2xl bg-white p-2 shadow-2xl dark:bg-stone-900"><button class="absolute right-3 top-3 z-10 grid h-10 w-10 place-items-center rounded-full bg-black/70 text-white" aria-label="ปิดประกาศ" @click="closePopup"><X class="h-5 w-5" /></button><img :src="popup.image" alt="ประกาศจากสนาม" class="max-h-[88dvh] w-full rounded-xl object-contain" /></div></div>
     <header class="public-booking-header">
       <div class="flex min-w-0 items-center gap-3">
@@ -736,15 +737,16 @@ onUnmounted(() => {
           v-if="state.settings.logoUrl || state.settings.logoData"
           :src="state.settings.logoUrl || state.settings.logoData"
           alt="โลโก้สนาม"
-          class="h-12 w-12 rounded-xl object-contain"
+          class="public-brand-logo"
         />
+        <span v-else class="public-brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
         <div>
           <p
-            class="text-xs font-black uppercase tracking-[0.16em] text-court-700"
+            class="public-brand-caption"
           >
             ระบบจองสนาม LiveMatch
           </p>
-          <h1 class="text-xl font-black sm:text-2xl">จองสนามแบดมินตัน</h1>
+          <h1 class="public-page-title">จองสนามแบดมินตัน</h1>
         </div>
       </div>
         <div class="flex shrink-0 items-center gap-2">
@@ -786,13 +788,14 @@ onUnmounted(() => {
       role="alert"
       data-testid="booking-toast"
     >
-      <X class="h-4 w-4" /><span>{{ toast.message }}</span>
+      <CheckCircle2 v-if="toast.tone === 'success'" class="h-4 w-4" /><X v-else class="h-4 w-4" /><span>{{ toast.message }}</span>
       <button aria-label="ปิดข้อความ" @click="toast.message = ''">×</button>
     </div>
 
-    <section v-if="!state.user" class="public-auth-panel min-w-0 overflow-hidden">
+    <section v-if="!state.user" class="public-auth-panel min-w-0">
+      <div class="public-auth-intro public-court-pattern">
       <div
-        class="grid h-14 w-14 place-items-center rounded-2xl bg-court-50 text-court-700"
+        class="public-auth-icon"
       >
         <LogIn class="h-7 w-7" />
       </div>
@@ -817,9 +820,10 @@ onUnmounted(() => {
       >
         <ShieldCheck class="h-4 w-4" />เราใช้ Google เพื่อยืนยันตัวตนเท่านั้น
       </p>
+      </div>
 
       <div
-        class="mt-7 min-w-0 w-full max-w-full overflow-hidden border-t border-stone-200 pt-5 text-left dark:border-stone-700"
+        class="public-guest-preview"
         data-testid="guest-availability-summary"
       >
         <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -828,7 +832,7 @@ onUnmounted(() => {
               ตารางจองสนาม
             </p>
             <h3 class="mt-1 text-lg font-black">{{ displayDate }}</h3>
-            <p class="mt-1 text-sm font-bold text-stone-500 dark:text-stone-400">
+            <p class="public-availability-caption">
               ว่าง {{ freeSlotCount }} ช่วง · {{ availableCourtCount }}/{{ state.courts.length }} สนาม
             </p>
           </div>
@@ -859,7 +863,7 @@ onUnmounted(() => {
                     <span>{{ court.name }}</span>
                     <small>฿{{ court.pricePerInterval }} / ช่วง</small>
                   </th>
-                  <td v-for="minute in slots" :key="minute" class="public-slot-cell">
+                  <td v-for="minute in slots" :key="minute" class="public-slot-cell" :data-time="label(minute)">
                     <button
                       class="public-slot"
                       :class="slotClass(court, minute)"
@@ -969,6 +973,8 @@ onUnmounted(() => {
         </div>
       </section>
 
+      <div class="public-member-layout">
+      <div class="public-member-main">
       <section class="public-date-bar" aria-labelledby="public-booking-date-title">
         <div>
           <p
@@ -1020,7 +1026,8 @@ onUnmounted(() => {
       </section>
       <p v-if="bookingClosedMessage" class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-center text-sm font-black text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">{{ bookingClosedMessage }}</p>
 
-      <section class="public-schedule-card">
+      <section class="public-schedule-card" aria-label="ตารางจองสนาม">
+        <div class="public-schedule-heading"><div><h3>ตารางเวลาว่าง</h3><p>{{ state.settings.openTime || '16:00' }}–{{ state.settings.closeTime || '22:00' }} · ช่วงละ {{ state.settings.intervalMinutes || 60 }} นาที</p></div><span class="public-status-label"><i></i>เลือกช่วงเวลา</span></div>
         <div ref="scheduleScroll" class="public-schedule-scroll">
           <table class="public-timeline-table border-collapse">
             <thead>
@@ -1041,13 +1048,14 @@ onUnmounted(() => {
                   <span>{{ court.name }}</span>
                   <small>฿{{ court.pricePerInterval }} / ช่วง</small>
                 </th>
-                <td v-for="minute in slots" :key="minute" class="public-slot-cell">
+                <td v-for="minute in slots" :key="minute" class="public-slot-cell" :data-time="label(minute)">
                   <button
                     class="public-slot"
                     :class="slotClass(court, minute)"
                     :disabled="status(court, minute).tone !== 'free'"
                     :aria-pressed="isSelected(court, minute)"
                     :title="status(court, minute).text"
+                    :aria-label="`${court.name} ${label(minute)} ${status(court, minute).text}`"
                     :data-testid="`slot-${court.id}-${minute}`"
                     @click="selectSlot(court, minute)"
                   >
@@ -1057,42 +1065,7 @@ onUnmounted(() => {
               </tr>
             </tbody>
           </table>
-          <table v-if="false" class="w-full min-w-[760px] border-collapse">
-            <thead>
-              <tr class="booking-table-head">
-                <th class="sticky left-0 z-10 min-w-24 bg-[#13344c] p-3">
-                  เวลา
-                </th>
-                <th
-                  v-for="court in state.courts"
-                  :key="court.id"
-                  class="public-court-heading p-3"
-                >
-                  {{ court.name
-                  }}<span class="mt-1 block text-xs font-medium opacity-70"
-                    >฿{{ court.pricePerInterval }} / ช่วง</span
-                  >
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="minute in slots" :key="minute" class="border-b">
-                <th class="booking-time-cell">{{ label(minute) }} น.</th>
-                <td v-for="court in state.courts" :key="court.id" class="p-1.5">
-                  <button
-                    class="public-slot"
-                    :class="slotClass(court, minute)"
-                    :disabled="status(court, minute).tone !== 'free'"
-                    :aria-pressed="isSelected(court, minute)"
-                    :data-testid="`slot-${court.id}-${minute}`"
-                    @click="select(court, minute)"
-                  >
-                    {{ status(court, minute).text }}
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+
         </div>
         <div class="public-booking-legend">
           <span><i class="legend-dot legend-dot--free"></i>ว่าง</span>
@@ -1103,6 +1076,15 @@ onUnmounted(() => {
           <span><i class="legend-dot legend-dot--closed"></i>ปิดสนาม</span>
         </div>
       </section>
+      </div>
+
+      <aside class="public-booking-aside">
+        <section class="public-availability-card public-court-pattern">
+          <div class="public-availability-header"><CalendarDays :size="18" /><span>ช่องเวลาว่าง</span></div>
+          <div class="public-availability-number">{{ freeSlotCount }} <small>ช่วง</small></div>
+          <p>{{ availableCourtCount }} / {{ state.courts.length }} สนามที่มีเวลาว่าง</p>
+          <div class="public-availability-meter" aria-hidden="true"><span :style="{width:`${state.courts.length && slots.length ? freeSlotCount / (state.courts.length * slots.length) * 100 : 0}%`}"></span></div>
+        </section>
 
       <section
         v-if="selections.length"
@@ -1125,9 +1107,7 @@ onUnmounted(() => {
               {{ item.courtName }} {{ label(item.startMinute) }}–{{ label(item.endMinute) }}
             </span>
           </div>
-          <p class="mt-1 text-sm font-bold text-stone-500">
-            รวม {{ selectedDuration }} นาที · เลือกข้ามสนามและข้ามชั่วโมงได้
-          </p>
+          <p class="mt-1 text-sm font-bold text-stone-500">รวม {{ selectedDuration }} นาที</p>
         </div>
         <div class="public-summary-total text-right">
           <p class="text-xs font-bold text-stone-500">ยอดรวม</p>
@@ -1139,51 +1119,8 @@ onUnmounted(() => {
           <RefreshCw v-if="actionBusy.hold" class="h-4 w-4 animate-spin" />{{ actionBusy.hold ? "กำลังล็อกช่วงเวลา..." : "ดำเนินการชำระเงิน" }}
         </button>
       </section>
-
-      <section
-        v-if="false"
-        class="public-booking-summary"
-        data-testid="booking-summary"
-      >
-        <button
-          class="absolute right-3 top-3 text-stone-400"
-          aria-label="ยกเลิกการเลือก"
-          @click="clearSelection"
-        >
-          <X class="h-4 w-4" />
-        </button>
-        <div class="min-w-0">
-          <p
-            class="text-xs font-black uppercase tracking-[0.14em] text-court-700"
-          >
-            สรุปการจอง
-          </p>
-          <h2 class="truncate text-lg font-black">{{ selectedCourt?.name }}</h2>
-          <p class="mt-1 text-sm font-bold text-stone-500">
-            {{
-              new Date(selection.startAt).toLocaleTimeString("th-TH", {
-                hour: "2-digit",
-                minute: "2-digit",
-              })
-            }}–{{
-              new Date(selection.endAt).toLocaleTimeString("th-TH", {
-                hour: "2-digit",
-                minute: "2-digit",
-              })
-            }}
-            · {{ selectedDuration }} นาที
-          </p>
-        </div>
-        <div class="text-right">
-          <p class="text-xs font-bold text-stone-500">ยอดรวม</p>
-          <p class="text-3xl font-black text-court-700">
-            ฿{{ total.toLocaleString("th-TH") }}
-          </p>
-        </div>
-        <button class="booking-primary-button h-12 disabled:cursor-not-allowed disabled:opacity-50" :disabled="actionBusy.hold || !canBookSelectedDate || !canCreateBooking || !selection.startAt" @click="hold">
-          <RefreshCw v-if="actionBusy.hold" class="h-4 w-4 animate-spin" />{{ actionBusy.hold ? "กำลังล็อกช่วงเวลา..." : "ล็อกเวลา 5 นาทีและชำระเงิน" }}
-        </button>
-      </section>
+      </aside>
+      </div>
     </template>
 
     <div
@@ -1203,7 +1140,7 @@ onUnmounted(() => {
         >
           <X class="h-4 w-4" />
         </button>
-        <template v-if="payment.status !== 'pending_review'">
+        <template v-if="payment.status === 'hold'">
           <Clock3 class="h-7 w-7 text-purple-600" />
           <p
             class="mt-4 text-xs font-black uppercase tracking-[0.14em] text-purple-700"
@@ -1240,9 +1177,9 @@ onUnmounted(() => {
           >
             <CheckCircle2 class="h-9 w-9" />
           </div>
-          <h2 class="mt-5 text-2xl font-black">ส่งสลิปแล้ว</h2>
+          <h2 id="public-payment-title" class="mt-5 text-2xl font-black">{{ payment.status === 'confirmed' ? 'ยืนยันการจองแล้ว' : 'ส่งสลิปแล้ว' }}</h2>
           <p class="mt-2 text-stone-500">
-            รอผู้ดูแลตรวจสอบ คุณสามารถติดตามสถานะได้ในโปรไฟล์
+            {{ payment.status === 'confirmed' ? 'ตรวจสอบรายละเอียดการจองได้ในโปรไฟล์' : 'รอผู้ดูแลตรวจสอบ คุณสามารถติดตามสถานะได้ในโปรไฟล์' }}
           </p>
           <button
             v-if="state.member?.profileToken"
@@ -1255,4 +1192,7 @@ onUnmounted(() => {
       </section>
     </div>
   </main>
+  </div>
 </template>
+
+<style src="./publicBookingRenew.css"></style>
