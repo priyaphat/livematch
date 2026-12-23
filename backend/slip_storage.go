@@ -132,7 +132,8 @@ func storeBookingSlipWithLimit(adminID, paymentID string, raw []byte, maximum in
 	if adminID == "" || paymentID == "" {
 		return storedSlip{}, errors.New("invalid slip owner")
 	}
-	key := filepath.ToSlash(filepath.Join(adminID, paymentID+slipExtension(mimeType)))
+	// A replacement must never overwrite the file referenced by the old payment.
+	key := filepath.ToSlash(filepath.Join(adminID, paymentID+"-"+randHex(8)+slipExtension(mimeType)))
 	root := bookingSlipStorageDir()
 	target := filepath.Join(root, filepath.FromSlash(key))
 	if err = os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
@@ -146,6 +147,9 @@ func storeBookingSlipWithLimit(adminID, paymentID string, raw []byte, maximum in
 	defer os.Remove(temporaryName)
 	if _, err = temporary.Write(raw); err == nil {
 		err = temporary.Chmod(0o640)
+	}
+	if err == nil {
+		err = temporary.Sync()
 	}
 	if closeErr := temporary.Close(); err == nil {
 		err = closeErr
@@ -222,7 +226,7 @@ func (a *app) migrateBookingSlipFiles(ctx context.Context) (int, int, error) {
 			failed++
 			continue
 		}
-		result, updateErr := a.db.ExecContext(ctx, `update booking_payments set slip_file_key=$2,slip_mime_type=$3,slip_size_bytes=$4,slip_sha256=$5,slip_data='' where id=$1 and slip_file_key=''`, paymentID, stored.Key, stored.MIME, stored.Size, stored.SHA256)
+		result, updateErr := a.db.ExecContext(ctx, `update booking_payments set slip_file_key=$2,slip_mime_type=$3,slip_size_bytes=$4,slip_sha256=$5 where id=$1 and slip_file_key=''`, paymentID, stored.Key, stored.MIME, stored.Size, stored.SHA256)
 		if updateErr != nil {
 			removeBookingSlip(stored.Key)
 			return migrated, failed, updateErr
@@ -293,7 +297,16 @@ func (a *app) bookingSlipData(ctx context.Context, paymentID, adminID string) (s
 	}
 	if result.Key != "" {
 		result.Data, err = readBookingSlip(result.Key)
-		return result, err
+		if err == nil || legacy == "" {
+			return result, err
+		}
+		// Never substitute an earlier or unrelated payment proof.
+		data, legacyErr := localImageBytes(ctx, a.db, adminID, "booking_slip", legacy)
+		if legacyErr != nil || result.Size != int64(len(data)) || !strings.EqualFold(result.SHA256, fmt.Sprintf("%x", sha256.Sum256(data))) {
+			return result, err
+		}
+		result.Data = data
+		return result, nil
 	}
 	if legacy == "" {
 		return result, sql.ErrNoRows
@@ -312,7 +325,7 @@ func (a *app) serveBookingSlip(w http.ResponseWriter, r *http.Request, adminID, 
 		return
 	}
 	w.Header().Set("Content-Type", slip.MIME)
-	w.Header().Set("Cache-Control", "private, max-age=300")
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=%q", paymentID+slipExtension(slip.MIME)))
 	_, _ = w.Write(slip.Data)
 }

@@ -1678,7 +1678,7 @@ async function startServer() {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        allowedHosts: true,
+        allowedHosts: ['localhost'],
         hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
         ws: { server: httpServer },
       },
@@ -1693,9 +1693,13 @@ async function startServer() {
     });
   }
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '127.0.0.1', () => {
     console.log(`LiveMatch Tournament server running at http://localhost:${PORT}`);
   });
+}
+
+if (process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'production') {
+  throw new Error('Tournament prototype server is for local testing only. Use the production static build and Go backend.');
 }
 
 startServer().catch((err) => {

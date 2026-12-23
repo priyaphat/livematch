@@ -42,7 +42,7 @@ const receiptText = (order: any, settings: any) => [
 ].filter(Boolean).join('\n');
 
 const preparePrinterLogo = (dataUrl: string) => new Promise<string>((resolve) => {
-  if (!dataUrl || (!dataUrl.startsWith('data:image/') && !dataUrl.startsWith('/api/media/mf-'))) {
+  if (!dataUrl || (!dataUrl.startsWith('data:image/') && !dataUrl.startsWith('/api/'))) {
     resolve('');
     return;
   }
@@ -62,7 +62,13 @@ const preparePrinterLogo = (dataUrl: string) => new Promise<string>((resolve) =>
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
     resolve(canvas.toDataURL('image/png'));
   };
-  image.onerror = () => resolve('');
+  image.onerror = () => {
+    if (image.src.endsWith('/image-unavailable.svg')) {
+      resolve('');
+    } else {
+      image.src = '/image-unavailable.svg';
+    }
+  };
   image.src = dataUrl;
 });
 

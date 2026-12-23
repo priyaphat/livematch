@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/base64"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 const tournamentSlipExistsSQL = `exists(select 1 from tournament_files f
@@ -40,13 +42,13 @@ const tournamentPublicRosterFilterSQL = ` and coalesce(payload->>'pdpaConsent','
 
 const tournamentEntryImagesSQL = `jsonb_build_object(
 	'teamLogoUrl',case when ` + tournamentTeamLogoSourceSQL + ` ilike 'data:image/%' then
-		'/api/tournament/players/'||id||'/logo?tournamentId='||tournament_id||'&v='||version::text
+		'/api/tournament/players/'||id||'/logo?tournamentId='||tournament_id||'&v='||md5(` + tournamentTeamLogoSourceSQL + `)
 		when ` + tournamentTeamLogoSourceSQL + ` not ilike 'data:%' then ` + tournamentTeamLogoSourceSQL + ` end,
 	'photoUrl',case when ` + tournamentPrimaryPhotoSourceSQL + ` ilike 'data:image/%' then
-		'/api/tournament/players/'||id||'/photo?tournamentId='||tournament_id||'&v='||version::text
+		'/api/tournament/players/'||id||'/photo?tournamentId='||tournament_id||'&v='||md5(` + tournamentPrimaryPhotoSourceSQL + `)
 		when ` + tournamentPrimaryPhotoSourceSQL + ` not ilike 'data:%' then ` + tournamentPrimaryPhotoSourceSQL + ` end,
 	'partnerPhotoUrl',case when ` + tournamentPartnerPhotoSourceSQL + ` ilike 'data:image/%' then
-		'/api/tournament/players/'||id||'/partner-photo?tournamentId='||tournament_id||'&v='||version::text
+		'/api/tournament/players/'||id||'/partner-photo?tournamentId='||tournament_id||'&v='||md5(` + tournamentPartnerPhotoSourceSQL + `)
 		when ` + tournamentPartnerPhotoSourceSQL + ` not ilike 'data:%' then ` + tournamentPartnerPhotoSourceSQL + ` end)`
 
 const tournamentEntrySummaryFieldsSQL = `jsonb_build_object(
@@ -89,7 +91,8 @@ func (a *app) writeTournamentEntryImage(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if public {
-		w.Header().Set("Cache-Control", "private, no-store")
+		// The share token and consent must be checked on each revalidation.
+		w.Header().Set("Cache-Control", "private, no-cache")
 	}
 	writeTournamentInlineImage(w, r, source)
 }
@@ -108,10 +111,14 @@ func writeTournamentInlineImage(w http.ResponseWriter, r *http.Request, source s
 	}
 	w.Header().Set("Content-Type", mime)
 	if w.Header().Get("Cache-Control") == "" {
-		w.Header().Set("Cache-Control", "private, max-age=60")
+		w.Header().Set("Cache-Control", "private, max-age=300")
+		w.Header().Add("Vary", "Cookie")
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_, _ = w.Write(body)
+	if !strings.Contains(w.Header().Get("Cache-Control"), "no-store") {
+		w.Header().Set("ETag", `"`+tokenDigest(source)+`"`)
+	}
+	http.ServeContent(w, r, "image", time.Time{}, bytes.NewReader(body))
 }
 
 const tournamentOfficialSummarySQL = `jsonb_build_object(

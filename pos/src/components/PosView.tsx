@@ -94,6 +94,7 @@ export const PosView: React.FC = () => {
   const [mobileTab, setMobileTab] = useState<"menu" | "cart">("menu");
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState<boolean>(false);
   const [isReholdingEditedOrder, setIsReholdingEditedOrder] = useState(false);
+  const [isHoldingOrder, setIsHoldingOrder] = useState(false);
   const [isHoldModalOpen, setIsHoldModalOpen] = useState<boolean>(false);
   const [holdMode, setHoldMode] = useState<"single" | "split">("single");
   const [holdCustomerName, setHoldCustomerName] = useState<string>("");
@@ -360,13 +361,17 @@ export const PosView: React.FC = () => {
 
   const handleHoldOrderSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isHoldingOrder) return;
 	const memberIds = holdMode === "split" ? holdSplitMembers.map((member) => member.id) : [holdSingleMember?.id].filter(Boolean) as string[];
 	const memberNames = holdMode === "split" ? holdSplitMembers.map((member) => member.name) : [holdSingleMember?.name].filter(Boolean) as string[];
 	if (holdMode === "split" && memberIds.length < 2) {
 		showToast("กรุณาเลือกสมาชิกอย่างน้อย 2 คนสำหรับหารบิล", "warning");
 		return;
 	}
-    const success = await holdCurrentCart(memberIds, memberNames);
+    setIsHoldingOrder(true);
+    let success = false;
+    try { success = await holdCurrentCart(memberIds, memberNames); }
+    finally { setIsHoldingOrder(false); }
     if (success) {
       setIsHoldModalOpen(false);
       setHoldCustomerName("");
@@ -1097,7 +1102,8 @@ export const PosView: React.FC = () => {
 
               <button
                 id="pos-pay-btn"
-                disabled={cart.length === 0}
+                disabled={cart.length === 0 || !!editingHeldOrder?.split}
+                title={editingHeldOrder?.split ? 'พักบิลหารหลังแก้ไขก่อน แล้วชำระจากหน้าบิล' : undefined}
                 onClick={() => setIsPaymentModalOpen(true)}
                 className="col-span-8 flex items-center justify-center gap-2 py-2.5 sm:py-3 rounded-2xl bg-gradient-to-r from-red-600 to-red-500 hover:from-red-500 hover:to-red-600 text-white font-black text-sm shadow-md shadow-red-600/30 disabled:opacity-40 disabled:cursor-not-allowed transition-all active:scale-[0.99]"
               >
@@ -1134,6 +1140,7 @@ export const PosView: React.FC = () => {
                 </div>
               </div>
               <button
+                disabled={isHoldingOrder}
                 onClick={() => setIsHoldModalOpen(false)}
                 className="p-1 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white transition-colors"
               >
@@ -1202,6 +1209,7 @@ export const PosView: React.FC = () => {
               <div className="pt-2 flex justify-end gap-2 border-t border-slate-100 dark:border-slate-800">
                 <button
                   type="button"
+                  disabled={isHoldingOrder}
                   onClick={() => setIsHoldModalOpen(false)}
                   className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 transition-colors"
                 >
@@ -1209,10 +1217,10 @@ export const PosView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-				  disabled={holdMode === "split" ? holdSplitMembers.length < 2 : !holdSingleMember}
+				  disabled={isHoldingOrder || (holdMode === "split" ? holdSplitMembers.length < 2 : !holdSingleMember)}
                   className="px-5 py-2.5 rounded-xl bg-yellow-500 hover:bg-yellow-600 disabled:opacity-50 disabled:cursor-not-allowed text-slate-950 text-xs font-black shadow-md shadow-yellow-500/20 transition-all"
                 >
-                  บันทึกการพักยอด
+                  {isHoldingOrder ? 'กำลังบันทึก…' : 'บันทึกการพักยอด'}
                 </button>
               </div>
             </form>

@@ -46,6 +46,13 @@ func TestBookingSlipStorageIsPrivateAndPathSafe(t *testing.T) {
 	if _, err = readBookingSlip("../../secret"); err == nil {
 		t.Fatal("path traversal must be rejected")
 	}
+	replacement, err := storeBookingSlip("admin-1", "payment-1", raw)
+	if err != nil || replacement.Key == stored.Key {
+		t.Fatalf("replacement overwrote original slip: %v", err)
+	}
+	if loaded, err := readBookingSlip(stored.Key); err != nil || !bytes.Equal(loaded, raw) {
+		t.Fatalf("original slip was lost after replacement: %v", err)
+	}
 }
 
 func TestValidateSlipBytesRejectsSpoofedAndOversizedFiles(t *testing.T) {

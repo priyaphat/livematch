@@ -100,6 +100,8 @@ export interface POSBillingSummary {
   promptPayPayload?: string;
   receiverName?: string;
   lines?: POSBillingLine[];
+  calculatedAt?: string;
+  detailVersion?: string;
 }
 
 export interface POSBillingLine {
@@ -124,6 +126,8 @@ export interface POSReceivable {
   lineCount: number;
   lines: POSBillingLine[];
   calculatedAt: string;
+  summaryOnly?: boolean;
+  detailVersion?: string;
 }
 
 export interface POSPaymentHistory {
@@ -176,6 +180,10 @@ export function listPOSSales(status = 'all', signal?: AbortSignal) {
   return posRequest<{ items: POSSale[]; total: number }>(`/api/admin/pos/sales?status=${encodeURIComponent(status)}`, { signal }).then((result) => result.items);
 }
 
+export function getPOSHeldSale(id: string) {
+  return posRequest<POSSale>(`/api/admin/pos/sales/${encodeURIComponent(id)}`);
+}
+
 export function createPOSSale(input: {
   requestId: string;
   action: 'hold' | 'pay';
@@ -193,7 +201,7 @@ export function createPOSSale(input: {
   replaceSaleIds?: string[];
   items: Array<{ productId: string; quantity: number; note?: string }>;
 }, signal?: AbortSignal) {
-  return posRequest<{ saleId: string; status: string; totalSatang: number; paymentId?: string; billingAccountId?: string; sale?: POSSale; stockBalances?: { id: string; primaryStock: number; secondaryStock: number }[] }>('/api/admin/pos/sales', {
+  return posRequest<{ saleId: string; status: string; totalSatang: number; paymentId?: string; billingAccountId?: string; sale?: POSSale; affectedAccountIds?: string[]; stockBalances?: { id: string; primaryStock: number; secondaryStock: number }[] }>('/api/admin/pos/sales', {
     method: 'POST',
     body: JSON.stringify(input),
     signal,
@@ -208,12 +216,23 @@ export function voidPOSPayment(id: string, note = '') {
   return posRequest<{ status: string; paymentId: string; saleIds: string[] }>(`/api/admin/pos/payments/${encodeURIComponent(id)}/void`, { method: 'POST', body: JSON.stringify({ note }) });
 }
 
-export function getPOSBillingSummary(accountId: string) {
-  return posRequest<POSBillingSummary>(`/api/admin/pos/billing-summary?accountId=${encodeURIComponent(accountId)}`);
+export function getPOSBillingSummary(accountId: string, includeQR = true) {
+  return posRequest<POSBillingSummary>(`/api/admin/pos/billing-summary?accountId=${encodeURIComponent(accountId)}${includeQR ? '' : '&qr=0'}`);
+}
+
+export function getPOSAffectedReceivables(accountIds: string[]) {
+  const params = new URLSearchParams();
+  for (const id of accountIds) params.append('accountId', id);
+  return posRequest<{ items: POSBillingSummary[] }>(`/api/admin/pos/receivables/affected?${params}`).then(result => result.items);
 }
 
 export function listPOSReceivables(search = '') {
   return posRequest<{ items: POSReceivable[] }>(`/api/admin/pos/receivables?page=1&pageSize=100&search=${encodeURIComponent(search)}`).then((result) => result.items);
+}
+
+export function listPOSReceivablesPage(page = 1, pageSize = 20, search = '') {
+  const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize), search, view: 'summary' });
+  return posRequest<{ items: POSReceivable[]; page: number; pageSize: number; total: number; totalPages: number }>(`/api/admin/pos/receivables?${params}`);
 }
 
 export function listPOSPaymentHistory() {

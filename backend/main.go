@@ -347,6 +347,10 @@ func validateProductionConfig() error {
 	if len(strings.TrimSpace(os.Getenv("APP_ENCRYPTION_KEY"))) < 32 {
 		return errors.New("APP_ENCRYPTION_KEY must contain at least 32 characters")
 	}
+	password := strings.TrimSpace(os.Getenv("SUPERADMIN_PASSWORD"))
+	if len(password) < 12 || strings.EqualFold(password, "change-this-password") || strings.EqualFold(password, "livematch") {
+		return errors.New("set a strong SUPERADMIN_PASSWORD of at least 12 characters before deploying to production")
+	}
 	for _, redirect := range configuredGoogleRedirectURLs() {
 		if !strings.HasPrefix(strings.ToLower(redirect), "https://") {
 			return errors.New("all Google redirect URLs must use HTTPS in production")
@@ -373,8 +377,20 @@ func main() {
 			job = a.runMediaMigration
 		case "media-cleanup":
 			job = a.runMediaCleanup
+		case "media-audit":
+			job = a.runMediaAudit
 		}
 		if job != nil {
+			// Mutating media jobs must use the same persistent roots as uploads.
+			// Dry-run remains strictly read-only, including when diagnosing mounts.
+			for _, arg := range os.Args[2:] {
+				if arg == "--apply" || arg == "--apply=true" || arg == "--finalize" || arg == "--finalize=true" {
+					if err := checkMediaStorage(); err != nil {
+						log.Fatal(err)
+					}
+					break
+				}
+			}
 			if err := job(context.Background(), os.Args[2:]); err != nil {
 				log.Fatal(err)
 			}
@@ -392,7 +408,7 @@ func main() {
 	}
 	a.tournamentHub = newTournamentRealtimeHub(db)
 	go a.tournamentHub.run(context.Background())
-	if err := os.MkdirAll(bookingSlipStorageDir(), 0o750); err != nil {
+	if err := checkMediaStorage(); err != nil {
 		log.Fatal(err)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "migrate-booking-slips" {
@@ -1751,6 +1767,17 @@ func (a *app) seedBackofficeSuperadmin(ctx context.Context) error {
 		values ($1, 'Superadmin', $2, true)
 		on conflict (username) do nothing`
 	if passwordConfigured {
+		tx, err := a.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		var previousHash string
+		readErr := tx.QueryRowContext(ctx, `select password_hash from backoffice_users where username=$1 for update`, username).Scan(&previousHash)
+		if readErr != nil && !errors.Is(readErr, sql.ErrNoRows) {
+			return readErr
+		}
+		changed := readErr == nil && bcrypt.CompareHashAndPassword([]byte(previousHash), []byte(password)) != nil
 		// An explicitly configured environment password is authoritative. This
 		// keeps restored databases and changed deployment secrets in sync.
 		query = `
@@ -1760,6 +1787,15 @@ func (a *app) seedBackofficeSuperadmin(ctx context.Context) error {
 				password_hash=excluded.password_hash,
 				active=true,
 				updated_at=now()`
+		if _, err = tx.ExecContext(ctx, query, username, string(hash)); err != nil {
+			return err
+		}
+		if changed {
+			if _, err = tx.ExecContext(ctx, `update backoffice_sessions set revoked_at=coalesce(revoked_at,now()) where username=$1`, username); err != nil {
+				return err
+			}
+		}
+		return tx.Commit()
 	}
 	_, err = a.db.ExecContext(ctx, query, username, string(hash))
 	return err

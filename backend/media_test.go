@@ -6,12 +6,34 @@ import (
 	"encoding/base64"
 	"image"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestLegacyImageUsesBrowserCacheAndETag(t *testing.T) {
+	var buffer bytes.Buffer
+	if err := png.Encode(&buffer, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	value := "data:image/png;base64," + base64.StdEncoding.EncodeToString(buffer.Bytes())
+	w := httptest.NewRecorder()
+	serveLegacyImageValue(w, httptest.NewRequest(http.MethodGet, "/image", nil), value)
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "private, max-age=300" || w.Header().Get("ETag") == "" || !strings.Contains(w.Header().Get("Vary"), "Cookie") {
+		t.Fatalf("headers: %d %v", w.Code, w.Header())
+	}
+	r := httptest.NewRequest(http.MethodGet, "/image", nil)
+	r.Header.Set("If-None-Match", w.Header().Get("ETag"))
+	cached := httptest.NewRecorder()
+	serveLegacyImageValue(cached, r, value)
+	if cached.Code != 304 || cached.Body.Len() != 0 {
+		t.Fatalf("conditional image: %d %d bytes", cached.Code, cached.Body.Len())
+	}
+}
 
 func TestManagedMediaMigrationAndCleanupPostgres(t *testing.T) {
 	dsn := os.Getenv("LIVEMATCH_TEST_DATABASE_URL")
@@ -58,6 +80,26 @@ func TestManagedMediaMigrationAndCleanupPostgres(t *testing.T) {
 	if err := db.QueryRowContext(ctx, "select replacement from media_migration_candidates where source_id=$1", id).Scan(&replacement); err != nil {
 		t.Fatal(err)
 	}
+	// Simulate a file lost after a migration copy but before finalize.
+	var copiedKey string
+	if err := db.QueryRowContext(ctx, "select storage_key from media_files where id=$1", managedImageID(replacement)).Scan(&copiedKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, copiedKey)); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.runMediaAudit(ctx, []string{"--dry-run", "--recover-legacy"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, copiedKey)); !os.IsNotExist(err) {
+		t.Fatalf("dry-run wrote a file: %v", err)
+	}
+	if err := a.runMediaAudit(ctx, []string{"--apply", "--recover-legacy"}); err != nil {
+		t.Fatal(err)
+	}
+	if recovered, err := os.ReadFile(filepath.Join(root, copiedKey)); err != nil || !bytes.Equal(recovered, buffer.Bytes()) {
+		t.Fatalf("legacy recovery did not restore exact bytes: %v", err)
+	}
 	if err := a.runMediaMigration(ctx, []string{"--apply"}); err != nil {
 		t.Fatal(err)
 	}
@@ -73,6 +115,16 @@ func TestManagedMediaMigrationAndCleanupPostgres(t *testing.T) {
 	}
 	if _, err = localImageBytes(ctx, db, "foreign", "admin_branding", current); err == nil {
 		t.Fatal("cross-account media read should fail")
+	}
+	stagedURL, err := writeMediaImage(ctx, db, id, "admin_branding", buffer.Bytes(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, managedImageID(stagedURL)+".png")); err != nil {
+		t.Fatal(err)
+	}
+	if err := externalizeImages(ctx, db, id, "admin_branding", &stagedURL); err == nil {
+		t.Fatal("attached a staged image whose bytes were missing")
 	}
 	orphan, err := writeMediaImage(ctx, db, id, "admin_branding", buffer.Bytes(), false)
 	if err != nil {

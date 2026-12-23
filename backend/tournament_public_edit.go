@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"io"
 	"log"
@@ -495,7 +496,6 @@ func applyPublicPlayerEditFields(entry *publicPlayerEditEntry, members []map[str
 func (a *app) cleanupReplacedPublicPlayerImage(ctx context.Context, entry publicPlayerEditEntry, value string) error {
 	id := managedImageID(value)
 	query := `select storage_key from media_files where id=$1 and owner_scope=$2 and kind='tournament_portrait' and staged_until is null for update`
-	deleteQuery := `delete from media_files where id=$1`
 	rootDir := mediaStorageDir()
 	rootName := "media"
 	args := []any{id, entry.adminID}
@@ -506,7 +506,6 @@ func (a *app) cleanupReplacedPublicPlayerImage(ctx context.Context, entry public
 		}
 		query = `select storage_key from tournament_files where id=$1 and admin_id=$2 and tournament_id=$3
 			and kind in ('team_logo','player_photo') and not staged for update`
-		deleteQuery = `delete from tournament_files where id=$1`
 		args = []any{id, entry.adminID, entry.tournamentID}
 		rootDir, rootName = tournamentFileStorageDir(), "tournament"
 	}
@@ -530,22 +529,18 @@ func (a *app) cleanupReplacedPublicPlayerImage(ctx context.Context, entry public
 	}
 	defer root.Close()
 	info, err := root.Lstat(key)
-	missing := errors.Is(err, os.ErrNotExist)
-	if !missing && (err != nil || !info.Mode().IsRegular()) {
+	if errors.Is(err, os.ErrNotExist) {
+		return nil // Keep metadata so a missing file can still be recovered.
+	}
+	if err != nil || !info.Mode().IsRegular() {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, deleteQuery, id); err != nil {
+	// Keep the old file and metadata until the regular cleanup has verified
+	// that it remained unreferenced for the full retention window.
+	fingerprint := fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
+	if _, err = tx.ExecContext(ctx, `insert into media_orphan_candidates(root_name,storage_key,fingerprint)
+		values($1,$2,$3) on conflict(root_name,storage_key) do update set fingerprint=excluded.fingerprint,first_seen=now()`, rootName, key, fingerprint); err != nil {
 		return err
 	}
-	// Remove the attachment record before unlinking. A failed unlink is picked up by media cleanup.
-	if err = tx.Commit(); err != nil {
-		return err
-	}
-	if !missing {
-		if err = root.Remove(key); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
-	_, err = a.db.ExecContext(ctx, `delete from media_orphan_candidates where root_name=$1 and storage_key=$2`, rootName, key)
-	return err
+	return tx.Commit()
 }

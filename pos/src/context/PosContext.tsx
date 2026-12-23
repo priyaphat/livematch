@@ -50,12 +50,15 @@ import {
 import {
   createPOSSale,
   getPOSBillingSummary,
+  getPOSAffectedReceivables,
+  getPOSHeldSale,
   getPOSSettings,
   listPOSMembers,
   listPOSPaymentHistory,
-  listPOSReceivables,
+  listPOSReceivablesPage,
   listPOSSales,
   POSMember,
+  POSReceivable,
 	POSBillingSummary,
   POSSale,
   POSSettingsRecord,
@@ -143,15 +146,22 @@ interface PosContextType {
 
   // Held Orders
   heldOrders: HeldOrder[];
+  heldPagination: { page: number; pageSize: number; total: number; totalPages: number };
   editingHeldOrder: {
     saleIds: string[];
     billingAccountId?: string;
     customerName: string;
     heldNumber: string;
+    split: boolean;
+    vatRate: number;
+    pricesIncludeTax: boolean;
+    stockLocation: 'primary' | 'secondary';
+    reserved: Record<string, number>;
   } | null;
-  refreshHeldOrders: () => Promise<void>;
+  refreshHeldOrders: (query?: { page: number; pageSize: number; search: string }) => Promise<void>;
+  loadHeldDetails: (accountIds: string[]) => Promise<POSBillingSummary[]>;
   holdCurrentCart: (memberIds: string[], customerNames: string[]) => Promise<boolean>;
-  resumeHeldOrder: (heldId: string) => void;
+  resumeHeldOrder: (heldId: string, saleId?: string) => void;
   deleteHeldOrder: (heldId: string) => void;
   processBatchHeldPayment: (params: {
     heldIds: string[];
@@ -343,6 +353,8 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const [heldOrders, setHeldOrders] = useState<HeldOrder[]>([]);
+  const [heldPagination, setHeldPagination] = useState({ page: 1, pageSize: 20, total: 0, totalPages: 1 });
+  const heldQueryRef = useRef({ page: 1, pageSize: 20, search: '' });
   const [orders, setOrders] = useState<Order[]>([]);
   const [members, setMembers] = useState<POSMember[]>([]);
 
@@ -365,12 +377,21 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'info' | 'error' | 'warning' } | null>(null);
   const checkoutAttemptRef = useRef<{ requestId: string; fingerprint: string } | null>(null);
   const checkoutInFlightRef = useRef(false);
-  const holdRequestIDRef = useRef('');
+  const holdAttemptRef = useRef<{ requestId: string; fingerprint: string } | null>(null);
+  const holdInFlightRef = useRef(false);
+  const recallInFlightRef = useRef(false);
+  const receivableRevisionRef = useRef(0);
+  const pendingReceivableAccountsRef = useRef(new Set<string>());
   const [editingHeldOrder, setEditingHeldOrder] = useState<{
     saleIds: string[];
     billingAccountId?: string;
     customerName: string;
     heldNumber: string;
+    split: boolean;
+    vatRate: number;
+    pricesIncludeTax: boolean;
+    stockLocation: 'primary' | 'secondary';
+    reserved: Record<string, number>;
   } | null>(null);
   const currentPOSActorNameRef = useRef('Admin');
 
@@ -591,20 +612,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     paymentId: sale.paymentId,
   });
 
-  const refreshPOSSales = async (options: { includeMembers?: boolean; includeSettings?: boolean; includeReceivables?: boolean; includePayments?: boolean; skipIfEditing?: boolean } = {}) => {
-    const includeMembers = options.includeMembers !== false;
-    const includeSettings = options.includeSettings !== false;
-    const includeReceivables = options.includeReceivables !== false;
-    const includePayments = options.includePayments === true;
-    const [apiMembers, apiSettings, apiReceivables, apiPayments] = await Promise.all([
-      includeMembers ? listPOSMembers() : Promise.resolve(null),
-      includeSettings ? getPOSSettings() : Promise.resolve(null),
-      includeReceivables ? listPOSReceivables() : Promise.resolve(null),
-      includePayments ? listPOSPaymentHistory() : Promise.resolve(null),
-    ]);
-    if (options.skipIfEditing && isPOSEditing()) return;
-    if (apiMembers) setMembers(apiMembers);
-    if (apiReceivables) setHeldOrders(apiReceivables.map((receivable) => {
+  const receivableToHeldOrder = (receivable: POSReceivable): HeldOrder => {
 	  const posLines = receivable.lines.filter((line) => line.sourceType === 'pos');
 	  const sourceSaleIds: string[] = [...new Set<string>(posLines.map((line) => {
 		const snapshotSaleId = String(line.snapshot?.saleId || '').trim();
@@ -613,7 +621,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 	  }).filter(Boolean))];
 	  const splitAllocations = posLines.filter((line) => line.snapshot?.splitMode === 'equal').map((line) => ({ saleId: String(line.snapshot?.saleId || line.sourceId), count: Number(line.snapshot?.splitCount || 1), position: Number(line.snapshot?.splitPosition || 1), paidCount: Number(line.snapshot?.splitPaidCount || 0), share: line.amountSatang / 100 }));
 	  const posDiscount = posLines.reduce((sum, line) => sum + Number(line.snapshot?.discountSatang || 0), 0) / 100;
-	  const posItems = posLines.flatMap((line) => {
+	  const posItems = posLines.flatMap<CartItem>((line) => {
 		const entries = Array.isArray(line.snapshot?.items) ? line.snapshot.items : [];
 		const splitCount = Number(line.snapshot?.splitCount || 0);
 		if (entries.length === 0) {
@@ -668,8 +676,30 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         matchTotal: receivable.matchTotalSatang / 100,
         posTotal: receivable.posTotalSatang / 100,
 		splitAllocations,
+        summaryOnly: receivable.summaryOnly,
+        detailVersion: receivable.detailVersion,
       } satisfies HeldOrder;
-    }));
+  };
+
+  const refreshPOSSales = async (options: { includeMembers?: boolean; includeSettings?: boolean; includeReceivables?: boolean; includePayments?: boolean; skipIfEditing?: boolean } = {}) => {
+    const revision = receivableRevisionRef.current;
+    const [apiMembers, apiSettings, apiReceivables, apiPayments] = await Promise.all([
+      options.includeMembers !== false ? listPOSMembers() : Promise.resolve(null),
+      options.includeSettings !== false ? getPOSSettings() : Promise.resolve(null),
+      options.includeReceivables !== false ? listPOSReceivablesPage(heldQueryRef.current.page, heldQueryRef.current.pageSize, heldQueryRef.current.search) : Promise.resolve(null),
+      options.includePayments === true ? listPOSPaymentHistory() : Promise.resolve(null),
+    ]);
+    if (options.skipIfEditing && isPOSEditing()) return;
+    if (apiMembers) setMembers(apiMembers);
+    if (apiReceivables && revision === receivableRevisionRef.current) {
+      const pageOrders=apiReceivables.items.map(receivableToHeldOrder);
+      setHeldOrders(current => pageOrders.map(order => {
+        const existing=current.find(item => item.id===order.id);
+        return !existing?.summaryOnly && existing?.detailVersion && existing.detailVersion===order.detailVersion ? existing : order;
+      }));
+      const { page, pageSize, total, totalPages } = apiReceivables;
+      setHeldPagination({ page, pageSize, total, totalPages });
+    }
     if (apiPayments) setOrders(apiPayments.map((payment) => {
       const items: OrderItem[] = [];
       payment.lines.forEach((line) => {
@@ -1087,7 +1117,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     
     let discountAmount = 0;
     if (discountType === 'percent') {
-      discountAmount = (subtotal * discount) / 100;
+      discountAmount = Math.round(subtotal * discount) / 100;
     } else {
       discountAmount = discount;
     }
@@ -1097,13 +1127,15 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let vatAmount = 0;
     let total = netBeforeVat;
 
-    if (settings.vatEnabled && settings.vatType === 'included') {
+    const vatRate = editingHeldOrder?.vatRate ?? (settings.vatEnabled ? settings.vatRate : 0);
+    const pricesIncludeTax = editingHeldOrder?.pricesIncludeTax ?? settings.vatType === 'included';
+    if (vatRate > 0 && pricesIncludeTax) {
       // VAT is already in price: total = netBeforeVat, VAT = netBeforeVat * 7 / 107
-      vatAmount = (netBeforeVat * settings.vatRate) / (100 + settings.vatRate);
+      vatAmount = (netBeforeVat * vatRate) / (100 + vatRate);
       total = netBeforeVat;
-    } else if (settings.vatEnabled) {
+    } else if (vatRate > 0) {
       // VAT is added on top
-      vatAmount = (netBeforeVat * settings.vatRate) / 100;
+      vatAmount = Math.round(netBeforeVat * vatRate) / 100;
       total = netBeforeVat + vatAmount;
     }
 
@@ -1115,7 +1147,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       vatAmount,
       total,
     };
-  }, [cart, discount, discountType, settings.vatEnabled, settings.vatRate, settings.vatType]);
+  }, [cart, discount, discountType, settings.vatEnabled, settings.vatRate, settings.vatType, editingHeldOrder]);
 
   // Customer Display Multi-Layer Synchronization Helper
   const broadcastChannelRef = useRef<BroadcastChannel | null>(null);
@@ -1155,9 +1187,15 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const heldRefreshRef = useRef<Promise<void> | null>(null);
   const lastHeldRefreshRef = useRef(0);
-  const refreshHeldOrders = () => {
-    if (heldRefreshRef.current) return heldRefreshRef.current;
-    if (Date.now() - lastHeldRefreshRef.current < 1000) return Promise.resolve();
+  const refreshHeldOrders = (query?: { page: number; pageSize: number; search: string }) => {
+    const changed = query && JSON.stringify(query) !== JSON.stringify(heldQueryRef.current);
+    if (changed) {
+      heldQueryRef.current = query;
+      receivableRevisionRef.current += 1;
+      pendingReceivableAccountsRef.current.clear();
+    }
+    if (!changed && heldRefreshRef.current) return heldRefreshRef.current;
+    if (!changed && Date.now() - lastHeldRefreshRef.current < 1000) return Promise.resolve();
     lastHeldRefreshRef.current = Date.now();
     const refresh = refreshPOSSales({
       includeMembers: false,
@@ -1166,7 +1204,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       includePayments: false,
       skipIfEditing: true,
     }).finally(() => {
-      heldRefreshRef.current = null;
+      if (heldRefreshRef.current === refresh) heldRefreshRef.current = null;
     });
     heldRefreshRef.current = refresh;
     return refresh;
@@ -1474,6 +1512,12 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Cart operations
   const addToCart = (product: Product, quantity = 1, note = '') => {
+    if (holdInFlightRef.current || checkoutInFlightRef.current) return;
+    if (editingHeldOrder) {
+      const previous = cart.find(item => item.product.id === product.id)?.product;
+      const stock = editingHeldOrder.stockLocation === 'secondary' ? product.secondaryStock : product.primaryStock;
+      product = { ...product, ...(previous ? { price: previous.price, cost: previous.cost, name: previous.name } : {}), stock: stock + (editingHeldOrder.reserved[product.id] || 0) };
+    }
     if (product.trackStock && product.stock <= 0) {
       showToast(`สินค้า "${product.name}" หมดสต็อกแล้ว!`, 'error');
       playBeep('alert');
@@ -1502,6 +1546,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateCartQuantity = (productId: string, quantity: number) => {
+    if (holdInFlightRef.current || checkoutInFlightRef.current) return;
     if (quantity <= 0) {
       removeFromCart(productId);
       return;
@@ -1523,6 +1568,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateCartItemNote = (productId: string, note: string) => {
+    if (holdInFlightRef.current || checkoutInFlightRef.current) return;
     setCart((prevCart) =>
       prevCart.map((item) =>
         item.product.id === productId ? { ...item, note } : item
@@ -1531,22 +1577,23 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const removeFromCart = (productId: string) => {
+    if (holdInFlightRef.current || checkoutInFlightRef.current) return;
     setCart((prevCart) => prevCart.filter((item) => item.product.id !== productId));
     playBeep('alert');
   };
 
-  const clearCart = () => {
-    const shouldRestoreHeldList = editingHeldOrder !== null;
+  const resetCart = () => {
     setCart([]);
     setDiscountState(0);
     setEditingHeldOrder(null);
-    holdRequestIDRef.current = '';
-    if (shouldRestoreHeldList) {
-      void refreshPOSSales({ includeMembers: false, includeSettings: false, includePayments: false });
-    }
+    holdAttemptRef.current = null;
+  };
+  const clearCart = () => {
+    if (!holdInFlightRef.current && !checkoutInFlightRef.current) resetCart();
   };
 
   const setDiscount = (amount: number, type: 'amount' | 'percent' = 'amount') => {
+    if (holdInFlightRef.current || checkoutInFlightRef.current) return;
     setDiscountState(amount);
     setDiscountTypeState(type);
   };
@@ -1565,7 +1612,45 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [cart, cartTotals, discount, discountType]);
 
   // Held Orders (พักยอดบิล)
+  const applyStockBalances = (balances: { id: string; primaryStock: number; secondaryStock: number }[]) => {
+    catalogRevisionRef.current += 1;
+    const byId = new Map(balances.map(balance => [balance.id, balance]));
+    setProducts(current => current.map(product => {
+      const balance = byId.get(product.id);
+      if (!balance) return product;
+      return { ...product, primaryStock: balance.primaryStock, secondaryStock: balance.secondaryStock,
+        totalStock: balance.primaryStock + balance.secondaryStock,
+        stock: settings.secondaryStockEnabled && settings.saleStockLocation === 'secondary' ? balance.secondaryStock : balance.primaryStock };
+    }));
+  };
+
+  const refreshAffectedReceivables = async (accountIds: string[]): Promise<POSBillingSummary[]> => {
+    for (const id of accountIds.filter(Boolean)) pendingReceivableAccountsRef.current.add(id);
+    const revision = ++receivableRevisionRef.current;
+    const ids = [...pendingReceivableAccountsRef.current];
+    if (!ids.length) return [];
+    const batches: string[][] = [];
+    for (let start = 0; start < ids.length; start += 50) batches.push(ids.slice(start, start + 50));
+    const results = (await Promise.all(batches.map(getPOSAffectedReceivables))).flat();
+    if (revision !== receivableRevisionRef.current) return results.filter(summary=>accountIds.includes(summary.billingAccountId));
+    const changes = new Map<string, HeldOrder | null>();
+    for (const summary of results) {
+      const lines = summary.lines || [];
+      changes.set(summary.billingAccountId, lines.length === 0 ? null : receivableToHeldOrder({ ...summary, lines, lineCount: lines.length, calculatedAt: summary.calculatedAt || new Date().toISOString() }));
+      pendingReceivableAccountsRef.current.delete(summary.billingAccountId);
+    }
+    setHeldOrders(current => {
+      const merged = current.filter(order => !changes.has(order.id));
+      const currentIds = new Set(current.map(order => order.id));
+      const query = heldQueryRef.current;
+      for (const order of changes.values()) if (order && (currentIds.has(order.id) || (query.page === 1 && !query.search))) merged.push(order);
+      return merged.sort((a,b) => (a.customerName || '').localeCompare(b.customerName || '', 'th')).slice(0,query.pageSize);
+    });
+    return results.filter(summary=>accountIds.includes(summary.billingAccountId));
+  };
+
   const holdCurrentCart = async (memberIds: string[], customerNames: string[]): Promise<boolean> => {
+    if (holdInFlightRef.current || checkoutInFlightRef.current) return false;
     if (cart.length === 0) {
       showToast('ไม่มีสินค้าในตะกร้าสำหรับพักยอด', 'warning');
       return false;
@@ -1576,55 +1661,80 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return false;
     }
 	const isSplit = !editedOrder && memberIds.length > 1;
-    try {
-      const requestId = holdRequestIDRef.current || crypto.randomUUID(); holdRequestIDRef.current = requestId;
-      const result = await createPOSSale({
-        requestId, action: 'hold', buyerType: editedOrder ? 'anonymous' : 'member', buyerId: editedOrder ? undefined : isSplit ? undefined : memberIds[0],
+    const input = {
+        action: 'hold' as const, buyerType: editedOrder ? 'anonymous' as const : 'member' as const, buyerId: editedOrder ? undefined : isSplit ? undefined : memberIds[0],
 		buyerIds: isSplit ? memberIds : undefined, splitMode: isSplit ? 'equal' : 'none',
         discountType, discountAmountSatang: discountType === 'amount' ? Math.round(discount * 100) : 0,
         discountRateBps: discountType === 'percent' ? Math.round(discount * 100) : 0,
         expectedTotalSatang: Math.round(cartTotals.total * 100),
         replaceSaleIds: editedOrder?.saleIds || [],
         items: cart.map((item) => ({ productId: item.product.id, quantity: item.quantity, note: item.note })),
-      });
-      clearCart();
-      holdRequestIDRef.current = '';
-      await Promise.all([refreshPOSCatalog(), refreshPOSSales(), refreshPOSStock()]);
-      playBeep('success');
+      };
+    const fingerprint = JSON.stringify(input);
+    const previous = holdAttemptRef.current;
+    if (previous && previous.fingerprint !== fingerprint) { showToast('กรุณายืนยันรายการพักยอดเดิมอีกครั้งก่อนเปลี่ยนข้อมูล', 'warning'); return false; }
+    const attempt = previous || { requestId: crypto.randomUUID(), fingerprint };
+    holdAttemptRef.current = attempt;
+    holdInFlightRef.current = true;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 20000);
+    try {
+      const result = await createPOSSale({ ...input, splitMode: isSplit ? 'equal' : 'none', requestId: attempt.requestId }, controller.signal);
+      if (!result.saleId || result.status !== 'open') throw new Error('ยังไม่ได้รับการยืนยันว่าบิลถูกพัก กรุณาลองรายการเดิม');
+      if (result.stockBalances) applyStockBalances(result.stockBalances);
+      else void refreshPOSCatalog().catch(() => undefined);
+      resetCart();
       const heldFor = editedOrder?.customerName || customerNames[0];
       showToast(`${isSplit ? `พักยอดแบบหาร ${memberIds.length} คน` : `พักบิลของ ${heldFor}`} เรียบร้อยแล้ว (${result.saleId})`, 'success');
+      const accountIds = result.affectedAccountIds || [result.billingAccountId || editedOrder?.billingAccountId || ''];
+      void refreshAffectedReceivables(accountIds).catch(() => undefined);
+      try { playBeep('success'); } catch { /* the sale is committed */ }
       return true;
     } catch (requestError) {
+      if (requestError instanceof POSApiError && requestError.status >= 400 && requestError.status < 500 && requestError.status !== 408 && !previous) holdAttemptRef.current = null;
       showToast(requestError instanceof Error ? requestError.message : 'พักยอดไม่สำเร็จ', 'error');
       return false;
+    } finally {
+      window.clearTimeout(timeout);
+      holdInFlightRef.current = false;
     }
   };
 
-  const resumeHeldOrder = (heldId: string) => {
+  const resumeHeldOrder = (heldId: string, requestedSaleId?: string) => {
     const found = heldOrders.find((h) => h.id === heldId);
-    if (!found) return;
-	if (found.splitAllocations?.some((split) => split.paidCount > 0)) {
+    if (!found || recallInFlightRef.current) return;
+    const saleId = requestedSaleId || (found.sourceSaleIds?.length === 1 ? found.sourceSaleIds[0] : '');
+    if (!saleId || !found.sourceSaleIds?.includes(saleId)) { showToast('กรุณาเลือกบิล POS ที่ต้องการแก้ไข', 'warning'); return; }
+	if (found.splitAllocations?.some((split) => split.saleId === saleId && split.paidCount > 0)) {
 	  showToast('ดึงบิลหารกลับไม่ได้ เพราะมีสมาชิกบางคนชำระแล้ว กรุณาคืนเงินให้ครบก่อนแก้ไขทั้งชุด', 'error');
 	  return;
 	}
     if (cart.length > 0 && !window.confirm('มีสินค้าอยู่ในตะกร้า ต้องการแทนที่ด้วยรายการพักยอดนี้หรือไม่?')) return;
+    recallInFlightRef.current = true;
     void (async () => {
       try {
-	const saleIds = found.sourceSaleIds || [];
-		if (saleIds.length === 0) { showToast('ยอด Match เรียกกลับไปแก้ไขในหน้าขายไม่ได้', 'warning'); return; }
-		if (saleIds.length !== 1 || found.splitAllocations?.length) { showToast('ดึงกลับมาแก้ไขได้ครั้งละ 1 บิลที่ไม่ได้หารเท่านั้น', 'warning'); return; }
-		const editableItems = found.items.filter((item) => !item.product.id.startsWith('billing-match-') && !item.product.id.startsWith('billing-pos-'));
-		if (editableItems.length === 0) { showToast('ไม่พบรหัสสินค้าจริงในบิลนี้ กรุณารีเฟรชข้อมูลก่อน', 'error'); return; }
+		const sale = await getPOSHeldSale(saleId);
+        const reserved: Record<string, number> = {};
+        for (const item of sale.items) if (item.stockTracked) reserved[item.productId] = (reserved[item.productId] || 0) + item.quantity;
+        const editableItems: CartItem[] = sale.items.map(item => {
+          const catalog = products.find(product => product.id === item.productId);
+          const stock = catalog ? (sale.stockLocation === 'secondary' ? catalog.secondaryStock : catalog.primaryStock) : 0;
+          const product: Product = { ...(catalog || { id: item.productId, sku: item.sku, category: 'POS', primaryStock: 0, secondaryStock: 0, totalStock: 0, minStockAlert: 0, image: DEFAULT_PRODUCT_IMAGE, unit: 'ชิ้น', status: 'inactive' as const }), name: item.productName, price: item.unitPriceSatang / 100, cost: (item.unitCostSatang || 0) / 100, stock: stock + (reserved[item.productId] || 0), trackStock: catalog?.trackStock ?? !!item.stockTracked };
+          return { product, quantity: item.quantity, note: item.note };
+        });
+        if (!editableItems.length || editableItems.some(item => !item.product.id)) throw new Error('บิลนี้มีรายการสินค้าที่ไม่สามารถแก้ไขได้');
 		setEditingHeldOrder({
-		  saleIds,
-		  billingAccountId: found.billingAccountId,
-		  customerName: found.customerName || 'ไม่ระบุชื่อ',
-		  heldNumber: found.heldNumber,
+		  saleIds: [sale.id],
+		  billingAccountId: sale.billingAccountId || found.billingAccountId,
+		  customerName: sale.buyerName || found.customerName || 'ไม่ระบุชื่อ',
+		  heldNumber: sale.id,
+          split: sale.splitMode === 'equal', vatRate: sale.vatRateBps / 100, pricesIncludeTax: sale.pricesIncludeTax, stockLocation: sale.stockLocation, reserved,
 		});
-		setCart(editableItems); setDiscountState(found.discount); setDiscountTypeState(found.discountType); setActiveTab('pos');
-		setHeldOrders((current) => current.filter((item) => item.id !== found.id));
+		setCart(editableItems); setDiscountState(sale.discountType === 'percent' ? sale.discountRateBps / 100 : sale.discountSatang / 100); setDiscountTypeState(sale.discountType); setActiveTab('pos');
+		holdAttemptRef.current = null;
 		showToast(`เปิดบิล ${found.heldNumber} เพื่อแก้ไขแล้ว สต็อกยังคงถูกจองไว้จนกว่าจะบันทึก`, 'success');
       } catch (requestError) { showToast(requestError instanceof Error ? requestError.message : 'เรียกบิลไม่สำเร็จ', 'error'); }
+      finally { recallInFlightRef.current = false; }
     })();
   };
 
@@ -1874,7 +1984,8 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     referenceNumber?: string;
     customerNote?: string;
   }): Promise<Order | null> => {
-    if (checkoutInFlightRef.current || cart.length === 0) return null;
+    if (checkoutInFlightRef.current || holdInFlightRef.current || cart.length === 0) return null;
+    if (editingHeldOrder?.split) { showToast('กรุณาพักบิลหารหลังแก้ไข แล้วชำระแต่ละส่วนจากหน้าบิล', 'warning'); return null; }
     const input = {
       action: 'pay' as const, buyerType: 'anonymous' as const, method: paymentMethod,
       discountType, discountAmountSatang: discountType === 'amount' ? Math.round(discount * 100) : 0,
@@ -1913,25 +2024,14 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       const completedOrder = saleToOrder(completedSale);
       setOrders(current => [completedOrder, ...current.filter(order => order.id !== completedOrder.id)]);
-      if (editingHeldOrder) {
-        const replaced = new Set([editingHeldOrder.heldNumber, ...editingHeldOrder.saleIds]);
-        setHeldOrders(current => current.filter(order => !replaced.has(order.id)));
-      }
+      if (editingHeldOrder) void refreshAffectedReceivables(result.affectedAccountIds || [editingHeldOrder.billingAccountId || '']).catch(() => undefined);
       if (result.stockBalances) {
-        catalogRevisionRef.current += 1;
-        const balances = new Map(result.stockBalances.map(balance => [balance.id, balance]));
-        setProducts(current => current.map(product => {
-          const balance = balances.get(product.id);
-          if (!balance) return product;
-          return { ...product, primaryStock: balance.primaryStock, secondaryStock: balance.secondaryStock,
-            totalStock: balance.primaryStock + balance.secondaryStock,
-            stock: settings.secondaryStockEnabled && settings.saleStockLocation === 'secondary' ? balance.secondaryStock : balance.primaryStock };
-        }));
+        applyStockBalances(result.stockBalances);
       } else {
         void refreshPOSCatalog();
       }
       checkoutAttemptRef.current = null;
-      clearCart();
+      resetCart();
       setSelectedOrderForReceipt(completedOrder);
       broadcastCustomerDisplay({ type: 'ORDER_COMPLETED', payload: { order: completedOrder } });
       showToast(`ชำระเงินสำเร็จ บิลเลขที่ ${result.saleId}`, 'success');
@@ -2192,8 +2292,10 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setDiscount,
         cartTotals,
         heldOrders,
+        heldPagination,
         editingHeldOrder,
         refreshHeldOrders,
+        loadHeldDetails: refreshAffectedReceivables,
         holdCurrentCart,
         resumeHeldOrder,
         deleteHeldOrder,

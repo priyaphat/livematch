@@ -74,8 +74,15 @@ func TestTournamentLegacyEntryImageChecksScopePostgres(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		a.handlePublicTournamentRoutes(w, httptest.NewRequest(http.MethodGet, path, nil))
-		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "private, no-store" {
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "private, no-cache" || w.Header().Get("ETag") == "" {
 			t.Fatalf("%s returned %d, headers %v", slot, w.Code, w.Header())
+		}
+		conditional := httptest.NewRequest(http.MethodGet, path, nil)
+		conditional.Header.Set("If-None-Match", w.Header().Get("ETag"))
+		revalidated := httptest.NewRecorder()
+		a.handlePublicTournamentRoutes(revalidated, conditional)
+		if revalidated.Code != http.StatusNotModified || revalidated.Body.Len() != 0 {
+			t.Fatalf("%s revalidation returned %d", slot, revalidated.Code)
 		}
 	}
 	for _, token := range []string{"", "incorrect", "different-token"} {

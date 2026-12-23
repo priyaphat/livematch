@@ -1,3 +1,10 @@
 tmp
 *.test
+.git
+.env
+.env.*
+secrets
+*.pem
+*.key
+*.log
 

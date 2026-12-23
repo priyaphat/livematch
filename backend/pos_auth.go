@@ -909,6 +909,15 @@ func authorizePOSPath(w http.ResponseWriter, user adminUser, method, path string
 		}
 		return requirePOSPermission(w, user, "settings")
 	}
+	if method == http.MethodGet && strings.HasPrefix(path, "settings/image/") {
+		if path == "settings/image/logo" {
+			return requirePOSPermission(w, user, "settings")
+		}
+		if hasPOSPermission(user, "settings") || hasPOSPermission(user, "sales") || hasPOSPermission(user, "bills") {
+			return true
+		}
+		return requirePOSPermission(w, user, "settings")
+	}
 	if method == http.MethodPost && (path == "stock/batch" || (strings.HasPrefix(path, "stock/batches/") && strings.HasSuffix(path, "/cancel")) || (strings.HasPrefix(path, "products/") && strings.HasSuffix(path, "/stock"))) {
 		return requirePOSPermission(w, user, "stock") && requirePOSPermission(w, user, "stock_adjust")
 	}
@@ -946,7 +955,7 @@ func authorizePOSPath(w http.ResponseWriter, user adminUser, method, path string
 	if method == http.MethodPost && path == "members" {
 		return requirePOSPermission(w, user, "sales") && requirePOSPermission(w, user, "member_create")
 	}
-	if path == "receivables" || path == "payment-history" || path == "billing-summary" || path == "settlements" {
+	if path == "receivables" || path == "receivables/affected" || path == "payment-history" || path == "billing-summary" || path == "settlements" {
 		if hasPOSPermission(user, "bills") || hasPOSPermission(user, "sales") {
 			return true
 		}

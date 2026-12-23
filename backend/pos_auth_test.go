@@ -875,9 +875,26 @@ func TestPOSEditHeldSaleStockDiscountAndProfitIntegration(t *testing.T) {
 		t.Fatalf("hold status=%d payload=%#v", status, held)
 	}
 	heldID := held["saleId"].(string)
+	if held["sale"] == nil || held["stockBalances"] == nil || held["affectedAccountIds"] == nil {
+		t.Fatalf("hold must return compact sale, stock and affected accounts: %#v", held)
+	}
 	var originalAccountID string
 	if err = db.QueryRow(`select billing_account_id from pos_sales where id=$1`, heldID).Scan(&originalAccountID); err != nil {
 		t.Fatal(err)
+	}
+	summaryPage := httptest.NewRecorder()
+	a.writePOSReceivables(summaryPage, httptest.NewRequest(http.MethodGet, "/api/admin/pos/receivables?view=summary&search=Edit%20Product&page=1&pageSize=10", nil), adminID)
+	var page struct {
+		Items []billingReceivable
+		Total int
+	}
+	if err = json.Unmarshal(summaryPage.Body.Bytes(), &page); err != nil || summaryPage.Code != 200 || page.Total != 1 || len(page.Items) != 1 || !page.Items[0].SummaryOnly || strings.Contains(string(page.Items[0].Lines[0].Snapshot), `"items"`) {
+		t.Fatalf("summary must omit detailed items: %d %s %v", summaryPage.Code, summaryPage.Body.String(), err)
+	}
+	detail := httptest.NewRecorder()
+	a.writePOSAffectedReceivables(detail, httptest.NewRequest(http.MethodGet, "/api/admin/pos/receivables/affected?accountId="+originalAccountID, nil), adminID)
+	if detail.Code != 200 || !strings.Contains(detail.Body.String(), productID) || !strings.Contains(detail.Body.String(), page.Items[0].DetailVersion) {
+		t.Fatalf("affected bill did not return matching item detail: %d %s", detail.Code, detail.Body.String())
 	}
 	if snapshot := string(a.posSaleBillingSnapshot(t.Context(), adminID, heldID)); !strings.Contains(snapshot, `"productId":"`+productID+`"`) || !strings.Contains(snapshot, `"unitCostSatang":4000`) {
 		t.Fatalf("editable billing snapshot lost product identity or cost: %s", snapshot)
@@ -946,6 +963,47 @@ func TestPOSEditHeldSaleStockDiscountAndProfitIntegration(t *testing.T) {
 		t.Fatalf("split discount hold status=%d payload=%#v", status, split)
 	}
 	splitSaleID := split["saleId"].(string)
+	// Recall a whole unpaid split while the original stock remains reserved.
+	read := httptest.NewRecorder()
+	a.writePOSHeldSale(read, httptest.NewRequest(http.MethodGet, "/api/admin/pos/sales/"+splitSaleID, nil), adminID, splitSaleID)
+	if read.Code != 200 {
+		t.Fatalf("read unpaid split: %d %s", read.Code, read.Body.String())
+	}
+	// A change to the current catalog price must not reprice the existing bill.
+	if _, err = db.Exec(`update pos_products set price_thb=120,price_satang=12000 where id=$1`, productID); err != nil {
+		t.Fatal(err)
+	}
+	editSplit := map[string]any{"requestId": "edit-split-" + randHex(4), "replaceSaleIds": []string{splitSaleID}, "action": "hold", "buyerType": "anonymous", "expectedTotalSatang": 20000, "items": []map[string]any{{"productId": productID, "quantity": 1, "note": "A"}, {"productId": productID, "quantity": 1, "note": "B"}}}
+	status, editedSplit := requestSale(editSplit)
+	if status != 201 {
+		t.Fatalf("edit split: %d %#v", status, editedSplit)
+	}
+	editedSplitID := editedSplit["saleId"].(string)
+	_ = db.QueryRow(`select stock_quantity from pos_products where id=$1`, productID).Scan(&stock)
+	if stock != 2 {
+		t.Fatalf("duplicate product lines deducted incorrect stock: %d", stock)
+	}
+	if code, duplicate := requestSale(editSplit); code != 200 || duplicate["saleId"] != editedSplitID {
+		t.Fatalf("duplicate hold: %d %#v", code, duplicate)
+	}
+	var oldSplits, newSplits int
+	_ = db.QueryRow(`select count(*) from pos_sale_splits where sale_id=$1 and status='void'`, splitSaleID).Scan(&oldSplits)
+	_ = db.QueryRow(`select count(*) from pos_sale_splits where sale_id=$1 and status='open'`, editedSplitID).Scan(&newSplits)
+	if oldSplits != 2 || newSplits != 2 {
+		t.Fatalf("split replacement old=%d new=%d", oldSplits, newSplits)
+	}
+	status, reducedSplit := requestSale(map[string]any{"requestId": "reduce-split-" + randHex(4), "replaceSaleIds": []string{editedSplitID}, "action": "hold", "buyerType": "anonymous", "expectedTotalSatang": 10000, "items": []map[string]any{{"productId": productID, "quantity": 1}}})
+	if status != 201 {
+		t.Fatalf("reduce split: %d %#v", status, reducedSplit)
+	}
+	splitSaleID = reducedSplit["saleId"].(string)
+	_ = db.QueryRow(`select stock_quantity from pos_products where id=$1`, productID).Scan(&stock)
+	if stock != 3 {
+		t.Fatalf("reduce split stock=%d want 3", stock)
+	}
+	if _, err = db.Exec(`update pos_products set price_thb=100,price_satang=10000 where id=$1`, productID); err != nil {
+		t.Fatal(err)
+	}
 	var splitAccountID string
 	if err = db.QueryRow(`select billing_account_id from pos_sale_splits where sale_id=$1 order by position limit 1`, splitSaleID).Scan(&splitAccountID); err != nil {
 		t.Fatal(err)
@@ -956,6 +1014,9 @@ func TestPOSEditHeldSaleStockDiscountAndProfitIntegration(t *testing.T) {
 	}
 	if splitPaid.TotalSatang != 4000 {
 		t.Fatalf("discounted split payment=%d want 4000", splitPaid.TotalSatang)
+	}
+	if code, blocked := requestSale(map[string]any{"requestId": "paid-split-" + randHex(4), "replaceSaleIds": []string{splitSaleID}, "action": "hold", "buyerType": "anonymous", "items": []map[string]any{{"productId": productID, "quantity": 1}}}); code != 409 {
+		t.Fatalf("partially paid split allowed edit: %d %#v", code, blocked)
 	}
 	var splitParentTotal, splitShares int64
 	if err = db.QueryRow(`select s.total_satang,(select sum(share_satang) from pos_sale_splits where sale_id=s.id) from pos_sales s where s.id=$1`, splitSaleID).Scan(&splitParentTotal, &splitShares); err != nil {

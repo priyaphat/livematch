@@ -4,3 +4,8 @@ dev-dist
 .git
 *.log
 server.ts
+.env
+.env.*
+secrets
+*.pem
+*.key

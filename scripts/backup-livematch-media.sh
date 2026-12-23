@@ -30,7 +30,8 @@ mount_source() {
 booking=$(mount_source /var/lib/livematch/booking-slips)
 tournament=$(mount_source /var/lib/livematch/tournament-files)
 media=$(mount_source /var/lib/livematch/media)
-for root in "$booking" "$tournament" "$media"; do
+bells=$(mount_source /var/lib/livematch/announcement-bells)
+for root in "$booking" "$tournament" "$media" "$bells"; do
   if [ -z "$root" ] || [ ! -d "$root" ]; then
     echo 'A required LiveMatch file volume could not be located' >&2
     exit 1
@@ -42,7 +43,7 @@ test -s "$work"
 "$docker" exec -i "$postgres" pg_restore --list <"$work" >/dev/null
 mv -f "$work" "$dump"
 
-# One Restic snapshot pairs the database dump with the three file roots.
+# One Restic snapshot pairs the database dump with all uploaded file roots.
 # Unchanged file chunks are reused automatically across snapshots.
-restic backup --tag livematch --tag "livematch-$stamp" -- "$dump" "$booking" "$tournament" "$media"
+restic backup --tag livematch --tag "livematch-$stamp" -- "$dump" "$booking" "$tournament" "$media" "$bells"
 "$docker" exec "$backend" livematch-backend media-cleanup "$mode"

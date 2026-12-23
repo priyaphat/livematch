@@ -51,6 +51,7 @@ func (a *app) migrateMediaSchema(ctx context.Context) error {
 
 type mediaWriter interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
 func writeMediaImage(ctx context.Context, db mediaWriter, owner, kind string, raw []byte, staged bool) (string, error) {
@@ -109,6 +110,46 @@ func writeMediaImage(ctx context.Context, db mediaWriter, owner, kind string, ra
 	return mediaURLPrefix + id, nil
 }
 
+// Store a new uniquely named upload, validate the actual bytes on disk and
+// publish atomically. Never overwrite an existing referenced upload.
+func writeVerifiedUpload(directory, key string, raw []byte) error {
+	if !filepath.IsLocal(filepath.FromSlash(key)) {
+		return errors.New("invalid upload path")
+	}
+	if err := os.MkdirAll(directory, 0o750); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	key = filepath.FromSlash(key)
+	if err = root.MkdirAll(filepath.Dir(key), 0o750); err != nil {
+		return err
+	}
+	tmp := key + "." + randHex(8) + ".tmp"
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
+	if err != nil {
+		return err
+	}
+	defer root.Remove(tmp)
+	_, err = f.Write(raw)
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err = verifyMediaFile(root, mediaAuditRecord{key: tmp, size: int64(len(raw)), checksum: fmt.Sprintf("%x", sha256.Sum256(raw))}); err != nil {
+		return err
+	}
+	return root.Link(tmp, key)
+}
+
 func externalizeImage(ctx context.Context, db mediaWriter, owner, kind, value string) (string, error) {
 	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(value)), "data:image/") {
 		return value, nil
@@ -123,6 +164,25 @@ func externalizeImage(ctx context.Context, db mediaWriter, owner, kind, value st
 func externalizeImages(ctx context.Context, db mediaWriter, owner, kind string, values ...*string) error {
 	for _, value := range values {
 		if id := managedImageID(*value); id != "" {
+			// Verify only a newly staged attachment. An old missing image should
+			// not prevent an otherwise unrelated settings or product edit.
+			var record mediaAuditRecord
+			var staged bool
+			if err := db.QueryRowContext(ctx, `select storage_key,sha256,size_bytes,staged_until is not null from media_files
+				where id=$1 and owner_scope=$2 and kind=$3 and (staged_until is null or staged_until>now()) for update`, id, owner, kind).Scan(&record.key, &record.checksum, &record.size, &staged); err != nil {
+				return errors.New("รูปที่อัปโหลดไม่ถูกต้องหรือหมดอายุ")
+			}
+			if staged {
+				root, err := os.OpenRoot(mediaStorageDir())
+				if err != nil {
+					return err
+				}
+				err = verifyMediaFile(root, record)
+				root.Close()
+				if err != nil {
+					return errors.New("ไม่พบไฟล์รูปที่อัปโหลด กรุณาอัปโหลดใหม่")
+				}
+			}
 			result, err := db.ExecContext(ctx, `update media_files set staged_until=null
 				where id=$1 and owner_scope=$2 and kind=$3 and (staged_until is null or staged_until>now())`, id, owner, kind)
 			if err != nil {
@@ -224,6 +284,20 @@ func localImageBytes(ctx context.Context, db *sql.DB, owner, kind, value string)
 	return readManagedImage(key)
 }
 
+// A legacy value may represent an earlier upload. Only use it if it matches
+// the current file's metadata exactly.
+func (a *app) matchLegacyMedia(ctx context.Context, id, owner, kind string, raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var checksum string
+	var size int64
+	if err := a.db.QueryRowContext(ctx, `select sha256,size_bytes from media_files where id=$1 and owner_scope=$2 and kind=$3`, id, owner, kind).Scan(&checksum, &size); err != nil {
+		return false
+	}
+	return size == int64(len(raw)) && strings.EqualFold(checksum, fmt.Sprintf("%x", sha256.Sum256(raw)))
+}
+
 // Serves an authenticated legacy image while the original is awaiting migration.
 func serveLegacyImageValue(w http.ResponseWriter, r *http.Request, value string) {
 	if managedImageID(value) != "" {
@@ -242,6 +316,8 @@ func serveLegacyImageValue(w http.ResponseWriter, r *http.Request, value string)
 	}
 	w.Header().Set("Content-Type", mime)
 	w.Header().Set("Cache-Control", "private, max-age=300")
+	w.Header().Add("Vary", "Cookie")
+	w.Header().Set("ETag", `"`+fmt.Sprintf("%x", sha256.Sum256(raw))+`"`)
 	http.ServeContent(w, r, "image", time.Time{}, bytes.NewReader(raw))
 }
 
@@ -258,7 +334,16 @@ func (a *app) serveManagedImage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if staged.Valid || kind == "support" || kind == "coin_slip" || kind == "booking_slip" || kind == "director_document" {
+		w.Header().Set("Cache-Control", "private, no-store")
+	} else {
+		w.Header().Set("Cache-Control", "private, max-age=3600")
+		w.Header().Add("Vary", "Cookie")
+		w.Header().Set("ETag", `"`+id+`"`)
+	}
 	if err := serveManagedImageFile(w, r, key, mime); err != nil {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Del("ETag")
 		http.NotFound(w, r)
 	}
 }
@@ -342,7 +427,6 @@ func serveManagedImageFile(w http.ResponseWriter, r *http.Request, key, mime str
 		return fmt.Errorf("invalid media file: %s", key)
 	}
 	w.Header().Set("Content-Type", mime)
-	w.Header().Set("Cache-Control", "private, max-age=300")
 	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
 	return nil
 }

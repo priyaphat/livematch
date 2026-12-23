@@ -665,7 +665,7 @@ func (a *app) tournamentDashboard(w http.ResponseWriter, r *http.Request) {
 		coalesce(to_char(t.end_at at time zone 'Asia/Bangkok','YYYY-MM-DD'),t.settings->>'endDate',''),
 		t.max_participants,t.version,t.public_token,jsonb_build_object(
 			'emblemUrl',case
-				when t.settings->>'emblemUrl' ilike 'data:image/%' then '/api/tournament/tournaments/'||t.id||'/emblem?v='||t.version::text
+				when t.settings->>'emblemUrl' ilike 'data:image/%' then '/api/tournament/tournaments/'||t.id||'/emblem?v='||md5(t.settings->>'emblemUrl')
 				when t.settings->>'emblemUrl' not ilike 'data:%' then t.settings->>'emblemUrl' end,
 			'divisions',coalesce((select jsonb_agg(jsonb_build_object('enabled',d->'enabled'))
 				from jsonb_array_elements(case when jsonb_typeof(t.settings->'divisions')='array' then t.settings->'divisions' else '[]'::jsonb end) d),'[]'::jsonb)),
@@ -4602,10 +4602,10 @@ func publicTournamentEntryStatus(documentStatus, paymentStatus string, waiting, 
 	return "pending_payment"
 }
 
-func publicTournamentRosterImage(source, id, slot, token string, version int64) string {
+func publicTournamentRosterImage(source, id, slot, token string, _ int64) string {
 	if strings.HasPrefix(source, "data:image/") {
 		return "/api/public-tournament/entry-image/" + url.PathEscape(id) + "/" + slot +
-			"?token=" + url.QueryEscape(token) + "&v=" + strconv.FormatInt(version, 10)
+			"?token=" + url.QueryEscape(token) + "&v=" + tokenDigest(source)
 	}
 	if strings.HasPrefix(source, "data:") {
 		return ""
@@ -5440,6 +5440,13 @@ func (a *app) downloadTournamentFile(w http.ResponseWriter, r *http.Request, fil
 	}
 	w.Header().Set("Content-Type", mime)
 	w.Header().Set("Content-Disposition", `inline; filename="`+fileID+filepath.Ext(target)+`"`)
+	if kind == "payment_slip" || kind == "director_document" {
+		w.Header().Set("Cache-Control", "private, no-store")
+	} else {
+		w.Header().Set("Cache-Control", "private, max-age=3600")
+		w.Header().Add("Vary", "Cookie")
+		w.Header().Set("ETag", `"`+fileID+`"`)
+	}
 	http.ServeContent(w, r, fileID+filepath.Ext(target), info.ModTime(), file)
 }
 
@@ -5475,7 +5482,8 @@ func (a *app) servePublicTournamentPoster(w http.ResponseWriter, r *http.Request
 		return
 	}
 	w.Header().Set("Content-Type", mime)
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	w.Header().Set("Cache-Control", "private, max-age=300")
+	w.Header().Set("ETag", `"`+fileID+`"`)
 	w.Header().Set("Content-Disposition", `inline; filename="`+fileID+filepath.Ext(target)+`"`)
 	http.ServeContent(w, r, fileID+filepath.Ext(target), info.ModTime(), file)
 }
@@ -5538,9 +5546,7 @@ func (a *app) stageTournamentFile(w http.ResponseWriter, r *http.Request, adminI
 		writeJSON(w, 400, map[string]string{"error": "invalid file path"})
 		return
 	}
-	if err = os.MkdirAll(filepath.Dir(target), 0o750); err == nil {
-		err = os.WriteFile(target, raw, 0o640)
-	}
+	err = writeVerifiedUpload(root, key, raw)
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": "บันทึกไฟล์ไม่สำเร็จ"})
 		return

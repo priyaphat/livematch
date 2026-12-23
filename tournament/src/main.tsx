@@ -3,6 +3,9 @@ import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
 import { initNumberInputGuard } from './utils/numberInputGuard';
+import { installImageFallback } from './imageFallback';
+
+installImageFallback();
 
 if (import.meta.env.PROD) {
   registerSW({ immediate: true });

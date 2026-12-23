@@ -139,15 +139,15 @@ func TestPublicPlayerEditsPostgres(t *testing.T) {
 	if result := call("POST", "", creds, nil, 200); !strings.Contains(result.Body.String(), "https://example.com/assessment") {
 		t.Fatalf("assessment video was not returned in the editor: %s", result.Body)
 	}
-	if _, err := os.Stat(oldLogoPath); !os.IsNotExist(err) {
-		t.Fatal("unreferenced original logo survived replacement", err)
+	if _, err := os.Stat(oldLogoPath); err != nil {
+		t.Fatal("original logo was not retained for recovery", err)
 	}
 	if _, err := os.Stat(imagePath(shared)); err != nil {
 		t.Fatal("shared photo was deleted", err)
 	}
 	var staleFiles int
-	if err := db.QueryRowContext(ctx, `select (select count(*) from tournament_files where id=$1)+(select count(*) from media_files where id=$2)`, oldLogoID, managedImageID(missing)).Scan(&staleFiles); err != nil || staleFiles != 0 {
-		t.Fatalf("replaced file records still exist: %d, %v", staleFiles, err)
+	if err := db.QueryRowContext(ctx, `select (select count(*) from tournament_files where id=$1)+(select count(*) from media_files where id=$2)`, oldLogoID, managedImageID(missing)).Scan(&staleFiles); err != nil || staleFiles != 2 {
+		t.Fatalf("replaced file records were lost: %d, %v", staleFiles, err)
 	}
 	call("POST", "/image", map[string]any{"code": code, "verification": verify, "slot": "partnerPhoto"}, nil, 200)
 	for _, query := range []string{

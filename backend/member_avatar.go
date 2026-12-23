@@ -142,21 +142,33 @@ func (a *app) serveMemberAvatar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	etag := `"member-avatar-` + memberID + `-` + strconv.FormatInt(version, 10) + `"`
+	w.Header().Set("ETag", etag)
+	if r.URL.Query().Get("v") == strconv.FormatInt(version, 10) {
+		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "private, no-cache")
+	}
 	if r.Header.Get("If-None-Match") == etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	if imageURL != "" {
+		legacy := data
 		data, err = localImageBytes(r.Context(), a.db, adminID, "member_avatar", imageURL)
 		if err != nil {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "avatar not found"})
-			return
+			if id := managedImageID(imageURL); id != "" && a.matchLegacyMedia(r.Context(), id, adminID, "member_avatar", legacy) {
+				data = legacy
+				w.Header().Set("Cache-Control", "private, no-cache")
+			} else {
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Del("ETag")
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "avatar not found"})
+				return
+			}
 		}
 	}
 	w.Header().Set("Content-Type", mimeType)
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	w.Header().Set("ETag", etag)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if r.Method == http.MethodGet {
 		_, _ = w.Write(data)

@@ -128,7 +128,9 @@ const paymentHistoryToOrder = (payment: POSPaymentHistory): Order => {
 export const BillsView: React.FC = () => {
   const {
     heldOrders,
+    heldPagination,
     refreshHeldOrders,
+    loadHeldDetails,
     resumeHeldOrder,
     deleteHeldOrder,
     processBatchHeldPayment,
@@ -144,6 +146,14 @@ export const BillsView: React.FC = () => {
   const [activeSegment, setActiveSegment] = useState<'held' | 'history'>('held');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [heldSearchQuery, setHeldSearchQuery] = useState<string>('');
+  const [heldPage, setHeldPage] = useState(1);
+  const [heldPageSize, setHeldPageSize] = useState(20);
+  const [heldLoading, setHeldLoading] = useState(false);
+  const [heldLoadError, setHeldLoadError] = useState('');
+  const [loadingDetailId, setLoadingDetailId] = useState<string | null>(null);
+  const [isOpeningBatchPay, setIsOpeningBatchPay] = useState(false);
+  const [recallAccountId, setRecallAccountId] = useState<string | null>(null);
+  const recallAccount = heldOrders.find(held => held.id === recallAccountId);
   const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'refunded'>('all');
   const [paymentFilter, setPaymentFilter] = useState<'all' | 'cash' | 'promptpay'>('all');
   const [selectedOrderForRefund, setSelectedOrderForRefund] = useState<string | null>(null);
@@ -182,16 +192,7 @@ export const BillsView: React.FC = () => {
   const filteredOrders = historyOrders;
 
   // Filter held orders
-  const filteredHeldOrders = heldOrders.filter((h) => {
-    if (!heldSearchQuery.trim()) return true;
-    const q = heldSearchQuery.toLowerCase();
-    return (
-      h.heldNumber.toLowerCase().includes(q) ||
-      (h.customerName && h.customerName.toLowerCase().includes(q)) ||
-      (h.note && h.note.toLowerCase().includes(q)) ||
-      h.items.some((it) => it.product.name.toLowerCase().includes(q))
-    );
-  });
+  const filteredHeldOrders = heldOrders;
 
   // Toggle single held order selection
   const handleToggleSelectHeld = (id: string) => {
@@ -234,21 +235,33 @@ export const BillsView: React.FC = () => {
   useEffect(() => {
     if (activeSegment !== 'held') return;
     let disposed = false;
-    const refresh = () => {
+    const refresh = (initialRequest = false) => {
       if (disposed || document.visibilityState !== 'visible') return;
-      void refreshHeldOrders().catch(() => undefined);
+      if (initialRequest) setHeldLoading(true);
+      void refreshHeldOrders({ page: heldPage, pageSize: heldPageSize, search: heldSearchQuery.trim() })
+        .then(() => { if (!disposed) setHeldLoadError(''); })
+        .catch(error => { if (!disposed) setHeldLoadError(error instanceof Error ? error.message : 'โหลดบิลไม่สำเร็จ'); })
+        .finally(() => { if (!disposed && initialRequest) setHeldLoading(false); });
     };
-    refresh();
-    const timer = window.setInterval(refresh, 10_000);
-    document.addEventListener('visibilitychange', refresh);
-    window.addEventListener('focus', refresh);
+    const initial = window.setTimeout(() => refresh(true), 250);
+    const backgroundRefresh = () => refresh();
+    const timer = window.setInterval(backgroundRefresh, 10_000);
+    document.addEventListener('visibilitychange', backgroundRefresh);
+    window.addEventListener('focus', backgroundRefresh);
     return () => {
       disposed = true;
+      window.clearTimeout(initial);
       window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
-      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', backgroundRefresh);
+      window.removeEventListener('focus', backgroundRefresh);
     };
-  }, [activeSegment]);
+  }, [activeSegment, heldPage, heldPageSize, heldSearchQuery]);
+  useEffect(() => {
+    setSelectedHeldIds([]);
+  }, [heldPage, heldPageSize, heldSearchQuery]);
+  useEffect(() => {
+    if (heldPagination.totalPages < heldPage) setHeldPage(heldPagination.totalPages || 1);
+  }, [heldPagination.totalPages, heldPage]);
 
   useEffect(() => {
     if (activeSegment !== 'history') return;
@@ -293,7 +306,8 @@ export const BillsView: React.FC = () => {
   // Open Batch Pay Modal
   const handleOpenBatchPay = async (idsToPay?: string[]) => {
     const targetIds = idsToPay || selectedHeldIds;
-    if (targetIds.length === 0) return;
+    if (targetIds.length === 0 || isOpeningBatchPay) return;
+    setIsOpeningBatchPay(true);
     if (idsToPay) {
       setSelectedHeldIds(idsToPay);
     }
@@ -309,15 +323,20 @@ export const BillsView: React.FC = () => {
     const accountIDs: string[] = Array.from(new Set<string>(targets.flatMap((item) => item.billingAccountId ? [item.billingAccountId] : [])));
     if (accountIDs.length > 0) {
       try {
-        const summaries = await Promise.all(accountIDs.map((accountID) => getPOSBillingSummary(accountID)));
+        const summaries = await loadHeldDetails(accountIDs);
+        if(summaries.length!==accountIDs.length) throw new Error('ไม่พบข้อมูลบิลที่เลือก กรุณาโหลดใหม่');
         setBatchLiveTotal(summaries.reduce((sum, item) => sum + item.totalSatang, 0) / 100);
         setBillingSummary(summaries.length === 1 ? summaries[0] : null);
-      } catch {
+      } catch (error) {
         setBillingSummary(null);
         setBatchLiveTotal(null);
+        showToast(error instanceof Error ? error.message : 'โหลดรายละเอียดบิลไม่สำเร็จ', 'error');
+        setIsOpeningBatchPay(false);
+        return;
       }
     }
     setIsBatchPayModalOpen(true);
+    setIsOpeningBatchPay(false);
   };
 
   const closeBatchPayModal = () => {
@@ -553,7 +572,7 @@ export const BillsView: React.FC = () => {
           >
             <PauseCircle className="w-4 h-4" />
             <span>รายการพักยอด</span>
-            {heldOrders.length > 0 && (
+            {heldPagination.total > 0 && (
               <span
                 className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
                   activeSegment === 'held'
@@ -561,7 +580,7 @@ export const BillsView: React.FC = () => {
                     : 'bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-400'
                 }`}
               >
-                {heldOrders.length}
+                {heldPagination.total}
               </span>
             )}
           </button>
@@ -594,7 +613,7 @@ export const BillsView: React.FC = () => {
       {activeSegment === 'held' && (
         <div className="min-w-0 max-w-full space-y-4">
           {/* Top Bar for Held Orders: Filter, Select All, Summary */}
-          {heldOrders.length > 0 && (
+          {(
             <div className="box-border flex min-w-0 max-w-full flex-col justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:flex-row sm:items-center">
               <div className="flex min-w-0 max-w-md flex-1 items-center gap-2.5">
                 <div className="relative w-full">
@@ -602,7 +621,7 @@ export const BillsView: React.FC = () => {
                   <input
                     type="text"
                     value={heldSearchQuery}
-                    onChange={(e) => setHeldSearchQuery(e.target.value)}
+                    onChange={(e) => { setHeldSearchQuery(e.target.value); setHeldPage(1); }}
                     placeholder="ค้นหาเลขที่พักยอด, ชื่อลูกค้า, สินค้า..."
                     className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700/80 rounded-xl pl-9 pr-3 py-1.5 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-amber-500"
                   />
@@ -652,12 +671,12 @@ export const BillsView: React.FC = () => {
             </div>
           )}
 
-          {heldOrders.length === 0 ? (
+          {heldLoading ? <div className="p-8 text-center text-sm">กำลังโหลดรายการพักยอด…</div> : heldLoadError ? <div className="p-4 text-sm text-rose-500" role="alert">{heldLoadError}</div> : heldOrders.length === 0 ? (
             <div className="bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-3xl p-12 text-center flex flex-col items-center justify-center space-y-3 shadow-xs">
               <div className="w-14 h-14 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 dark:text-slate-500">
                 <PauseCircle className="w-8 h-8" />
               </div>
-              <h3 className="text-base font-bold text-slate-800 dark:text-slate-300">ไม่มีรายการพักยอดในขณะนี้</h3>
+              <h3 className="text-base font-bold text-slate-800 dark:text-slate-300">{heldSearchQuery ? 'ไม่พบรายการที่ตรงกับคำค้นหา' : 'ไม่มีรายการพักยอดในขณะนี้'}</h3>
               <p className="text-xs text-slate-500 max-w-sm">
                 เมื่อคุณกดปุ่ม &quot;พักยอด&quot; ในหน้าขาย รายการคำสั่งซื้อจะมาแสดงที่นี่เพื่อรอการเรียกกลับไปชำระเงิน หรือเลือกชำระเงินพร้อมกันหลายบิล
               </p>
@@ -721,7 +740,7 @@ export const BillsView: React.FC = () => {
                     <div className="flex-1 p-4">
                       <div className="mb-2 flex items-center justify-between gap-3">
                         <span className="flex items-center gap-1.5 text-[11px] font-black text-slate-700 dark:text-slate-300"><Layers className="h-3.5 w-3.5 text-amber-500" />รายการในบิล</span>
-                        <span className="text-[10px] font-semibold text-slate-400">{held.items.length} รายการ · {itemCount} ชิ้น</span>
+                        <span className="text-[10px] font-semibold text-slate-400">{held.summaryOnly ? `${held.items.length} ยอดพัก` : `${held.items.length} รายการ · ${itemCount} ชิ้น`}</span>
                       </div>
                       <div className="max-h-44 space-y-1 overflow-y-auto rounded-2xl border border-slate-200 bg-slate-50/70 p-2 custom-scrollbar dark:border-slate-800 dark:bg-slate-950/50">
                         {held.items.map((item, idx) => (
@@ -743,6 +762,7 @@ export const BillsView: React.FC = () => {
                           </div>
                         ))}
                         {held.items.length === 0 && <div className="rounded-xl border border-dashed border-rose-300 bg-rose-50 px-3 py-4 text-center text-[11px] font-bold text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">ไม่พบรายละเอียดรายการ กรุณารีเฟรชอีกครั้ง</div>}
+                        {held.summaryOnly && held.billingAccountId && <button type="button" disabled={loadingDetailId!==null} onClick={event=>{event.stopPropagation();setLoadingDetailId(held.id);void loadHeldDetails([held.billingAccountId!]).catch(error=>showToast(error.message || 'โหลดรายละเอียดไม่สำเร็จ','error')).finally(()=>setLoadingDetailId(null));}} className="w-full rounded-lg border border-slate-200 p-2 text-xs font-semibold dark:border-slate-700">{loadingDetailId===held.id?'กำลังโหลด…':'ดูรายการสินค้าทั้งหมด'}</button>}
                       </div>
                     </div>
 
@@ -766,7 +786,7 @@ export const BillsView: React.FC = () => {
                         </button>
 
                         <button
-                          onClick={() => resumeHeldOrder(held.id)}
+						  onClick={() => held.sourceSaleIds?.length === 1 ? resumeHeldOrder(held.id) : setRecallAccountId(held.id)}
 						  disabled={!held.sourceSaleIds?.length}
 						  className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-colors disabled:cursor-not-allowed disabled:opacity-35"
 						  title={held.sourceSaleIds?.length ? 'ดึงรายการ POS กลับไปแก้ไขในหน้าขาย' : 'ไม่มีสินค้า POS ในยอดนี้'}
@@ -789,6 +809,16 @@ export const BillsView: React.FC = () => {
               })}
             </div>
           )}
+
+          <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
+            <span>ทั้งหมด {heldPagination.total} รายการ</span>
+            <select aria-label="จำนวนรายการต่อหน้า" value={heldPageSize} onChange={e => { setHeldPageSize(Number(e.target.value)); setHeldPage(1); }} className="rounded-lg border border-slate-300 bg-white p-2 dark:border-slate-700 dark:bg-slate-900">
+              {[10,20,50].map(size => <option key={size} value={size}>{size}</option>)}
+            </select>
+            <button type="button" disabled={heldPage <= 1} onClick={() => setHeldPage(page => page-1)} className="rounded-lg border px-3 py-2 disabled:opacity-40">ก่อนหน้า</button>
+            <span>{heldPage} / {heldPagination.totalPages}</span>
+            <button type="button" disabled={heldPage >= heldPagination.totalPages} onClick={() => setHeldPage(page => page+1)} className="rounded-lg border px-3 py-2 disabled:opacity-40">ถัดไป</button>
+          </div>
 
           {/* Sticky Floating Multi-Select Action Toolbar */}
           {selectedHeldIds.length > 0 && (
@@ -1239,6 +1269,25 @@ export const BillsView: React.FC = () => {
       )}
 
       {/* BATCH PAYMENT MODAL */}
+      {recallAccount && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="เลือกบิลเพื่อแก้ไข">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+            <div className="mb-4 flex items-center justify-between">
+              <div><h2 className="font-black">เลือกบิลเพื่อแก้ไข</h2><p className="text-xs text-slate-500">{recallAccount.customerName}</p></div>
+              <button type="button" onClick={() => setRecallAccountId(null)} aria-label="ปิด" className="p-2"><X className="h-4 w-4" /></button>
+            </div>
+            <div className="max-h-[60vh] space-y-2 overflow-auto">
+              {(recallAccount.sourceSaleIds || []).map(saleId => {
+                const split = recallAccount.splitAllocations?.find(item => item.saleId === saleId);
+                return <button type="button" key={saleId} disabled={!!split?.paidCount} onClick={() => { setRecallAccountId(null); resumeHeldOrder(recallAccount.id, saleId); }} className="w-full rounded-xl border border-slate-200 p-3 text-left transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800">
+                  <p className="font-semibold">{saleId}</p><p className="text-xs text-slate-500">{split ? `บิลหาร ${split.count} คน${split.paidCount ? ' · มีผู้ชำระแล้ว' : ''}` : 'บิลพักยอด'}</p>
+                </button>;
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
       {isBatchPayModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-5xl w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[94vh] flex flex-col">

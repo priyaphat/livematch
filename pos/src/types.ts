@@ -107,6 +107,8 @@ export interface HeldOrder {
   matchTotal?: number;
   posTotal?: number;
   splitAllocations?: Array<{ saleId: string; count: number; position: number; paidCount: number; share: number }>;
+  summaryOnly?: boolean;
+  detailVersion?: string;
 }
 
 export interface StockMovement {

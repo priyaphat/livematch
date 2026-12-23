@@ -18,7 +18,7 @@ interface BottomNavProps {
 }
 
 export const BottomNav: React.FC<BottomNavProps> = ({ permissions }) => {
-  const { activeTab, setActiveTab, heldOrders, products } = usePos();
+  const { activeTab, setActiveTab, heldPagination, products } = usePos();
   const [dockSide, setDockSide] = useState<'left' | 'right'>(() =>
     window.localStorage.getItem('livematch_pos_dock_side') === 'right' ? 'right' : 'left'
   );
@@ -48,7 +48,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ permissions }) => {
       label: 'บิล & ประวัติ',
       icon: Receipt,
       permission: 'bills' as const,
-      badge: heldOrders.length > 0 ? heldOrders.length : undefined,
+      badge: heldPagination.total > 0 ? heldPagination.total : undefined,
       badgeColor: 'bg-amber-500 text-slate-950',
     },
     {

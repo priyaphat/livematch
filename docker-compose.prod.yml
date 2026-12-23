@@ -1,11 +1,13 @@
+name: livematch
 services:
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile.prod
     ports:
-      - "5173:80"
+      - "127.0.0.1:5173:80"
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     depends_on:
       backend:
         condition: service_healthy
@@ -15,8 +17,9 @@ services:
       context: ./pos
       dockerfile: Dockerfile.prod
     ports:
-      - "5175:80"
+      - "127.0.0.1:5175:80"
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     depends_on:
       backend:
         condition: service_healthy
@@ -28,8 +31,9 @@ services:
       args:
         VITE_MAIN_APP_URL: ${APP_BASE_URL:-https://badmintonphrae.club}
     ports:
-      - "${TOURNAMENT_PORT:-5181}:80"
+      - "127.0.0.1:${TOURNAMENT_PORT:-5181}:80"
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     depends_on:
       backend:
         condition: service_healthy
@@ -38,8 +42,9 @@ services:
     build:
       context: ./backend
     ports:
-      - "8082:8080"
+      - "127.0.0.1:8082:8080"
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8080/health | grep -q '\"contractVersion\":\"2026-09-05\"'"]
       interval: 5s
@@ -49,13 +54,15 @@ services:
     environment:
       - APP_ENV=production
       - PORT=8080
-      - DATABASE_URL=postgres://livematch:${POSTGRES_PASSWORD:-livematch}@postgres:5432/livematch?sslmode=disable
+      - DATABASE_URL=postgres://livematch:${POSTGRES_PASSWORD:?set the current PostgreSQL role password in .env}@postgres:5432/livematch?sslmode=disable
       - APP_BASE_URL=${APP_BASE_URL:-https://badmintonphrae.club}
       - POS_BASE_URL=${POS_BASE_URL:-https://pos.badmintonphrae.club}
       - TOURNAMENT_BASE_URL=${TOURNAMENT_BASE_URL:-https://tournament.badmintonphrae.club}
       - TOURNAMENT_PORT=${TOURNAMENT_PORT:-5181}
       - APP_ALLOWED_ORIGINS=${APP_ALLOWED_ORIGINS:-https://badmintonphrae.club,https://pos.badmintonphrae.club,https://tournament.badmintonphrae.club}
       - TOURNAMENT_FILE_STORAGE_DIR=/var/lib/livematch/tournament-files
+      - MEDIA_STORAGE_DIR=/var/lib/livematch/media
+      - MEDIA_REQUIRE_MOUNTS=true
       - APP_TRUSTED_PROXY_CIDRS=${APP_TRUSTED_PROXY_CIDRS:-172.16.0.0/12,127.0.0.0/8,::1/128}
       - COOKIE_SECURE=true
       - SMTP_HOST=${SMTP_HOST:-}
@@ -100,7 +107,7 @@ services:
     restart: unless-stopped
     environment:
       - POSTGRES_USER=livematch
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-livematch}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?set the current PostgreSQL role password in .env}
       - POSTGRES_DB=livematch
     volumes:
       - postgres_data:/var/lib/postgresql
@@ -115,9 +122,9 @@ services:
     restart: unless-stopped
     environment:
       - PGADMIN_DEFAULT_EMAIL=${PGADMIN_DEFAULT_EMAIL:-admin@livematch.dev}
-      - PGADMIN_DEFAULT_PASSWORD=${PGADMIN_DEFAULT_PASSWORD:-livematch}
+      - PGADMIN_DEFAULT_PASSWORD=${PGADMIN_DEFAULT_PASSWORD:-}
     ports:
-      - "5050:80"
+      - "127.0.0.1:5050:80"
     depends_on:
       postgres:
         condition: service_healthy
