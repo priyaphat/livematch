@@ -336,6 +336,10 @@ func (a *app) legacyMediaRecoveryBytes(ctx context.Context, root string, record 
 	if root != "media" {
 		return nil, nil
 	}
+	var recovery []byte
+	if err := a.db.QueryRowContext(ctx, `select recovery_data from media_files where id=$1 and kind='pos' and storage_key=$2`, record.id, record.key).Scan(&recovery); err == nil && matches(recovery) {
+		return recovery, nil
+	}
 	var avatar []byte
 	if err := a.db.QueryRowContext(ctx, `select avatar_data from members where avatar_file_url=$1 and avatar_data is not null limit 1`, mediaURLPrefix+record.id).Scan(&avatar); err == nil && matches(avatar) {
 		return avatar, nil

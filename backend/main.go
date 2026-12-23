@@ -411,6 +411,9 @@ func main() {
 	if err := checkMediaStorage(); err != nil {
 		log.Fatal(err)
 	}
+	if err := a.backfillPOSMediaRecovery(context.Background()); err != nil {
+		log.Printf("POS image recovery backfill: %v", err)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "migrate-booking-slips" {
 		migrated, failed, migrationErr := a.migrateBookingSlipFiles(context.Background())
 		if migrationErr != nil {
@@ -1295,6 +1298,8 @@ func (a *app) migrate(ctx context.Context) error {
 		create index if not exists idx_billing_accounts_admin on billing_accounts(admin_id, active, display_name);
 		alter table players add column if not exists billing_account_id text references billing_accounts(id) on delete set null;
 		create index if not exists idx_players_billing_account on players(billing_account_id) where billing_account_id is not null;
+        create index if not exists idx_players_open_member on players(member_id,session_id) where active and not paid and member_id is not null;
+        create index if not exists idx_players_open_account on players(billing_account_id,session_id) where active and not paid and billing_account_id is not null;
 		create table if not exists pos_settings (
 			admin_id text primary key references admin_users(id) on delete cascade,
 			promptpay_type text not null default 'mobile',
@@ -1458,6 +1463,7 @@ func (a *app) migrate(ctx context.Context) error {
 			voided_by text not null default ''
 		);
 		create index if not exists idx_billing_payments_admin on billing_payments(admin_id, created_at desc);
+        create index if not exists idx_billing_payments_admin_page on billing_payments(admin_id,created_at desc,id desc);
 		alter table billing_payments add column if not exists amount_satang bigint not null default 0 check (amount_satang >= 0);
 		alter table billing_payments add column if not exists cash_received_satang bigint not null default 0 check (cash_received_satang >= 0);
 		alter table billing_payments add column if not exists change_satang bigint not null default 0 check (change_satang >= 0);
@@ -1466,6 +1472,10 @@ func (a *app) migrate(ctx context.Context) error {
 		alter table billing_payments add column if not exists received_by_type text not null default 'admin';
 		alter table billing_payments add column if not exists received_by_name text not null default '';
 		alter table billing_payments add column if not exists origin_system text not null default 'match';
+        alter table billing_payments add column if not exists settlement_request_id text not null default '';
+        alter table billing_payments add column if not exists settlement_request_hash text not null default '';
+        alter table billing_payments add column if not exists settlement_response jsonb;
+        create unique index if not exists idx_billing_payment_settlement_request on billing_payments(admin_id,settlement_request_id) where settlement_request_id<>'';
 		do $$ begin
 			alter table billing_payments add constraint billing_payments_origin_system_check check (origin_system in ('match','pos'));
 		exception when duplicate_object then null; end $$;
@@ -3920,6 +3930,12 @@ func (a *app) loadState(ctx context.Context, id string) (SessionState, error) {
 }
 
 func (a *app) loadStateWithPaymentTotals(ctx context.Context, id string, includePaymentTotals bool) (SessionState, error) {
+	return a.loadSessionState(ctx, id, includePaymentTotals, false)
+}
+
+// Billing needs player identities, pricing settings and played matches/hours.
+// Queue, couples, returned-shuttle inventory and UI announcements are unrelated.
+func (a *app) loadSessionState(ctx context.Context, id string, includePaymentTotals, billingOnly bool) (SessionState, error) {
 	var name, sessionTypeValue, passcode, adminID string
 	var stateVersion int64
 	var createdAt, updatedAt time.Time
@@ -3931,12 +3947,16 @@ func (a *app) loadStateWithPaymentTotals(ctx context.Context, id string, include
 
 	state := defaultState(id, name, passcode)
 	state.Version = stateVersion
-	state.QueueAnnouncement, _ = a.loadQueueAnnouncement(ctx, id)
+	if !billingOnly {
+		state.QueueAnnouncement, _ = a.loadQueueAnnouncement(ctx, id)
+	}
 	state.Session.Type = normalizeSessionType(sessionTypeValue)
 	state.Session.Unlocked = true
 	state.UpdatedAt = updatedAt
 	if adminID != "" {
-		_ = a.db.QueryRowContext(ctx, `select allow_match_guest_entry from admin_users where id=$1`, adminID).Scan(&state.Session.AllowMatchGuestEntry)
+		if !billingOnly {
+			_ = a.db.QueryRowContext(ctx, `select allow_match_guest_entry from admin_users where id=$1`, adminID).Scan(&state.Session.AllowMatchGuestEntry)
+		}
 		state.MemberTypes, _ = a.memberTypesForAdmin(ctx, adminID, false)
 	}
 	applySessionValidity(&state, createdAt)
@@ -4036,36 +4056,39 @@ func (a *app) loadStateWithPaymentTotals(ctx context.Context, id string, include
 		return SessionState{}, err
 	}
 
-	rows, err = a.db.QueryContext(ctx, `
+	if !billingOnly {
+		rows, err = a.db.QueryContext(ctx, `
 		select id, player_a, player_b
 		from couples
 		where session_id = $1
 		order by id
 	`, id)
-	if err != nil {
-		return SessionState{}, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var couple Couple
-		if err := rows.Scan(&couple.ID, &couple.A, &couple.B); err != nil {
+		if err != nil {
 			return SessionState{}, err
 		}
-		state.Couples = append(state.Couples, couple)
-		if couple.ID > state.NextIDs.Couple {
-			state.NextIDs.Couple = couple.ID
+		defer rows.Close()
+		for rows.Next() {
+			var couple Couple
+			if err := rows.Scan(&couple.ID, &couple.A, &couple.B); err != nil {
+				return SessionState{}, err
+			}
+			state.Couples = append(state.Couples, couple)
+			if couple.ID > state.NextIDs.Couple {
+				state.NextIDs.Couple = couple.ID
+			}
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return SessionState{}, err
+		if err := rows.Err(); err != nil {
+			return SessionState{}, err
+		}
+
 	}
 
 	rows, err = a.db.QueryContext(ctx, `
 		select id, phase, court, level, a1, a2, b1, b2, shuttles, winner, scores, shuttle_sequence, shuttle_sequence_items, shuttle_returned, returned_shuttle_brand_id, returned_shuttle_number, status, started_at, ended_at, note, shuttle_pricing_mode, shuttle_price_snapshot, legacy_shuttle_fee, pairing_pattern
 		from matches
-		where session_id = $1
+		where session_id = $1 and (not $2 or phase in ('live','history'))
 		order by id
-	`, id)
+	`, id, billingOnly)
 	if err != nil {
 		return SessionState{}, err
 	}
@@ -4110,60 +4133,68 @@ func (a *app) loadStateWithPaymentTotals(ctx context.Context, id string, include
 	}
 	slices.Reverse(state.History)
 
-	rows, err = a.db.QueryContext(ctx, `
+	if !billingOnly {
+		rows, err = a.db.QueryContext(ctx, `
 		select brand_id, shuttle_number
 		from returned_shuttles
 		where session_id = $1
 		order by brand_id, shuttle_number
 	`, id)
-	if err != nil {
-		return SessionState{}, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var item ReturnedShuttle
-		if err := rows.Scan(&item.BrandID, &item.Number); err != nil {
+		if err != nil {
 			return SessionState{}, err
 		}
-		item.BrandID = normalizedBrandID(item.BrandID)
-		state.ReturnedShuttles = append(state.ReturnedShuttles, item)
-	}
-	if err := rows.Err(); err != nil {
-		return SessionState{}, err
+		defer rows.Close()
+		for rows.Next() {
+			var item ReturnedShuttle
+			if err := rows.Scan(&item.BrandID, &item.Number); err != nil {
+				return SessionState{}, err
+			}
+			item.BrandID = normalizedBrandID(item.BrandID)
+			state.ReturnedShuttles = append(state.ReturnedShuttles, item)
+		}
+		if err := rows.Err(); err != nil {
+			return SessionState{}, err
+		}
+
 	}
 
-	rows, err = a.db.QueryContext(ctx, `
+	if !billingOnly || isLiveShare(state) {
+		rows, err = a.db.QueryContext(ctx, `
 		select kind, target, hour, quantity
 		from live_share_hours
 		where session_id = $1
 		order by kind, target, hour
 	`, id)
-	if err != nil {
-		return SessionState{}, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var kind, target string
-		var hour, quantity int
-		if err := rows.Scan(&kind, &target, &hour, &quantity); err != nil {
+		if err != nil {
 			return SessionState{}, err
 		}
-		switch kind {
-		case "court":
-			state.LiveShare.CourtHours[target] = append(state.LiveShare.CourtHours[target], hour)
-		case "player":
-			state.LiveShare.PlayerHours[target] = append(state.LiveShare.PlayerHours[target], hour)
-		case "shuttle":
-			if quantity > 0 {
-				state.LiveShare.ShuttleHours[strconv.Itoa(hour)] = quantity
+		defer rows.Close()
+		for rows.Next() {
+			var kind, target string
+			var hour, quantity int
+			if err := rows.Scan(&kind, &target, &hour, &quantity); err != nil {
+				return SessionState{}, err
+			}
+			switch kind {
+			case "court":
+				state.LiveShare.CourtHours[target] = append(state.LiveShare.CourtHours[target], hour)
+			case "player":
+				state.LiveShare.PlayerHours[target] = append(state.LiveShare.PlayerHours[target], hour)
+			case "shuttle":
+				if quantity > 0 {
+					state.LiveShare.ShuttleHours[strconv.Itoa(hour)] = quantity
+				}
 			}
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return SessionState{}, err
+		if err := rows.Err(); err != nil {
+			return SessionState{}, err
+		}
+
 	}
 
-	normalizePlayerWaitState(&state)
+	if !billingOnly {
+		normalizePlayerWaitState(&state)
+	}
 	if includePaymentTotals {
 		refreshPlayerOutstandingAmounts(&state)
 	}

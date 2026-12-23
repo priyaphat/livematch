@@ -49,7 +49,6 @@ import {
 } from '../api/posStock';
 import {
   createPOSSale,
-  getPOSBillingSummary,
   getPOSAffectedReceivables,
   getPOSHeldSale,
   getPOSSettings,
@@ -64,6 +63,7 @@ import {
   POSSettingsRecord,
   savePOSSettings,
   settlePOSAccount,
+  settlePOSBatch,
   voidPOSSale,
 } from '../api/posSales';
 import {
@@ -160,18 +160,19 @@ interface PosContextType {
   } | null;
   refreshHeldOrders: (query?: { page: number; pageSize: number; search: string }) => Promise<void>;
   loadHeldDetails: (accountIds: string[]) => Promise<POSBillingSummary[]>;
+  heldOrderFromSummary: (summary: POSBillingSummary) => HeldOrder;
   holdCurrentCart: (memberIds: string[], customerNames: string[]) => Promise<boolean>;
   resumeHeldOrder: (heldId: string, saleId?: string) => void;
   deleteHeldOrder: (heldId: string) => void;
   processBatchHeldPayment: (params: {
-    heldIds: string[];
+    summaries: POSBillingSummary[];
     paymentMethod: 'cash' | 'promptpay';
     cashReceived?: number;
     referenceNumber?: string;
     customerNote?: string;
     discountType?: 'amount' | 'percent';
     discountValue?: number;
-  }) => Promise<Order | null>;
+  }) => Promise<{ paidIds: string[]; failures: { id: string; name: string; reason: string }[] }>;
 
   // Orders
   orders: Order[];
@@ -681,12 +682,12 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } satisfies HeldOrder;
   };
 
-  const refreshPOSSales = async (options: { includeMembers?: boolean; includeSettings?: boolean; includeReceivables?: boolean; includePayments?: boolean; skipIfEditing?: boolean } = {}) => {
+  const refreshPOSSales = async (options: { includeMembers?: boolean; includeSettings?: boolean; includeReceivables?: boolean; includePayments?: boolean; skipIfEditing?: boolean; receivableSignal?: AbortSignal } = {}) => {
     const revision = receivableRevisionRef.current;
     const [apiMembers, apiSettings, apiReceivables, apiPayments] = await Promise.all([
       options.includeMembers !== false ? listPOSMembers() : Promise.resolve(null),
       options.includeSettings !== false ? getPOSSettings() : Promise.resolve(null),
-      options.includeReceivables !== false ? listPOSReceivablesPage(heldQueryRef.current.page, heldQueryRef.current.pageSize, heldQueryRef.current.search) : Promise.resolve(null),
+      options.includeReceivables !== false ? listPOSReceivablesPage(heldQueryRef.current.page, heldQueryRef.current.pageSize, heldQueryRef.current.search, options.receivableSignal) : Promise.resolve(null),
       options.includePayments === true ? listPOSPaymentHistory() : Promise.resolve(null),
     ]);
     if (options.skipIfEditing && isPOSEditing()) return;
@@ -1186,23 +1187,29 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const heldRefreshRef = useRef<Promise<void> | null>(null);
+  const heldRefreshController = useRef<AbortController | null>(null);
   const lastHeldRefreshRef = useRef(0);
-  const refreshHeldOrders = (query?: { page: number; pageSize: number; search: string }) => {
+  const refreshHeldOrders = (query?: { page: number; pageSize: number; search: string }, force = false) => {
     const changed = query && JSON.stringify(query) !== JSON.stringify(heldQueryRef.current);
     if (changed) {
       heldQueryRef.current = query;
       receivableRevisionRef.current += 1;
       pendingReceivableAccountsRef.current.clear();
     }
-    if (!changed && heldRefreshRef.current) return heldRefreshRef.current;
-    if (!changed && Date.now() - lastHeldRefreshRef.current < 1000) return Promise.resolve();
+    if (!force && !changed && heldRefreshRef.current) return heldRefreshRef.current;
+    if (!force && !changed && Date.now() - lastHeldRefreshRef.current < 1000) return Promise.resolve();
     lastHeldRefreshRef.current = Date.now();
+    heldRefreshController.current?.abort();
+    const controller = new AbortController();
+    heldRefreshController.current = controller;
     const refresh = refreshPOSSales({
       includeMembers: false,
       includeSettings: false,
       includeReceivables: true,
       includePayments: false,
-      skipIfEditing: true,
+      // Searching and changing the page intentionally happen while an input is focused.
+      skipIfEditing: false,
+      receivableSignal: controller.signal,
     }).finally(() => {
       if (heldRefreshRef.current === refresh) heldRefreshRef.current = null;
     });
@@ -1749,7 +1756,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const processBatchHeldPayment = async ({
-    heldIds,
+    summaries,
     paymentMethod,
     cashReceived,
     referenceNumber,
@@ -1757,27 +1764,19 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     discountType: settlementDiscountType = 'amount',
     discountValue = 0,
   }: {
-    heldIds: string[];
+    summaries: POSBillingSummary[];
     paymentMethod: 'cash' | 'promptpay';
     cashReceived?: number;
     referenceNumber?: string;
     customerNote?: string;
     discountType?: 'amount' | 'percent';
     discountValue?: number;
-  }): Promise<Order | null> => {
-    const targets = heldOrders.filter((h) => heldIds.includes(h.id));
-    if (targets.length === 0) {
-      showToast('ไม่พบรายการพักยอดที่เลือก', 'error');
-      return null;
-    }
-
-    const accountIDs: string[] = Array.from(new Set<string>(targets.flatMap((item) => item.billingAccountId ? [item.billingAccountId] : [])));
-    if (accountIDs.length === 0 || targets.some((item) => !item.billingAccountId)) {
-      showToast('ไม่พบบัญชีสมาชิกของรายการพักยอดที่เลือก', 'warning');
-      return null;
-    }
+  }): Promise<{ paidIds: string[]; failures: { id: string; name: string; reason: string }[] }> => {
+    const paidIds: string[] = [];
+    const failures: { id: string; name: string; reason: string }[] = [];
+    if (checkoutInFlightRef.current) return { paidIds, failures };
+    checkoutInFlightRef.current = true;
     try {
-      const summaries = await Promise.all(accountIDs.map((accountID) => getPOSBillingSummary(accountID)));
       const grossTotalSatang = summaries.reduce((sum, summary) => sum + summary.totalSatang, 0);
       const posTotalSatang = summaries.reduce((sum, summary) => sum + summary.posTotalSatang, 0);
       const discountSatang = settlementDiscountType === 'percent'
@@ -1787,22 +1786,24 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const receivedSatang = Math.round((cashReceived || 0) * 100);
       if (paymentMethod === 'cash' && receivedSatang < totalSatang) {
         showToast('ยอดเงินสดไม่เพียงพอสำหรับยอดรวม Match และ POS', 'warning');
-        return null;
+        return { paidIds, failures };
       }
       let allocatedCashSatang = 0;
 	  let allocatedDiscountSatang = 0;
-	  const settledSummaries: POSBillingSummary[] = [];
+      let remainingPOS = posTotalSatang;
+	  const settledSummaries: { summary: POSBillingSummary; original: POSBillingSummary; cash: number }[] = [];
+      const inputs: Parameters<typeof settlePOSAccount>[0][] = [];
       for (let index = 0; index < summaries.length; index += 1) {
         const summary = summaries[index];
         const isLast = index === summaries.length - 1;
-        const accountDiscountSatang = isLast
-          ? discountSatang - allocatedDiscountSatang
-          : Math.floor(discountSatang * summary.posTotalSatang / Math.max(1, posTotalSatang));
+        const accountDiscountSatang = remainingPOS > 0 ? (summary.posTotalSatang === remainingPOS ? discountSatang - allocatedDiscountSatang : Math.floor((discountSatang - allocatedDiscountSatang) * summary.posTotalSatang / remainingPOS)) : 0;
+        remainingPOS -= summary.posTotalSatang;
         const accountTotalSatang = summary.totalSatang - accountDiscountSatang;
         const accountCashSatang = paymentMethod === 'cash'
           ? (isLast ? receivedSatang - allocatedCashSatang : accountTotalSatang)
           : 0;
-		const settlement = await settlePOSAccount({
+        const input: Parameters<typeof settlePOSAccount>[0] = {
+          requestId: crypto.randomUUID(),
           billingAccountId: summary.billingAccountId,
           method: paymentMethod === 'promptpay' ? 'promptpay' : 'cash',
           expectedTotalSatang: accountTotalSatang,
@@ -1810,14 +1811,49 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           referenceNumber,
           discountType: 'amount',
           discountAmountSatang: accountDiscountSatang,
-        });
-		settledSummaries.push(settlement.summary);
+          expectedSources: (summary.lines || []).map(line => ({ sourceType: line.sourceType, sourceId: line.sourceId, amountSatang: line.amountSatang })),
+        };
+        inputs.push(input);
         allocatedCashSatang += accountCashSatang;
         allocatedDiscountSatang += accountDiscountSatang;
       }
-      await refreshPOSSales();
-      const customerNames = summaries.map((summary) => summary.displayName).join(', ');
-      showToast(`รับชำระยอดรวม ${summaries.length} สมาชิกเรียบร้อยแล้ว`, 'success');
+      for (let offset = 0; offset < inputs.length; offset += 50) {
+        const batch = inputs.slice(offset, offset + 50);
+        try {
+          let response = await settlePOSBatch(batch).catch(error => {
+            if (error instanceof POSApiError && error.status < 500 && error.status !== 408) throw error;
+            return settlePOSBatch(batch);
+          });
+          const retry = batch.filter(input => response.items.some(item => item.billingAccountId === input.billingAccountId && item.retryable));
+          if (retry.length) {
+            try {
+              const retried = await settlePOSBatch(retry);
+              response = { items: response.items.map(item => retried.items.find(result => result.billingAccountId === item.billingAccountId) || item) };
+            } catch { /* Preserve the unconfirmed bill and prior successful results. */ }
+          }
+          for (const input of batch) {
+            const original = summaries.find(summary => summary.billingAccountId === input.billingAccountId)!;
+            const result = response.items.find(item => item.billingAccountId === input.billingAccountId);
+            if (result?.summary?.paymentId) {
+              paidIds.push(input.billingAccountId);
+              settledSummaries.push({ summary: result.summary, original, cash: input.cashReceivedSatang || 0 });
+            } else {
+              failures.push({ id: input.billingAccountId, name: original.displayName, reason: result?.error || 'ไม่สามารถยืนยันผลการชำระ กรุณาลองใหม่' });
+            }
+          }
+        } catch (error) {
+          for (const input of batch) {
+            const original = summaries.find(summary => summary.billingAccountId === input.billingAccountId)!;
+            failures.push({ id: input.billingAccountId, name: original.displayName, reason: error instanceof Error ? error.message : 'รับชำระไม่สำเร็จ' });
+          }
+        }
+      }
+      if (paidIds.length) {
+        receivableRevisionRef.current += 1;
+        setHeldOrders(current => current.filter(item => !paidIds.includes(item.id)));
+        void refreshHeldOrders(undefined, true).catch(() => undefined);
+      }
+      showToast(failures.length ? `ชำระสำเร็จ ${paidIds.length} บิล · ไม่สำเร็จ ${failures.length} บิล` : `รับชำระยอดรวม ${paidIds.length} สมาชิกเรียบร้อยแล้ว`, failures.length ? 'warning' : 'success');
 	  const itemsForSummary = (summary: POSBillingSummary): OrderItem[] => (summary.lines || []).flatMap((line) => {
 		const entries = Array.isArray(line.snapshot?.items) ? line.snapshot.items : [];
 		if (entries.length === 0) return [{ productId: line.sourceId, name: line.label, sku: '', price: line.amountSatang / 100, cost: 0, quantity: 1, total: line.amountSatang / 100 }];
@@ -1831,146 +1867,25 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 		});
 		return chargeItems;
 	  });
-	  let receiptCashAllocated = 0;
-	  const receipts = settledSummaries.map((summary, index): Order => {
+	  const receipts = settledSummaries.map(({ summary, original, cash }, index): Order => {
 		const accountTotal = summary.totalSatang / 100;
-		const accountSubtotal = summaries[index].totalSatang / 100;
+		const accountSubtotal = original.totalSatang / 100;
 		const accountDiscount = Math.max(0, accountSubtotal - accountTotal);
-		const isLast = index === settledSummaries.length - 1;
-		const accountCash = paymentMethod === 'cash' ? (isLast ? (cashReceived || accountTotal) - receiptCashAllocated : accountTotal) : undefined;
-		receiptCashAllocated += accountCash || 0;
+		const accountCash = paymentMethod === 'cash' ? cash / 100 : undefined;
 		return { id: summary.paymentId || `payment-${Date.now()}-${index}`, orderNumber: summary.paymentId || `PAY-${Date.now()}-${index + 1}`, items: itemsForSummary(summary), subtotal: accountSubtotal, discount: accountDiscount, discountType: 'amount', vatAmount: 0, vatRate: 0, isVatIncluded: true, total: accountTotal, paymentMethod: paymentMethod === 'promptpay' ? 'promptpay' : 'cash', cashReceived: accountCash, change: Math.max(0, (accountCash || 0) - accountTotal), status: 'completed', createdAt: new Date().toISOString(), cashierName: currentPOSActorNameRef.current, customerNote: customerNote || summary.displayName, referenceNumber, matchTotal: summary.matchTotalSatang / 100, posTotal: summary.posTotalSatang / 100, billingLines: summary.lines };
 	  });
-	  setReceiptBatch(receipts);
-	  setSelectedOrderForReceipt(receipts[0] || null);
-	  return receipts[0] || null;
+	  if (receipts.length) {
+        setOrders(current => [...receipts, ...current]);
+        setReceiptBatch(receipts);
+        setSelectedOrderForReceipt(receipts[0]);
+      }
+      return { paidIds, failures };
     } catch (requestError) {
       showToast(requestError instanceof Error ? requestError.message : 'รับชำระยอดรวมไม่สำเร็จ', 'error');
-      return null;
+      return { paidIds, failures };
+    } finally {
+      checkoutInFlightRef.current = false;
     }
-
-    /* Legacy local aggregation retained below as a UI calculation reference. */
-
-    // Consolidate all items
-    const rawItems: OrderItem[] = [];
-    let subtotal = 0;
-    let totalDiscountAmount = 0;
-
-    targets.forEach((h) => {
-      // Calculate discount for each held order
-      let dAmt = 0;
-      if (h.discountType === 'percent') {
-        dAmt = (h.subtotal * h.discount) / 100;
-      } else {
-        dAmt = h.discount || 0;
-      }
-      totalDiscountAmount += Math.min(dAmt, h.subtotal);
-
-      h.items.forEach((item) => {
-        const itemLineTotal = item.product.price * item.quantity;
-        subtotal += itemLineTotal;
-        rawItems.push({
-          productId: item.product.id,
-          name: item.product.name,
-          sku: item.product.sku,
-          price: item.product.price,
-          cost: item.product.cost,
-          quantity: item.quantity,
-          total: itemLineTotal,
-          note: item.note ? `${item.note} [${h.heldNumber}]` : `[${h.heldNumber}]`,
-        });
-      });
-    });
-
-    // Compute Tax & Final Total
-    const netBeforeVat = Math.max(0, subtotal - totalDiscountAmount);
-    let vatAmount = 0;
-    let total = netBeforeVat;
-
-    if (settings.vatEnabled && settings.vatType === 'included') {
-      vatAmount = (netBeforeVat * settings.vatRate) / (100 + settings.vatRate);
-      total = netBeforeVat;
-    } else if (settings.vatEnabled) {
-      vatAmount = (netBeforeVat * settings.vatRate) / 100;
-      total = netBeforeVat + vatAmount;
-    }
-
-    const orderSeq = String(orders.length + 1).padStart(4, '0');
-    const datePrefix = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const orderNumber = `INV-${datePrefix}-${orderSeq}`;
-
-    const change = cashReceived ? Math.max(0, cashReceived - total) : 0;
-
-    const heldRefTags = targets.map((h) => `${h.heldNumber}${h.customerName ? ` (${h.customerName})` : ''}`).join(', ');
-    const finalNote = [
-      `ชำระรวม ${targets.length} รายการพักยอด: ${heldRefTags}`,
-      customerNote,
-    ]
-      .filter(Boolean)
-      .join(' • ');
-
-    const newOrder: Order = {
-      id: 'ord-' + Date.now(),
-      orderNumber,
-      items: rawItems,
-      subtotal,
-      discount: totalDiscountAmount,
-      discountType: 'amount',
-      vatRate: settings.vatEnabled ? settings.vatRate : 0,
-      vatAmount,
-      isVatIncluded: settings.vatEnabled && settings.vatType === 'included',
-      total,
-      paymentMethod,
-      cashReceived,
-      change,
-      status: 'completed',
-      createdAt: new Date().toISOString(),
-      cashierName: currentPOSActorNameRef.current,
-      customerNote: finalNote,
-      referenceNumber: referenceNumber || (paymentMethod === 'promptpay' ? `PP-${Date.now().toString().slice(-8)}` : undefined),
-    };
-
-    // Deduct stock for all items
-    setProducts((prevProducts) =>
-      prevProducts.map((prod) => {
-        const itemQuantitySum = rawItems
-          .filter((it) => it.productId === prod.id)
-          .reduce((sum, it) => sum + it.quantity, 0);
-        if (itemQuantitySum > 0) {
-          return withSaleStockDelta(prod, -itemQuantitySum);
-        }
-        return prod;
-      })
-    );
-
-    // Remove from held orders
-    setHeldOrders((prev) => prev.filter((h) => !heldIds.includes(h.id)));
-
-    // Save order
-    setOrders((prev) => [newOrder, ...prev]);
-
-    // Celebration & Audio
-    playBeep('success');
-    confetti({
-      particleCount: 90,
-      spread: 75,
-      origin: { y: 0.6 },
-    });
-
-    // Broadcast order completed to Customer Display
-    broadcastCustomerDisplay({
-      type: 'ORDER_COMPLETED',
-      payload: {
-        order: newOrder,
-      },
-    });
-
-    showToast(`ชำระเงินรวมสำเร็จ ${targets.length} บิล (${orderNumber})`, 'success');
-
-    // Auto open receipt
-    setSelectedOrderForReceipt(newOrder);
-
-    return newOrder;
   };
 
   // Payment Processing & Checkout
@@ -2296,6 +2211,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         editingHeldOrder,
         refreshHeldOrders,
         loadHeldDetails: refreshAffectedReceivables,
+        heldOrderFromSummary: summary => receivableToHeldOrder({ ...summary, lines: summary.lines || [], lineCount: summary.lines?.length || 0, calculatedAt: summary.calculatedAt || new Date().toISOString() }),
         holdCurrentCart,
         resumeHeldOrder,
         deleteHeldOrder,

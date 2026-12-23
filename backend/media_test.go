@@ -116,6 +116,37 @@ func TestManagedMediaMigrationAndCleanupPostgres(t *testing.T) {
 	if _, err = localImageBytes(ctx, db, "foreign", "admin_branding", current); err == nil {
 		t.Fatal("cross-account media read should fail")
 	}
+	posURL, err := writeMediaImage(ctx, db, id, "pos", buffer.Bytes(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	posID := managedImageID(posURL)
+	posKey := posID + ".png"
+	defer db.Exec(`delete from media_files where id=$1`, posID)
+	if err := os.Remove(filepath.Join(root, posKey)); err != nil {
+		t.Fatal(err)
+	}
+	if recovered, err := localImageBytes(ctx, db, id, "pos", posURL); err != nil || !bytes.Equal(recovered, buffer.Bytes()) {
+		t.Fatalf("POS recovery lost uploaded bytes: %v", err)
+	}
+	if restored, err := os.ReadFile(filepath.Join(root, posKey)); err != nil || !bytes.Equal(restored, buffer.Bytes()) {
+		t.Fatalf("POS file was not reconstructed: %v", err)
+	}
+	if _, err := localImageBytes(ctx, db, "foreign", "pos", posURL); err == nil {
+		t.Fatal("cross-account POS recovery should fail")
+	}
+	if _, err := db.Exec(`update media_files set recovery_data=null where id=$1`, posID); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.backfillPOSMediaRecovery(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, posKey)); err != nil {
+		t.Fatal(err)
+	}
+	if recovered, err := localImageBytes(ctx, db, id, "pos", posURL); err != nil || !bytes.Equal(recovered, buffer.Bytes()) {
+		t.Fatalf("POS backfill did not preserve the uploaded bytes: %v", err)
+	}
 	stagedURL, err := writeMediaImage(ctx, db, id, "admin_branding", buffer.Bytes(), true)
 	if err != nil {
 		t.Fatal(err)

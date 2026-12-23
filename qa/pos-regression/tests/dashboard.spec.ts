@@ -155,6 +155,62 @@ test('POS-BILL-007 เลือกหลายบิลแล้วเหลื�
   await expect(actions.getByText('รวมเข้าตะกร้า')).toHaveCount(0);
 });
 
+test('POS-BILL-008 เลือกข้ามหน้าและค้นหา แล้วชำระซ้ำเฉพาะบิลที่ไม่สำเร็จ', async ({ page }) => {
+  const bills = ['Alpha', 'Beta'].map(name => ({
+    billingAccountId: `selection-${name}`, memberId: `member-${name}`, displayName: name,
+    matchTotalSatang: 0, posTotalSatang: 4500, totalSatang: 4500, lineCount: 1,
+    lines: [{ sourceType: 'pos', sourceId: `sale-${name}`, label: 'Coffee', amountSatang: 4500 }],
+    calculatedAt: new Date().toISOString(), summaryOnly: true,
+  }));
+  const paid = new Set<string>();
+  const attempts: string[] = [];
+  let failBeta = true;
+  await page.route('**/api/admin/pos/receivables?**', async route => {
+    const params = new URL(route.request().url()).searchParams;
+    const pageNumber = Number(params.get('page') || 1);
+    const search = params.get('search') || '';
+    const filtered = bills.filter(bill => !paid.has(bill.billingAccountId) && bill.displayName.toLowerCase().includes(search.toLowerCase()));
+    await route.fulfill({ json: { items: filtered.slice(pageNumber - 1, pageNumber), total: filtered.length, page: pageNumber, pageSize: 1, totalPages: Math.max(1, filtered.length) } });
+  });
+  await page.route('**/api/admin/pos/receivables/affected?**', async route => {
+    const ids = new URL(route.request().url()).searchParams.getAll('accountId');
+    await route.fulfill({ json: { items: bills.filter(bill => ids.includes(bill.billingAccountId) && !paid.has(bill.billingAccountId)) } });
+  });
+  await page.route('**/api/admin/pos/settlements/batch', async route => {
+    const { items } = route.request().postDataJSON();
+    const results = items.map(({ billingAccountId }: { billingAccountId: string }) => {
+      attempts.push(billingAccountId);
+      if (billingAccountId === 'selection-Beta' && failBeta) return { billingAccountId, error: 'QA retry required' };
+      paid.add(billingAccountId);
+      return { billingAccountId, summary: { ...bills.find(bill => bill.billingAccountId === billingAccountId), paymentId: `paid-${billingAccountId}` } };
+    });
+    await route.fulfill({ json: { items: results } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'บิล & ประวัติ' }).click();
+  await page.getByRole('button', { name: 'เลือกบิลของ Alpha', exact: true }).click();
+  await page.getByRole('button', { name: 'ถัดไป', exact: true }).click();
+  await page.getByRole('button', { name: 'เลือกบิลของ Beta', exact: true }).click();
+  await page.getByRole('button', { name: 'ก่อนหน้า', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'ยกเลิกเลือกบิลของ Alpha', exact: true })).toBeVisible();
+  await page.getByPlaceholder('ค้นหาเลขที่พักยอด, ชื่อลูกค้า, สินค้า...').fill('Beta');
+  await expect(page.getByRole('button', { name: 'ยกเลิกเลือกบิลของ Beta', exact: true })).toBeVisible();
+  const actions = page.locator('#held-batch-actions');
+  await actions.getByRole('button', { name: /ชำระรวมทันที.*2 บิล/ }).click();
+  await page.getByRole('button', { name: /พอดี/ }).click();
+  await page.getByRole('button', { name: /ยืนยันชำระเงินรวม/ }).click();
+  await expect(page.getByText('Beta · QA retry required')).toBeVisible();
+  await page.locator('#close-receipt-modal-btn').click();
+  await expect(actions.getByRole('button', { name: /ชำระรวมทันที.*1 บิล/ })).toBeVisible();
+  failBeta = false;
+  await actions.getByRole('button').click();
+  await page.getByRole('button', { name: /พอดี/ }).click();
+  await page.getByRole('button', { name: /ยืนยันชำระเงินรวม/ }).click();
+  await page.locator('#close-receipt-modal-btn').click();
+  await expect(actions).toHaveCount(0);
+  expect(attempts).toEqual(['selection-Alpha', 'selection-Beta', 'selection-Beta']);
+});
+
 test('POS-BILL-001 ประวัติการขายเปิดดูรายละเอียดการชำระและรายการสินค้าได้', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'บิล & ประวัติ' }).click();

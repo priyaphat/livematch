@@ -935,12 +935,21 @@ func TestPOSEditHeldSaleStockDiscountAndProfitIntegration(t *testing.T) {
 	if accountID != originalAccountID {
 		t.Fatalf("revised sale account=%q want original account %q", accountID, originalAccountID)
 	}
-	paid, err := a.settleBillingAccountWithDiscount(t.Context(), owner, accountID, "cash", 9000, 9000, "", true, "pos", "amount", 1000, 0)
+	expectation := settlementExpectation{Sources: []billingLine{{SourceType: "pos", SourceID: revisedID, AmountSatang: 10000}}, RequestID: "settle-" + randHex(8), RequestHash: "discount-test"}
+	paid, err := a.settleBillingAccountWithDiscount(t.Context(), owner, accountID, "cash", 9000, 9000, "", true, "pos", "amount", 1000, 0, expectation)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if paid.TotalSatang != 9000 || paid.POSTotalSatang != 9000 {
 		t.Fatalf("discounted payment=%#v", paid)
+	}
+	replayed, err := a.settleBillingAccountWithDiscount(t.Context(), owner, accountID, "cash", 9000, 9000, "", true, "pos", "amount", 1000, 0, expectation)
+	if err != nil || replayed.PaymentID != paid.PaymentID || len(replayed.Lines) != len(paid.Lines) {
+		t.Fatalf("retry did not return original payment: %#v, %v", replayed, err)
+	}
+	var paymentCount int
+	if err = db.QueryRow(`select count(*) from billing_payments where admin_id=$1 and billing_account_id=$2`, adminID, accountID).Scan(&paymentCount); err != nil || paymentCount != 1 {
+		t.Fatalf("duplicate payment count=%d, err=%v", paymentCount, err)
 	}
 	var total, discount, cost int64
 	if err = db.QueryRow(`select total_satang,discount_satang,cost_satang from pos_sales where id=$1`, revisedID).Scan(&total, &discount, &cost); err != nil {

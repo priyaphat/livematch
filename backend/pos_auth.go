@@ -955,7 +955,7 @@ func authorizePOSPath(w http.ResponseWriter, user adminUser, method, path string
 	if method == http.MethodPost && path == "members" {
 		return requirePOSPermission(w, user, "sales") && requirePOSPermission(w, user, "member_create")
 	}
-	if path == "receivables" || path == "receivables/affected" || path == "payment-history" || path == "billing-summary" || path == "settlements" {
+	if path == "receivables" || path == "receivables/affected" || path == "payment-history" || path == "billing-summary" || path == "settlements" || path == "settlements/batch" {
 		if hasPOSPermission(user, "bills") || hasPOSPermission(user, "sales") {
 			return true
 		}

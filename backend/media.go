@@ -35,6 +35,7 @@ func (a *app) migrateMediaSchema(ctx context.Context) error {
 			size_bytes bigint not null, sha256 text not null, created_at timestamptz not null default now(),
 			staged_until timestamptz
 		);
+		alter table media_files add column if not exists recovery_data bytea;
 		create table if not exists media_orphan_candidates (
 			root_name text not null, storage_key text not null, fingerprint text not null,
 			first_seen timestamptz not null default now(), primary key(root_name,storage_key)
@@ -101,9 +102,13 @@ func writeMediaImage(ctx context.Context, db mediaWriter, owner, kind string, ra
 	if err = root.Rename(key+".tmp", key); err != nil {
 		return "", err
 	}
-	_, err = db.ExecContext(ctx, `insert into media_files(id,owner_scope,kind,storage_key,mime_type,size_bytes,sha256,staged_until)
-		values ($1,$2,$3,$4,$5,$6,$7,case when $8 then now()+interval '24 hours' end)`,
-		id, owner, kind, key, mime, len(raw), hex.EncodeToString(digest[:]), staged)
+	var recovery []byte
+	if kind == "pos" {
+		recovery = raw
+	}
+	_, err = db.ExecContext(ctx, `insert into media_files(id,owner_scope,kind,storage_key,mime_type,size_bytes,sha256,staged_until,recovery_data)
+		values ($1,$2,$3,$4,$5,$6,$7,case when $8 then now()+interval '24 hours' end,$9)`,
+		id, owner, kind, key, mime, len(raw), hex.EncodeToString(digest[:]), staged, recovery)
 	if err != nil {
 		return "", err
 	}
@@ -179,6 +184,11 @@ func externalizeImages(ctx context.Context, db mediaWriter, owner, kind string, 
 				}
 				err = verifyMediaFile(root, record)
 				root.Close()
+				if err != nil {
+					if kind == "pos" {
+						_, err = recoverPOSMediaBytes(ctx, db, id, record.key)
+					}
+				}
 				if err != nil {
 					return errors.New("ไม่พบไฟล์รูปที่อัปโหลด กรุณาอัปโหลดใหม่")
 				}
@@ -281,7 +291,64 @@ func localImageBytes(ctx context.Context, db *sql.DB, owner, kind, value string)
 	if err != nil {
 		return nil, err
 	}
-	return readManagedImage(key)
+	data, err := readManagedImage(key)
+	if err != nil && kind == "pos" {
+		return recoverPOSMediaBytes(ctx, db, id, key)
+	}
+	return data, err
+}
+
+// Keep product and POS branding images recoverable if the binary volume is lost.
+// The recovery copy stays off catalog responses and is read only for a missing file.
+func recoverPOSMediaBytes(ctx context.Context, db mediaWriter, id, key string) ([]byte, error) {
+	var raw []byte
+	var size int64
+	var checksum string
+	if err := db.QueryRowContext(ctx, `select recovery_data,size_bytes,sha256 from media_files where id=$1 and kind='pos' and storage_key=$2`, id, key).Scan(&raw, &size, &checksum); err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 || len(raw) > maxManagedImageBytes || int64(len(raw)) != size || !strings.EqualFold(checksum, fmt.Sprintf("%x", sha256.Sum256(raw))) {
+		return nil, errors.New("no verified POS image recovery copy")
+	}
+	// Restore atomically when possible. The verified copy can still be served if
+	// another request already restored it or the storage is temporarily unavailable.
+	_ = writeVerifiedUpload(mediaStorageDir(), key, raw)
+	return raw, nil
+}
+
+// Preserve existing POS files on startup before any subsequent rebuild or
+// database-only restore. Missing or mismatched files retain their metadata.
+func (a *app) backfillPOSMediaRecovery(ctx context.Context) error {
+	rows, err := a.db.QueryContext(ctx, `select id,storage_key,sha256,size_bytes from media_files where kind='pos' and recovery_data is null and size_bytes between 1 and $1`, maxManagedImageBytes)
+	if err != nil {
+		return err
+	}
+	var records []mediaAuditRecord
+	for rows.Next() {
+		var record mediaAuditRecord
+		if err = rows.Scan(&record.id, &record.key, &record.checksum, &record.size); err != nil {
+			rows.Close()
+			return err
+		}
+		records = append(records, record)
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for _, record := range records {
+		if filepath.Base(record.key) != record.key {
+			continue
+		}
+		data, readErr := readManagedImage(record.key)
+		if readErr != nil || int64(len(data)) != record.size || !strings.EqualFold(record.checksum, fmt.Sprintf("%x", sha256.Sum256(data))) {
+			continue
+		}
+		if _, err = a.db.ExecContext(ctx, `update media_files set recovery_data=$1 where id=$2 and storage_key=$3 and sha256=$4 and recovery_data is null`, data, record.id, record.key, record.checksum); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // A legacy value may represent an earlier upload. Only use it if it matches
@@ -342,6 +409,13 @@ func (a *app) serveManagedImage(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("ETag", `"`+id+`"`)
 	}
 	if err := serveManagedImageFile(w, r, key, mime); err != nil {
+		if kind == "pos" {
+			if data, recoveryErr := recoverPOSMediaBytes(r.Context(), a.db, id, key); recoveryErr == nil {
+				w.Header().Set("Content-Type", mime)
+				http.ServeContent(w, r, key, time.Time{}, bytes.NewReader(data))
+				return
+			}
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Del("ETag")
 		http.NotFound(w, r)

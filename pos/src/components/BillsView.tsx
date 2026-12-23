@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import {
-  getPOSBillingSummary,
   getPOSPaymentQR,
+  getPOSAffectedReceivables,
   listPOSPaymentHistoryPage,
   POSBillingSummary,
   POSPaymentHistory,
@@ -34,7 +34,7 @@ import {
   Check,
   Eye,
 } from 'lucide-react';
-import type { Order } from '../types';
+import type { HeldOrder, Order } from '../types';
 import { printPaymentQrSlip } from '../utils/paymentQrSlip';
 
 const HISTORY_PAGE_SIZE = 20;
@@ -131,6 +131,7 @@ export const BillsView: React.FC = () => {
     heldPagination,
     refreshHeldOrders,
     loadHeldDetails,
+    heldOrderFromSummary,
     resumeHeldOrder,
     deleteHeldOrder,
     processBatchHeldPayment,
@@ -174,6 +175,9 @@ export const BillsView: React.FC = () => {
 
   // Multi-selection state for Held Orders
   const [selectedHeldIds, setSelectedHeldIds] = useState<string[]>([]);
+  const [selectedCache, setSelectedCache] = useState<Record<string, HeldOrder>>({});
+  const [batchSummaries, setBatchSummaries] = useState<POSBillingSummary[]>([]);
+  const [batchFailures, setBatchFailures] = useState<{ id: string; name: string; reason: string }[]>([]);
   const [isBatchPayModalOpen, setIsBatchPayModalOpen] = useState<boolean>(false);
   const [isBatchPaying, setIsBatchPaying] = useState(false);
   const [batchPayMethod, setBatchPayMethod] = useState<'cash' | 'promptpay'>('cash');
@@ -194,29 +198,25 @@ export const BillsView: React.FC = () => {
   // Filter held orders
   const filteredHeldOrders = heldOrders;
 
-  // Toggle single held order selection
+  const allVisibleSelected = filteredHeldOrders.length > 0 && filteredHeldOrders.every(item => selectedHeldIds.includes(item.id));
+  const rememberOrders = (items: HeldOrder[]) => setSelectedCache(previous => ({ ...previous, ...Object.fromEntries(items.map(item => [item.id, item])) }));
   const handleToggleSelectHeld = (id: string) => {
-    setSelectedHeldIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
+    rememberOrders(heldOrders.filter(item => item.id === id));
+    setSelectedHeldIds(previous => previous.includes(id) ? previous.filter(item => item !== id) : [...previous, id]);
   };
-
-  // Toggle select all
   const handleToggleSelectAllHeld = () => {
-    if (selectedHeldIds.length === filteredHeldOrders.length) {
-      setSelectedHeldIds([]);
-    } else {
-      setSelectedHeldIds(filteredHeldOrders.map((h) => h.id));
-    }
+    rememberOrders(filteredHeldOrders);
+    const visibleIds = filteredHeldOrders.map(item => item.id);
+    setSelectedHeldIds(previous => allVisibleSelected ? previous.filter(id => !visibleIds.includes(id)) : [...new Set([...previous, ...visibleIds])]);
   };
-
-  // Selected held orders objects & calculations
-  const selectedHeldObjects = heldOrders.filter((h) => selectedHeldIds.includes(h.id));
+  const selectedHeldObjects = isBatchPayModalOpen
+    ? batchSummaries.map(heldOrderFromSummary)
+    : selectedHeldIds.map(id => heldOrders.find(item => item.id === id) || selectedCache[id]).filter(Boolean);
   const selectedTotalAmount = selectedHeldObjects.reduce((sum, h) => sum + h.total, 0);
-  const basePaymentTotal = batchLiveTotal ?? (billingSummary ? billingSummary.totalSatang / 100 : selectedTotalAmount);
-  const selectedPOSTotal = billingSummary ? billingSummary.posTotalSatang / 100 : selectedHeldObjects.reduce((sum, item) => sum + (item.posTotal || 0), 0);
-  const batchDiscountValue = Math.max(0, Number(batchDiscountInput) || 0);
-  const batchDiscountAmount = Math.min(selectedPOSTotal, batchDiscountType === 'percent' ? selectedPOSTotal * Math.min(100, batchDiscountValue) / 100 : batchDiscountValue);
+  const basePaymentTotal = (isBatchPayModalOpen ? batchLiveTotal : null) ?? selectedTotalAmount;
+  const selectedPOSTotal = selectedHeldObjects.reduce((sum, item) => sum + (item.posTotal || 0), 0);
+  const batchDiscountValue = isBatchPayModalOpen ? Math.max(0, Number(batchDiscountInput) || 0) : 0;
+  const batchDiscountAmount = Math.round(100 * Math.min(selectedPOSTotal, batchDiscountType === 'percent' ? selectedPOSTotal * Math.min(100, batchDiscountValue) / 100 : batchDiscountValue)) / 100;
   const paymentTotal = Math.max(0, basePaymentTotal - batchDiscountAmount);
   const selectedTotalItemsCount = selectedHeldObjects.reduce(
     (sum, h) => sum + h.items.reduce((s, it) => s + it.quantity, 0),
@@ -243,7 +243,8 @@ export const BillsView: React.FC = () => {
         .catch(error => { if (!disposed) setHeldLoadError(error instanceof Error ? error.message : 'โหลดบิลไม่สำเร็จ'); })
         .finally(() => { if (!disposed && initialRequest) setHeldLoading(false); });
     };
-    const initial = window.setTimeout(() => refresh(true), 250);
+    setHeldLoading(true);
+    const initial = window.setTimeout(() => refresh(true), heldSearchQuery.trim() ? 180 : 0);
     const backgroundRefresh = () => refresh();
     const timer = window.setInterval(backgroundRefresh, 10_000);
     document.addEventListener('visibilitychange', backgroundRefresh);
@@ -257,15 +258,14 @@ export const BillsView: React.FC = () => {
     };
   }, [activeSegment, heldPage, heldPageSize, heldSearchQuery]);
   useEffect(() => {
-    setSelectedHeldIds([]);
-  }, [heldPage, heldPageSize, heldSearchQuery]);
-  useEffect(() => {
-    if (heldPagination.totalPages < heldPage) setHeldPage(heldPagination.totalPages || 1);
-  }, [heldPagination.totalPages, heldPage]);
+    if (!heldLoading && heldPagination.page === heldPage && heldPagination.totalPages < heldPage) setHeldPage(heldPagination.totalPages || 1);
+  }, [heldPagination.totalPages, heldPagination.page, heldPage, heldLoading]);
 
   useEffect(() => {
     if (activeSegment !== 'history') return;
     let cancelled = false;
+    const controller = new AbortController();
+    setIsHistoryLoading(true);
     const timer = window.setTimeout(async () => {
       setIsHistoryLoading(true);
       setHistoryLoadError('');
@@ -276,6 +276,7 @@ export const BillsView: React.FC = () => {
           search: searchQuery,
           status: statusFilter,
           method: paymentFilter,
+          signal: controller.signal,
         });
         if (cancelled) return;
         if (historyPage > result.totalPages) {
@@ -296,9 +297,10 @@ export const BillsView: React.FC = () => {
       } finally {
         if (!cancelled) setIsHistoryLoading(false);
       }
-    }, searchQuery.trim() ? 350 : 0);
+    }, searchQuery.trim() ? 180 : 0);
     return () => {
       cancelled = true;
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [activeSegment, historyPage, searchQuery, statusFilter, paymentFilter, orders.length, orders[0]?.paymentId]);
@@ -308,9 +310,7 @@ export const BillsView: React.FC = () => {
     const targetIds = idsToPay || selectedHeldIds;
     if (targetIds.length === 0 || isOpeningBatchPay) return;
     setIsOpeningBatchPay(true);
-    if (idsToPay) {
-      setSelectedHeldIds(idsToPay);
-    }
+    setBatchFailures([]);
     setBatchPayMethod('cash');
     setBatchCashInput('');
     setBatchRefNumber('');
@@ -319,14 +319,24 @@ export const BillsView: React.FC = () => {
     setBatchDiscountInput('');
     setBillingSummary(null);
     setBatchLiveTotal(null);
-    const targets = heldOrders.filter((item) => targetIds.includes(item.id));
-    const accountIDs: string[] = Array.from(new Set<string>(targets.flatMap((item) => item.billingAccountId ? [item.billingAccountId] : [])));
+    const accountIDs = [...new Set(targetIds)];
     if (accountIDs.length > 0) {
       try {
-        const summaries = await loadHeldDetails(accountIDs);
-        if(summaries.length!==accountIDs.length) throw new Error('ไม่พบข้อมูลบิลที่เลือก กรุณาโหลดใหม่');
-        setBatchLiveTotal(summaries.reduce((sum, item) => sum + item.totalSatang, 0) / 100);
-        setBillingSummary(summaries.length === 1 ? summaries[0] : null);
+        const batches = [];
+        for (let index = 0; index < accountIDs.length; index += 50) batches.push(accountIDs.slice(index, index + 50));
+        const summaries = (await Promise.all(batches.map(getPOSAffectedReceivables))).flat();
+        const payable = summaries.filter(summary => summary.totalSatang > 0);
+        const unavailable = accountIDs.filter(id => !payable.some(summary => summary.billingAccountId === id));
+        if (unavailable.length) {
+          setBatchFailures(unavailable.map(id => ({ id, name: selectedCache[id]?.customerName || heldOrders.find(item => item.id === id)?.customerName || id, reason: 'ไม่พบยอดค้างชำระ กรุณาตรวจสอบประวัติการขาย' })));
+        }
+        if (!payable.length) {
+          setIsOpeningBatchPay(false);
+          return;
+        }
+        setBatchSummaries(payable);
+        setBatchLiveTotal(payable.reduce((sum, item) => sum + item.totalSatang, 0) / 100);
+        setBillingSummary(payable.length === 1 ? payable[0] : null);
       } catch (error) {
         setBillingSummary(null);
         setBatchLiveTotal(null);
@@ -348,7 +358,7 @@ export const BillsView: React.FC = () => {
 
   // Execute Batch Payment
   const handleConfirmBatchPayment = async () => {
-    if (selectedHeldIds.length === 0 || isBatchPaying) return;
+    if (batchSummaries.length === 0 || isBatchPaying) return;
 
     const cashGiven = parseFloat(batchCashInput) || 0;
     if (batchPayMethod === 'cash' && cashGiven < paymentTotal) {
@@ -359,8 +369,8 @@ export const BillsView: React.FC = () => {
     }
 
     setIsBatchPaying(true);
-    const completed = await processBatchHeldPayment({
-      heldIds: selectedHeldIds,
+    const result = await processBatchHeldPayment({
+      summaries: batchSummaries,
       paymentMethod: batchPayMethod,
       cashReceived: batchPayMethod === 'cash' ? cashGiven : undefined,
       referenceNumber: batchRefNumber || undefined,
@@ -370,20 +380,19 @@ export const BillsView: React.FC = () => {
     });
     setIsBatchPaying(false);
 
-    if (!completed) {
-      const accountIDs: string[] = Array.from(new Set<string>(selectedHeldObjects.flatMap((item) => item.billingAccountId ? [item.billingAccountId] : [])));
-      if (accountIDs.length > 0) {
-        try {
-          const summaries = await Promise.all(accountIDs.map((accountID) => getPOSBillingSummary(accountID)));
-          setBatchLiveTotal(summaries.reduce((sum, item) => sum + item.totalSatang, 0) / 100);
-          setBillingSummary(summaries.length === 1 ? summaries[0] : null);
-        } catch { /* Keep the payment modal open with the last visible total. */ }
-      }
+    setSelectedHeldIds(previous => previous.filter(id => !result.paidIds.includes(id)));
+    if (result.failures.length) {
+      const failed = batchSummaries.filter(summary => result.failures.some(failure => failure.id === summary.billingAccountId));
+      setSelectedHeldIds(previous => [...new Set([...previous, ...failed.map(summary => summary.billingAccountId)])]);
+      rememberOrders(failed.map(heldOrderFromSummary));
+      setBatchFailures(previous => [...previous.filter(failure => !batchSummaries.some(summary => summary.billingAccountId === failure.id)), ...result.failures]);
+      closeBatchPayModal();
       return;
     }
-
-    closeBatchPayModal();
-    setSelectedHeldIds([]);
+    if (result.paidIds.length) {
+      setBatchFailures(previous => previous.filter(failure => !result.paidIds.includes(failure.id)));
+      closeBatchPayModal();
+    }
   };
 
   const handleConfirmRefund = async () => {
@@ -631,22 +640,22 @@ export const BillsView: React.FC = () => {
               {/* Multi-selection Toggle Buttons */}
               <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
                 <button
-                  onClick={handleToggleSelectAllHeld}
+                  onClick={handleToggleSelectAllHeld} disabled={heldLoading}
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
-                    selectedHeldIds.length === filteredHeldOrders.length && filteredHeldOrders.length > 0
+                    allVisibleSelected
                       ? 'bg-amber-50 dark:bg-amber-500/10 border-amber-300 dark:border-amber-500/40 text-amber-800 dark:text-amber-300'
                       : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
                   }`}
                 >
-                  {selectedHeldIds.length === filteredHeldOrders.length && filteredHeldOrders.length > 0 ? (
+                  {allVisibleSelected ? (
                     <CheckSquare className="w-4 h-4 text-amber-600 dark:text-amber-400" />
                   ) : (
                     <Square className="w-4 h-4 text-slate-400" />
                   )}
                   <span>
-                    {selectedHeldIds.length === filteredHeldOrders.length && filteredHeldOrders.length > 0
-                      ? 'ยกเลิกเลือกทั้งหมด'
-                      : `เลือกทั้งหมด (${filteredHeldOrders.length})`}
+                    {allVisibleSelected
+                      ? 'ยกเลิกเลือกหน้านี้'
+                      : `เลือกหน้านี้ (${filteredHeldOrders.length})`}
                   </span>
                 </button>
 
@@ -660,7 +669,7 @@ export const BillsView: React.FC = () => {
                       <span>ชำระรวม ({selectedHeldIds.length})</span>
                     </button>
                     <button
-                      onClick={() => setSelectedHeldIds([])}
+                      onClick={() => { setSelectedHeldIds([]); setSelectedCache({}); setBatchFailures([]); }}
                       className="px-2 py-1.5 rounded-xl text-xs text-slate-500 hover:text-slate-800 dark:hover:text-white"
                     >
                       ล้าง
@@ -671,6 +680,7 @@ export const BillsView: React.FC = () => {
             </div>
           )}
 
+          {batchFailures.length > 0 && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-slate-900 dark:text-amber-300"><p className="font-bold">บิลที่ชำระไม่สำเร็จ</p>{batchFailures.map(failure => <div key={failure.id} className="flex flex-wrap items-center gap-2"><span>{failure.name} · {failure.reason}</span><button type="button" className="underline" onClick={() => { setSelectedHeldIds(previous => previous.filter(id => id !== failure.id)); setBatchFailures(previous => previous.filter(item => item.id !== failure.id)); }}>ยกเลิกการเลือก</button></div>)}</div>}
           {heldLoading ? <div className="p-8 text-center text-sm">กำลังโหลดรายการพักยอด…</div> : heldLoadError ? <div className="p-4 text-sm text-rose-500" role="alert">{heldLoadError}</div> : heldOrders.length === 0 ? (
             <div className="bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-3xl p-12 text-center flex flex-col items-center justify-center space-y-3 shadow-xs">
               <div className="w-14 h-14 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 dark:text-slate-500">
@@ -1302,7 +1312,7 @@ export const BillsView: React.FC = () => {
                 </h2>
               </div>
               <button
-                onClick={closeBatchPayModal}
+                onClick={closeBatchPayModal} disabled={isBatchPaying}
                 className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white"
               >
                 <X className="w-4 h-4" />
@@ -1548,7 +1558,7 @@ export const BillsView: React.FC = () => {
             <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
               <button
                 type="button"
-                onClick={closeBatchPayModal}
+                onClick={closeBatchPayModal} disabled={isBatchPaying}
                 title={batchPayMethod === 'promptpay' ? 'ยกเลิก' : undefined}
                 aria-label="ยกเลิกการชำระเงินรวม"
                 className={`${batchPayMethod === 'promptpay' ? 'h-10 w-10 shrink-0 p-0' : 'px-4 py-2.5'} inline-flex items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300`}

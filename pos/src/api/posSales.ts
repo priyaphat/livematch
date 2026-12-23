@@ -230,9 +230,9 @@ export function listPOSReceivables(search = '') {
   return posRequest<{ items: POSReceivable[] }>(`/api/admin/pos/receivables?page=1&pageSize=100&search=${encodeURIComponent(search)}`).then((result) => result.items);
 }
 
-export function listPOSReceivablesPage(page = 1, pageSize = 20, search = '') {
+export function listPOSReceivablesPage(page = 1, pageSize = 20, search = '', signal?: AbortSignal) {
   const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize), search, view: 'summary' });
-  return posRequest<{ items: POSReceivable[]; page: number; pageSize: number; total: number; totalPages: number }>(`/api/admin/pos/receivables?${params}`);
+  return posRequest<{ items: POSReceivable[]; page: number; pageSize: number; total: number; totalPages: number }>(`/api/admin/pos/receivables?${params}`, { signal });
 }
 
 export function listPOSPaymentHistory() {
@@ -245,6 +245,7 @@ export function listPOSPaymentHistoryPage(params: {
   search?: string;
   status?: 'all' | 'completed' | 'refunded';
   method?: 'all' | 'cash' | 'promptpay';
+  signal?: AbortSignal;
 }) {
   const query = new URLSearchParams({
     page: String(params.page),
@@ -253,11 +254,15 @@ export function listPOSPaymentHistoryPage(params: {
   if (params.search?.trim()) query.set('search', params.search.trim());
   if (params.status && params.status !== 'all') query.set('status', params.status);
   if (params.method && params.method !== 'all') query.set('method', params.method);
-  return posRequest<POSPaymentHistoryPage>(`/api/admin/pos/payment-history?${query.toString()}`);
+  return posRequest<POSPaymentHistoryPage>(`/api/admin/pos/payment-history?${query.toString()}`, { signal: params.signal });
 }
 
-export function settlePOSAccount(input: { billingAccountId: string; method: 'cash' | 'promptpay'; expectedTotalSatang: number; cashReceivedSatang?: number; referenceNumber?: string; discountType?: 'amount' | 'percent'; discountAmountSatang?: number; discountRateBps?: number }) {
+export function settlePOSAccount(input: { billingAccountId: string; method: 'cash' | 'promptpay'; expectedTotalSatang: number; cashReceivedSatang?: number; referenceNumber?: string; discountType?: 'amount' | 'percent'; discountAmountSatang?: number; discountRateBps?: number; requestId?: string; expectedSources?: { sourceType: string; sourceId: string; amountSatang: number }[] }) {
   return posRequest<{ status: string; summary: POSBillingSummary }>('/api/admin/pos/settlements', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function settlePOSBatch(items: Parameters<typeof settlePOSAccount>[0][]) {
+  return posRequest<{ items: { billingAccountId: string; summary?: POSBillingSummary; error?: string; retryable?: boolean }[] }>('/api/admin/pos/settlements/batch', { method: 'POST', body: JSON.stringify({ items }) });
 }
 
 export function getPOSSettings() {

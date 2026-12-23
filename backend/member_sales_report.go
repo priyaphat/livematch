@@ -302,8 +302,10 @@ func memberSalesPOSComponents(raw []byte, amount int64, shuttleProducts map[stri
 	return products, shuttles, count > 1, true
 }
 
+const memberSalesShuttleProductsQuery = `select product_id from match_shuttle_stock_usage where admin_id=$1 union select brand->>'posProductId' from session_settings ss join sessions s on s.id=ss.session_id cross join lateral jsonb_array_elements(case when jsonb_typeof(ss.shuttle_brands)='array' then ss.shuttle_brands else '[]'::jsonb end) brand where s.admin_id=$1 and coalesce(brand->>'posProductId','')<>'' union select brand->>'posProductId' from admin_default_settings ads cross join lateral jsonb_array_elements(case when jsonb_typeof(ads.settings->'shuttleBrands')='array' then ads.settings->'shuttleBrands' else '[]'::jsonb end) brand where ads.admin_id=$1 and coalesce(brand->>'posProductId','')<>''`
+
 func (a *app) memberSalesShuttleProducts(ctx context.Context, adminID string) (map[string]bool, error) {
-	rows, err := a.db.QueryContext(ctx, `select product_id from match_shuttle_stock_usage where admin_id=$1 union select brand->>'posProductId' from session_settings ss join sessions s on s.id=ss.session_id cross join lateral jsonb_array_elements(case when jsonb_typeof(ss.shuttle_brands)='array' then ss.shuttle_brands else '[]'::jsonb end) brand where s.admin_id=$1 and coalesce(brand->>'posProductId','')<>'' union select brand->>'posProductId' from admin_default_settings ads cross join lateral jsonb_array_elements(case when jsonb_typeof(ads.settings->'shuttleBrands')='array' then ads.settings->'shuttleBrands' else '[]'::jsonb end) brand where ads.admin_id=$1 and coalesce(brand->>'posProductId','')<>''`, adminID)
+	rows, err := a.db.QueryContext(ctx, memberSalesShuttleProductsQuery, adminID)
 	if err != nil {
 		return nil, err
 	}
