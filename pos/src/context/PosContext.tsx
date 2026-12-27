@@ -113,6 +113,7 @@ interface PosContextType {
 
   // Products
   products: Product[];
+  refreshPOSCatalog: () => Promise<void>;
   addProduct: (product: Omit<Product, 'id'>) => Promise<boolean>;
   updateProduct: (id: string, updated: Partial<Product>) => Promise<boolean>;
   deleteProduct: (id: string) => void;
@@ -1643,7 +1644,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const changes = new Map<string, HeldOrder | null>();
     for (const summary of results) {
       const lines = summary.lines || [];
-      changes.set(summary.billingAccountId, lines.length === 0 ? null : receivableToHeldOrder({ ...summary, lines, lineCount: lines.length, calculatedAt: summary.calculatedAt || new Date().toISOString() }));
+      changes.set(summary.billingAccountId, lines.length === 0 || summary.totalSatang <= 0 ? null : receivableToHeldOrder({ ...summary, lines, lineCount: lines.length, calculatedAt: summary.calculatedAt || new Date().toISOString() }));
       pendingReceivableAccountsRef.current.delete(summary.billingAccountId);
     }
     setHeldOrders(current => {
@@ -1653,6 +1654,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       for (const order of changes.values()) if (order && (currentIds.has(order.id) || (query.page === 1 && !query.search))) merged.push(order);
       return merged.sort((a,b) => (a.customerName || '').localeCompare(b.customerName || '', 'th')).slice(0,query.pageSize);
     });
+    // The server owns eligibility, ordering and total count. Refresh the current
+    // search/page after an affected account changes so the badge cannot drift.
+    await refreshHeldOrders(undefined, true);
     return results.filter(summary=>accountIds.includes(summary.billingAccountId));
   };
 
@@ -2193,6 +2197,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         openCustomerDisplayWindow,
         customerDisplayStatus,
         products,
+        refreshPOSCatalog,
         addProduct,
         updateProduct,
         deleteProduct,

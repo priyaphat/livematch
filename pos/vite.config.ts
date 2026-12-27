@@ -1,11 +1,15 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import cascadeLayers from '@csstools/postcss-cascade-layers';
 import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
     plugins: [react(), tailwindcss()],
+    // Older Ocha firmware can use Chromium before CSS cascade layers were introduced.
+    css: { postcss: { plugins: [cascadeLayers()] } },
+    build: { target: 'chrome96', cssTarget: 'chrome96' },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

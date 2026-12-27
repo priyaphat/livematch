@@ -188,7 +188,7 @@ func TestMatchShuttlePOSStockIntegration(t *testing.T) {
 			t.Fatalf("player %d share=%d want %d", playerID, got, wantShares[index])
 		}
 	}
-	specialSnapshot := buildPOSSpecialSession(loadedAfterRelink, time.Now())
+	specialSnapshot := buildPOSSpecialSession(loadedAfterRelink, time.Now(), nil)
 	if specialSnapshot["shuttleTotalSatang"] != int64(30450) || len(specialSnapshot["shuttles"].([]map[string]any)) != 3 {
 		t.Fatalf("POS Match report did not separate snapshotted prices: %#v", specialSnapshot["shuttles"])
 	}

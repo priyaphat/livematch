@@ -111,6 +111,8 @@ func main() {
 		insert into sessions(id,name,session_type,admin_passcode,state,admin_id,usage_started_at)
 		values
 		('qa-session-a','QA Cross-system Session','liveMatch','qa-pass','{}'::jsonb,'qa-admin-a',now()-interval '2 minutes'),
+		('qa-renew-match','QA Renew Match','liveMatch','qa-renew-match','{}'::jsonb,'qa-admin-a',now()),
+		('qa-renew-liveshare','QA Renew LiveShare','liveShare','qa-renew-share','{}'::jsonb,'qa-admin-a',now()),
 		('qa-session-a-2','QA Same-day Session 2','liveMatch','qa-pass-2','{}'::jsonb,'qa-admin-a',now()-interval '1 minute'),
 		('qa-session-history','QA History 125 Games','liveMatch','qa-history','{}'::jsonb,'qa-admin-a',(date_trunc('day',now() at time zone 'Asia/Bangkok')-interval '30 day'+interval '11 hour') at time zone 'Asia/Bangkok')
 	`)
@@ -136,10 +138,16 @@ func main() {
 		values
 		('qa-session-a',120,100,'{"qa-member-type-a-general":120,"qa-member-type-a-club":100}'::jsonb,50,'[{"id":"qa-shuttle","name":"ลูกแบด QA","price":50,"active":true}]'::jsonb,2,'["สนาม 1","สนาม 2"]'::jsonb),
 		('qa-session-a-2',80,70,'{"qa-member-type-a-general":80,"qa-member-type-a-club":70}'::jsonb,55,'[{"id":"qa-shuttle","name":"ลูกแบด QA","price":55,"active":true}]'::jsonb,1,'["สนาม 1"]'::jsonb),
+		('qa-renew-match',100,100,'{}'::jsonb,50,'[]'::jsonb,2,'["สนาม 1","สนาม 2"]'::jsonb),
+		('qa-renew-liveshare',0,0,'{}'::jsonb,50,'[]'::jsonb,2,'["สนาม 1","สนาม 2"]'::jsonb),
 		('qa-session-history',120,100,'{}'::jsonb,85,'[{"id":"qa-shuttle","name":"ลูกแบด QA","price":85,"active":true}]'::jsonb,2,'["สนาม 1","สนาม 2"]'::jsonb)
 	`)
 	mustExec(ctx, tx, `
 		insert into players(session_id,id,name,games,shuttles,paid,active,level,coupon,member_id,member_type_id,billing_account_id) values
+		('qa-renew-match',1,'QA Renew Player 1',0,0,false,true,'middle',true,null,null,null),
+		('qa-renew-match',2,'QA Renew Player 2',0,0,false,true,'middle',true,null,null,null),
+		('qa-renew-match',3,'QA Renew Player 3',0,0,false,true,'middle',true,null,null,null),
+		('qa-renew-match',4,'QA Renew Player 4',0,0,false,true,'middle',true,null,null,null),
 		('qa-session-a',1,'สมาชิก QA Match Only',1,2,false,true,'middle',true,'qa-member-a-1','qa-member-type-a-general','qa-billing-a-1'),
 		('qa-session-a',2,'สมาชิก QA Match POS',1,1,false,true,'middle',true,'qa-member-a-2','qa-member-type-a-club','qa-billing-a-2'),
 		('qa-session-a',3,'สมาชิก QA คนที่สาม',1,0,false,true,'middle',true,'qa-member-a-3','qa-member-type-a-general','qa-billing-a-3'),

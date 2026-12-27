@@ -18,14 +18,16 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/sync/singleflight"
 )
 
 type app struct {
-	db             *sql.DB
-	tts            *ttsService
-	monitoring     *apiMonitoring
-	tournamentHub  *tournamentRealtimeHub
-	umpirePractice umpirePracticeStore
+	db                    *sql.DB
+	tts                   *ttsService
+	monitoring            *apiMonitoring
+	tournamentHub         *tournamentRealtimeHub
+	publicTournamentReads singleflight.Group
+	umpirePractice        umpirePracticeStore
 }
 
 const defaultAnnouncementTemplate = "บุฟเฟ่ต์สนามที่ {court}\n{pause}\nคุณ{a} คุณ{b} คุณ{c} คุณ{d}"
@@ -719,6 +721,9 @@ func (a *app) migrate(ctx context.Context) error {
 		where exists(select 1 from applied);
 		alter table admin_users add column if not exists system_name text not null default '';
 		alter table admin_users add column if not exists logo_data text not null default '';
+        alter table admin_users add column if not exists disabled_at timestamptz;
+        alter table admin_users add column if not exists profile_phone text not null default '';
+        alter table admin_users add column if not exists profile_image text not null default '';
 		create sequence if not exists pos_admin_number_seq start with 1001;
 		alter table admin_users add column if not exists pos_admin_number bigint;
 		alter table admin_users alter column pos_admin_number set default nextval('pos_admin_number_seq');
@@ -1129,7 +1134,9 @@ func (a *app) migrate(ctx context.Context) error {
 			created_at timestamptz not null default now(),
 			updated_at timestamptz not null default now()
 		);
-		create table if not exists bookings (
+		alter table booking_courts add column if not exists separate_price_per_interval integer;
+		alter table booking_courts add column if not exists slot_prices jsonb not null default '{}'::jsonb;
+        create table if not exists bookings (
 			id text primary key,
 			admin_id text not null references admin_users(id) on delete cascade,
 			court_id text not null references booking_courts(id),
@@ -1150,6 +1157,7 @@ func (a *app) migrate(ctx context.Context) error {
 			check (end_at > start_at)
 		);
 		alter table bookings add column if not exists booking_batch_id text;
+		alter table bookings add column if not exists slot_price_snapshot jsonb;
 		alter table bookings add column if not exists decision_source text not null default '';
 		alter table bookings add column if not exists decision_at timestamptz;
 		alter table bookings add column if not exists decision_by text not null default '';
@@ -1663,6 +1671,7 @@ func (a *app) migrate(ctx context.Context) error {
 			unique (session_id,match_id,brand_id,shuttle_number)
 		);
 		alter table match_shuttle_stock_usage add column if not exists unit_price_satang bigint not null default 0 check (unit_price_satang >= 0);
+		alter table match_shuttle_stock_usage add column if not exists unit_cost_satang bigint check (unit_cost_satang >= 0);
 		alter table match_shuttle_stock_usage add column if not exists price_source text not null default '';
 		alter table match_shuttle_stock_usage add column if not exists product_name text not null default '';
 		alter table match_shuttle_stock_usage add column if not exists product_sku text not null default '';
@@ -2387,7 +2396,7 @@ func (a *app) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	state, err := a.loadState(r.Context(), id)
+	state, err := a.loadMatchRouteState(r.Context(), id, action, r.Method, compactMatchView(r))
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, sql.ErrNoRows) {
@@ -2437,9 +2446,10 @@ func (a *app) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 			case "players":
 				costs := map[int]int64{}
 				if state.Settings.ShowTotalOnShare {
+					amounts := sessionPaymentAmounts(state)
 					for _, player := range state.Players {
 						if player.Active {
-							costs[player.ID] = playerPaymentSummary(state, player).FullTotalSatang
+							costs[player.ID] = amounts[player.ID].FullTotalSatang
 						}
 					}
 				}
@@ -3289,10 +3299,11 @@ func (a *app) respondSavedWithActivity(w http.ResponseWriter, r *http.Request, s
 }
 
 func sessionOperationalPayload(state SessionState) map[string]any {
+	amounts := sessionPaymentAmounts(state)
 	costs := map[int]int64{}
 	for _, player := range state.Players {
 		if player.Active {
-			costs[player.ID] = playerPaymentSummary(state, player).FullTotalSatang
+			costs[player.ID] = amounts[player.ID].FullTotalSatang
 		}
 	}
 	historyPlayers := map[int]bool{}
@@ -3570,7 +3581,7 @@ func (a *app) syncMatchShuttleStockTx(ctx context.Context, tx *sql.Tx, adminID s
 		if _, err = tx.ExecContext(ctx, `insert into pos_stock_movements (admin_id,product_id,delta,balance,reason,note,actor_id,actor_type,actor_name,unit_cost_satang,gross_total_satang,net_total_satang,previous_cost_satang,resulting_cost_satang,stock_location) values ($1,$2,-1,$3,'match_use',$4,$5,'system','LiveMatch',$6,$6,$6,$6,$6,$7)`, adminID, wanted.ProductID, balance, note, state.Session.ID, unitCost, location); err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `insert into match_shuttle_stock_usage (admin_id,session_id,match_id,brand_id,shuttle_number,product_id,stock_location,unit_price_satang,price_source,product_name,product_sku) values ($1,$2,$3,$4,$5,$6,$7,$8,'pos',$9,$10) on conflict (session_id,match_id,brand_id,shuttle_number) do update set product_id=excluded.product_id,stock_location=excluded.stock_location,unit_price_satang=excluded.unit_price_satang,price_source=excluded.price_source,product_name=excluded.product_name,product_sku=excluded.product_sku,active=true,returned_at=null`, adminID, state.Session.ID, key.MatchID, key.BrandID, key.Number, wanted.ProductID, location, unitPrice, productName, productSKU); err != nil {
+		if _, err = tx.ExecContext(ctx, `insert into match_shuttle_stock_usage (admin_id,session_id,match_id,brand_id,shuttle_number,product_id,stock_location,unit_price_satang,price_source,product_name,product_sku,unit_cost_satang) values ($1,$2,$3,$4,$5,$6,$7,$8,'pos',$9,$10,$11) on conflict (session_id,match_id,brand_id,shuttle_number) do update set product_id=excluded.product_id,stock_location=excluded.stock_location,unit_price_satang=excluded.unit_price_satang,unit_cost_satang=excluded.unit_cost_satang,price_source=excluded.price_source,product_name=excluded.product_name,product_sku=excluded.product_sku,active=true,returned_at=null`, adminID, state.Session.ID, key.MatchID, key.BrandID, key.Number, wanted.ProductID, location, unitPrice, productName, productSKU, unitCost); err != nil {
 			return err
 		}
 	}
@@ -3923,6 +3934,14 @@ func sessionUsageStarted(state SessionState) bool {
 		return false
 	}
 	return liveShareCourtHours(state) > 0 || liveSharePlayerHours(state) > 0 || liveShareShuttleCount(state) > 0
+}
+
+// Compact billing sync needs only pricing, usage and player identities.
+func (a *app) loadMatchRouteState(ctx context.Context, id, action, method string, compact bool) (SessionState, error) {
+	if method == http.MethodGet && compact && action == "billing-sync" {
+		return a.loadSessionState(ctx, id, false, true)
+	}
+	return a.loadState(ctx, id)
 }
 
 func (a *app) loadState(ctx context.Context, id string) (SessionState, error) {
@@ -5267,6 +5286,11 @@ func pairingPatternSummary(state SessionState) map[string]int {
 }
 
 func dashboardPayload(state SessionState) map[string]any {
+	total, paid := revenueExactPair(state)
+	percent := 0
+	if total > 0 {
+		percent = int(paid * 100 / total)
+	}
 	return map[string]any{
 		"version":  state.Version,
 		"players":  state.Players,
@@ -5283,10 +5307,10 @@ func dashboardPayload(state SessionState) map[string]any {
 			"averageGames":          averageGames(state),
 			"minGames":              minGames(state),
 			"maxGames":              maxGames(state),
-			"totalRevenue":          totalRevenueExact(state),
-			"paidRevenue":           paidRevenueExact(state),
-			"unpaidRevenue":         totalRevenueExact(state) - paidRevenueExact(state),
-			"paymentPercent":        paymentPercent(state),
+			"totalRevenue":          total,
+			"paidRevenue":           paid,
+			"unpaidRevenue":         total - paid,
+			"paymentPercent":        percent,
 			"liveShareCourtHours":   liveShareCourtHours(state),
 			"liveSharePlayerHours":  liveSharePlayerHours(state),
 			"liveShareCourtCost":    liveShareCourtCost(state),
@@ -5436,40 +5460,36 @@ func totalRevenue(state SessionState) int {
 	return total
 }
 
-func totalRevenueExact(state SessionState) float64 {
+func revenueExactPair(state SessionState) (float64, float64) {
+	amounts := sessionPaymentAmounts(state)
+	var total, paid int64
+	for _, player := range state.Players {
+		if !player.Active {
+			continue
+		}
+		summary := amounts[player.ID]
+		total += summary.FullTotalSatang
+		paid += min(summary.SettledAmountSatang, summary.FullTotalSatang)
+	}
 	if isLiveShare(state) {
-		return float64(liveShareTotalCost(state))
+		total = int64(liveShareTotalCost(state)) * 100
 	}
-	var totalSatang int64
-	for _, player := range state.Players {
-		if player.Active {
-			totalSatang += playerPaymentSummary(state, player).FullTotalSatang
-		}
-	}
-	return thbFromSatang(totalSatang)
+	return thbFromSatang(total), thbFromSatang(paid)
 }
 
-func paidRevenue(state SessionState) int {
-	return int(paidRevenueExact(state))
-}
+func totalRevenueExact(state SessionState) float64 { total, _ := revenueExactPair(state); return total }
 
-func paidRevenueExact(state SessionState) float64 {
-	var totalSatang int64
-	for _, player := range state.Players {
-		if player.Active {
-			summary := playerPaymentSummary(state, player)
-			totalSatang += min(summary.SettledAmountSatang, summary.FullTotalSatang)
-		}
-	}
-	return thbFromSatang(totalSatang)
-}
+func paidRevenue(state SessionState) int { return int(paidRevenueExact(state)) }
+
+func paidRevenueExact(state SessionState) float64 { _, paid := revenueExactPair(state); return paid }
 
 func (a *app) sessionRevenueExact(ctx context.Context, sessionID string) (float64, float64, error) {
 	state, err := a.loadStateWithPaymentTotals(ctx, sessionID, false)
 	if err != nil {
 		return 0, 0, err
 	}
-	return totalRevenueExact(state), paidRevenueExact(state), nil
+	total, paid := revenueExactPair(state)
+	return total, paid, nil
 }
 
 func (a *app) revenueTotalsExact(ctx context.Context, adminID string) (float64, float64) {
@@ -5585,12 +5605,15 @@ func playerMatchShuttleCostSatang(state SessionState, match Match, playerID int)
 	if position < 0 {
 		return 0
 	}
-	total := matchShuttleTotalSatang(state, match)
-	if match.ShuttlePricingMode != shuttlePricingSplit || len(players) == 0 {
+	return matchShuttleShareSatang(match, matchShuttleTotalSatang(state, match), position, len(players))
+}
+
+func matchShuttleShareSatang(match Match, total int64, position, count int) int64 {
+	if match.ShuttlePricingMode != shuttlePricingSplit || count == 0 {
 		return total
 	}
-	share := total / int64(len(players))
-	if int64(position) < total%int64(len(players)) {
+	share := total / int64(count)
+	if int64(position) < total%int64(count) {
 		share++
 	}
 	return share
@@ -5849,9 +5872,41 @@ func applySettledCredit(summary *PlayerPaymentSummary, player Player) {
 	summary.Total = int((summary.TotalSatang + 99) / 100)
 }
 
+// Amount-only projections avoid constructing item descriptions, MatchHistory,
+// and repeating the same shuttle split once for every participant. The pricing
+// and settled-credit helpers are shared with the full payment summary.
+func sessionPaymentAmounts(state SessionState) map[int]PlayerPaymentSummary {
+	result := make(map[int]PlayerPaymentSummary, len(state.Players))
+	if isLiveShare(state) {
+		for _, player := range state.Players {
+			result[player.ID] = playerPaymentSummary(state, player)
+		}
+		return result
+	}
+	shuttles := make(map[int]int64)
+	for _, matches := range [][]Match{state.Live, state.History} {
+		for _, match := range matches {
+			players := matchPlayers(match)
+			total := matchShuttleTotalSatang(state, match)
+			for position, id := range players {
+				shuttles[id] += matchShuttleShareSatang(match, total, position, len(players))
+			}
+		}
+	}
+	fee := sessionFeeShare(state)
+	for _, player := range state.Players {
+		full := int64(playerEntryFee(state, player)+fee)*100 + shuttles[player.ID]
+		summary := PlayerPaymentSummary{TotalSatang: full, TotalTHB: thbFromSatang(full)}
+		applySettledCredit(&summary, player)
+		result[player.ID] = summary
+	}
+	return result
+}
+
 func refreshPlayerOutstandingAmounts(state *SessionState) {
+	amounts := sessionPaymentAmounts(*state)
 	for index := range state.Players {
-		state.Players[index].OutstandingAmountSatang = playerPaymentSummary(*state, state.Players[index]).TotalSatang
+		state.Players[index].OutstandingAmountSatang = amounts[state.Players[index].ID].TotalSatang
 	}
 }
 

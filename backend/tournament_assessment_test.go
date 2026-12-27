@@ -133,8 +133,13 @@ func TestTournamentAssessmentPostgres(t *testing.T) {
 		return result.Rows
 	}
 	rows := read(call("GET", publicPath, "", "", "", "", 200))
-	if len(rows) != 2 || rows[0].Format != "doubles" || rows[0].Average != "high" || rows[1].Average != "low" || rows[1].Nickname != "Nickname" || rows[0].DivisionID != id+"-division" || rows[1].DivisionName != "ระดับ BG" {
-		t.Fatalf("wrong per-player average: %+v", rows)
+	if len(rows) != 2 || rows[0].Format != "doubles" || rows[0].Average != "high" || rows[1].Average != "" || rows[1].Nickname != "Nickname" || rows[0].DivisionID != id+"-division" || rows[1].DivisionName != "ระดับ BG" {
+		t.Fatalf("incomplete evaluator scores should suppress the second player average: %+v", rows)
+	}
+	call("PATCH", publicPath, score(2, "one", "low"), "", "", key, 200)
+	rows = read(call("GET", publicPath, "", "", "", "", 200))
+	if len(rows) != 2 || rows[0].Average != "high" || rows[1].Average != "low" {
+		t.Fatalf("completed evaluator scores should expose both averages: %+v", rows)
 	}
 	if rows[0].HasPhoto || rows[1].HasPhoto {
 		t.Fatalf("photos exposed with public roster disabled: %+v", rows)
@@ -270,8 +275,20 @@ func TestTournamentAssessmentPostgres(t *testing.T) {
 		t.Fatalf("approval page must include results only for its own rows and keep manual status: %s (%v)", approval.Body.String(), err)
 	}
 	for index, row := range approvalPage.Assessment.Rows {
-		if row.EntryID != id+"-m1" || row.Average != "high" || row.MultipleDivisions != (index == 1) {
+		if row.EntryID != id+"-m1" || row.Average != "" || row.MultipleDivisions != (index == 1) {
 			t.Fatalf("incorrect approval result input: %+v", row)
+		}
+	}
+	// All active evaluators must finish both athletes before a team result is available.
+	for _, slot := range []int{1, 2} {
+		body, _ := json.Marshal(map[string]any{"entryId": id + "-m1", "slot": slot, "evaluatorId": "two", "levelId": "high"})
+		call("PATCH", directorPath, string(body), tournamentDirectorSessionKind, umpire, "", 200)
+		approval = call("GET", registrationsPath+"&withAssessment=true", "", tournamentStaffSessionKind, staff, "", 200)
+		if err := json.Unmarshal(approval.Body.Bytes(), &approvalPage); err != nil || len(approvalPage.Assessment.Rows) != 2 {
+			t.Fatalf("assessment refresh incomplete: %s (%v)", approval.Body.String(), err)
+		}
+		if approvalPage.Assessment.Rows[0].Average != "high" || (slot == 1 && approvalPage.Assessment.Rows[1].Average != "") || (slot == 2 && approvalPage.Assessment.Rows[1].Average != "high") {
+			t.Fatalf("team readiness did not reflect each evaluator: %+v", approvalPage.Assessment.Rows)
 		}
 	}
 	if strings.Contains(approval.Body.String(), "0877777777") || strings.Contains(approval.Body.String(), `"evaluators":`) {

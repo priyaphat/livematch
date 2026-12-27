@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+import React, { lazy, Suspense, useCallback } from 'react';
 import {
   BarChart3,
   GitBranch,
@@ -11,14 +11,15 @@ import { useApp, type WorkspaceView } from '../../context/AppContext';
 import { Tournament } from '../../types/tournament';
 import { StatusIndicator } from '../common/UIPrimitives';
 import { getStatusTone } from '../level1/TournamentListView';
-import { AssessmentView } from './AssessmentView';
-import { ApprovalAndPaymentView } from './ApprovalAndPaymentView';
-import { MemberView } from './MemberView';
-import { ReportView } from './ReportView';
-import { TournamentDrawView } from './TournamentDrawView';
-import { TournamentHomeView } from './TournamentHomeView';
-import { TournamentSettingView } from './TournamentSettingView';
 import { RegistrationLoadStatus } from '../common/RegistrationLoadStatus';
+
+const AssessmentView = lazy(() => import('./AssessmentView').then(module => ({ default: module.AssessmentView })));
+const ApprovalAndPaymentView = lazy(() => import('./ApprovalAndPaymentView').then(module => ({ default: module.ApprovalAndPaymentView })));
+const MemberView = lazy(() => import('./MemberView').then(module => ({ default: module.MemberView })));
+const ReportView = lazy(() => import('./ReportView').then(module => ({ default: module.ReportView })));
+const TournamentDrawView = lazy(() => import('./TournamentDrawView').then(module => ({ default: module.TournamentDrawView })));
+const TournamentHomeView = lazy(() => import('./TournamentHomeView').then(module => ({ default: module.TournamentHomeView })));
+const TournamentSettingView = lazy(() => import('./TournamentSettingView').then(module => ({ default: module.TournamentSettingView })));
 
 export type Level2Tab = WorkspaceView;
 
@@ -156,7 +157,7 @@ export const TournamentShell: React.FC<{ tournament: Tournament }> = ({ tourname
         <main className="flex-1 w-full min-w-0 px-3 sm:px-5 lg:px-7 xl:px-8 py-4 sm:py-5 overflow-x-clip">
           {workspaceLoading || workspaceError ? (
             <RegistrationLoadStatus loading={workspaceLoading} error={workspaceError} retry={reloadWorkspace} />
-          ) : <>
+          ) : <Suspense fallback={<RegistrationLoadStatus loading={true} error="" retry={reloadWorkspace} />}>
           {tab === 'home' && <TournamentHomeView tournament={tournament} onNavigate={navigate} />}
           {tab === 'tournament' && <TournamentDrawView tournament={tournament} />}
           {tab === 'member' && <MemberView tournament={tournament} />}
@@ -164,7 +165,7 @@ export const TournamentShell: React.FC<{ tournament: Tournament }> = ({ tourname
           {tab === 'approval' && <ApprovalAndPaymentView tournament={tournament} />}
           {tab === 'report' && <ReportView tournament={tournament} />}
           {tab === 'setting' && <TournamentSettingView tournament={tournament} />}
-          </>}
+          </Suspense>}
         </main>
       </div>
 

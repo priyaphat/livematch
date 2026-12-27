@@ -41,9 +41,12 @@ export const PublicDirectorApplicationPage: React.FC = () => {
   const linkToken = selectedTournamentId || new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search).get('tournament') || '';
   useEffect(() => {
     if (!linkToken) return;
-    void apiFetch<{tournaments: Tournament[]}>(`/api/public-tournament/state?token=${encodeURIComponent(linkToken)}`)
-      .then((data) => setPublicTournament(data.tournaments[0] || null))
-      .catch((error) => notify('error', error instanceof Error ? error.message : 'ไม่พบรายการแข่งขัน'));
+    const controller = new AbortController();
+    setPublicTournament(null);
+    void apiFetch<{tournaments: Tournament[]}>(`/api/public-tournament/state?view=form&token=${encodeURIComponent(linkToken)}`, { signal: controller.signal })
+      .then((data) => { if (!controller.signal.aborted) setPublicTournament(data.tournaments[0] || null); })
+      .catch((error) => { if (!controller.signal.aborted) notify('error', error instanceof Error ? error.message : 'ไม่พบรายการแข่งขัน'); });
+    return () => controller.abort();
   }, [linkToken, notify]);
   const [submitting, setSubmitting] = useState(false);
   const [photo, setPhoto] = useState<File | null>(null);

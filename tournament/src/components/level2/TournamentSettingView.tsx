@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -38,6 +38,7 @@ import {
   getTournamentAllocatedParticipants,
   normalizeDateTimeLocal,
 } from '../../utils/registration';
+import { reconcileTournamentDraft } from '../../utils/tournamentDraft';
 import { StatusIndicator } from '../common/UIPrimitives';
 import { GlobalSettingsView } from '../level1/GlobalSettingsView';
 import { formatUploadBytes, MAX_TOURNAMENT_IMAGE_BYTES, TOURNAMENT_IMAGE_UPLOAD_HELP } from '../../utils/imageUpload';
@@ -59,6 +60,10 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
     return value >= 1 && value <= 10 ? value : 1;
   });
   const [draft, setDraft] = useState<Tournament>(() => structuredClone(tournament));
+  const draftBase = useRef(tournament);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const [draftConflict, setDraftConflict] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploadingPoster, setUploadingPoster] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
@@ -76,10 +81,18 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
   };
 
   useEffect(() => {
-    setDraft(structuredClone(tournament));
-    setPosterPreviewUrl('');
-    setLogoPreviewUrl('');
-    setBannerPreviewUrl('');
+    const base = draftBase.current;
+    const current = draftRef.current;
+    const next = reconcileTournamentDraft(base, current, tournament);
+    setDraftConflict(next.conflict);
+    if (next.conflict) return;
+    draftBase.current = tournament;
+    setDraft(next.draft);
+    if (base.id !== tournament.id || JSON.stringify(base) === JSON.stringify(current)) {
+      setPosterPreviewUrl('');
+      setLogoPreviewUrl('');
+      setBannerPreviewUrl('');
+    }
   }, [tournament]);
 
   useEffect(() => () => {
@@ -242,6 +255,7 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
   const canAffordExpand = safeExpandAdd >= 1 && availableCoinBalance >= expandCostCoins;
 
   const saveDraft = async (next: Tournament = draft, msg = 'บันทึกการตั้งค่ารายการเรียบร้อย') => {
+    if (draftConflict) { notify('warning', 'มีการแก้ไขค่าตั้งค่าจากอุปกรณ์อื่น กรุณาตรวจสอบก่อนบันทึก'); return; }
     if (!canEdit) return;
     const invalidFeeDivision = next.divisions.find((division) =>
       division.enabled && division.formats.some((format) =>
@@ -277,8 +291,13 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
         method: 'PATCH',
         body: JSON.stringify({ ...next, _auditReason: `แก้ไขตั้งค่าหมวดที่ ${section}` }),
       });
+      draftBase.current = updated;
+      setDraftConflict(false);
       upsertTournament(updated);
       setDraft(structuredClone(updated));
+      setPosterPreviewUrl('');
+      setLogoPreviewUrl('');
+      setBannerPreviewUrl('');
       notify('success', msg);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'บันทึกไม่สำเร็จ');
@@ -310,6 +329,8 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
       setDraft((prev) => ({
         ...prev,
         maxParticipants: res.maxParticipants,
+        version: res.version,
+        chargedCoin: res.chargedCoin,
       }));
       patchTournament(tournament.id, { maxParticipants: res.maxParticipants, version: res.version });
       setCoinBalance(res.coinBalance);
@@ -466,6 +487,15 @@ export const TournamentSettingView: React.FC<{ tournament: Tournament }> = ({ to
           <span className="px-2.5 py-1.5 rounded-lg bg-[#F7F6F2] dark:bg-[#0B121C] font-mono text-[11px] text-[#525C6B] dark:text-[#9AA8BC]">สาย v{draft.bracketVersion}</span>
         </div>
       </header>
+      {draftConflict && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+        <p>ข้อมูลตั้งค่าถูกแก้ไขจากอุปกรณ์อื่น ระบบยังเก็บข้อมูลที่คุณกรอกไว้ กรุณาตรวจสอบก่อนบันทึก</p>
+        <button type="button" className="mt-2 rounded border border-amber-700 px-3 py-1.5 font-semibold" onClick={() => {
+          if (!window.confirm('โหลดข้อมูลล่าสุดและยกเลิกค่าที่ยังไม่ได้บันทึก?')) return;
+          draftBase.current = tournament;
+          setDraft(structuredClone(tournament)); setDraftConflict(false);
+          setPosterPreviewUrl(''); setLogoPreviewUrl(''); setBannerPreviewUrl('');
+        }}>โหลดค่าล่าสุด</button>
+      </div>}
 
       <div className="lg:hidden rounded-xl border border-[#E2DFD5] dark:border-[#25354C] bg-white dark:bg-[#131E2E] p-3 sticky top-[116px] z-20 shadow-sm">
         <label className="block text-[11px] font-semibold text-[#525C6B] dark:text-[#9AA8BC] mb-1.5">หมวดการตั้งค่า</label>

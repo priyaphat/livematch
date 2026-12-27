@@ -412,13 +412,19 @@ export const ReportsView: React.FC<{ permissions: POSPermissions }> = ({ permiss
       headers = ['ลำดับ', 'วันที่โอน', 'เลขเอกสาร', 'ต้นทาง', 'ปลายทาง', 'จำนวนรวม', 'สินค้า', 'ผู้ทำรายการ', 'หมายเหตุ'];
       rows = (exportTransfers?.items || []).map((item, index) => [index + 1, formatCSVDateTime(item.createdAt), item.referenceNo, item.sourceStockLocation === 'primary' ? settings.primaryStockName : settings.secondaryStockName, item.destinationStockLocation === 'primary' ? settings.primaryStockName : settings.secondaryStockName, item.totalQuantity, item.lines.map((line) => `${line.productName} × ${line.quantity}`).join(', '), item.actorName || '-', item.note || '-']);
     } else {
-      headers = ['ส่วน', 'Session / สินค้า', 'รายละเอียด', 'จำนวน', 'ราคาต่อหน่วย (บาท)', 'มูลค่า (บาท)'];
+      headers = ['ส่วน', 'Session / สินค้า', 'รายละเอียด', 'จำนวน', 'ราคาขายต่อหน่วย (บาท)', 'มูลค่า (บาท)', 'กำไร (บาท)'];
+      const exportProfit = (value?: number | null): string | number => canViewCosts && value != null ? value / 100 : '';
       rows = exportSpecial ? [
-        ['รับชำระจริง', 'เงินสด', 'ตามวันที่รับชำระ', '', '', exportSpecial.summary.cashReceivedSatang / 100],
-        ['รับชำระจริง', 'QR', 'ตามวันที่รับชำระ', '', '', exportSpecial.summary.promptPayReceivedSatang / 100],
-        ['จองสนาม', 'ชำระแล้ว', 'ตามวันที่สร้างรายการจอง', exportSpecial.summary.bookingCount, '', exportSpecial.summary.bookingRevenueSatang / 100],
+        ['รับชำระจริง', 'เงินสด', 'ตามวันที่รับชำระ', '', '', exportSpecial.summary.cashReceivedSatang / 100, ''],
+        ['รับชำระจริง', 'QR', 'ตามวันที่รับชำระ', '', '', exportSpecial.summary.promptPayReceivedSatang / 100, ''],
       ] : [];
-      rows.push(...(exportSpecial?.posItems || []).map((item) => ['POS', item.name, `${item.billCount} บิล`, item.quantity, '', item.revenueSatang / 100]));
+      rows.push(...(exportSpecial?.bookingItems || []).map(item => ['จองสนาม', 'ชำระแล้ว', item.hasBreakdown ? `ต่อช่วง ${item.intervalMinutes} นาที` : 'ไม่มีข้อมูลแจกแจงราคา (จำนวนรายการจอง)', item.quantity, item.unitPriceSatang == null ? '' : item.unitPriceSatang / 100, item.totalSatang / 100, '']));
+      rows.push(...(exportSpecial?.posItems || []).map(item => ['POS', item.name, `${item.billCount} บิล`, item.quantity, item.unitPriceSatang / 100, item.revenueSatang / 100, exportProfit(item.grossProfitSatang)]));
+      for (const session of exportSpecial?.sessions || []) {
+        const label = `${session.name} · ${formatCSVDateTime(session.occurredAt)}`;
+        rows.push(...session.entryFees.map(item => ['LiveMatch ค่าเข้าสนาม', label, item.memberTypeName, item.quantity, item.unitPriceSatang / 100, item.totalSatang / 100, '']));
+        rows.push(...session.shuttles.map(item => ['LiveMatch ลูกแบด', label, item.brandName, item.quantity, item.unitPriceSatang / 100, item.totalSatang / 100, exportProfit(item.grossProfitSatang)]));
+      }
     }
 
     const exportTitle = singlePurchase ? `รายละเอียดใบซื้อ ${singlePurchase.referenceNo}` : reportNames[reportType];
@@ -485,7 +491,7 @@ export const ReportsView: React.FC<{ permissions: POSPermissions }> = ({ permiss
     if (singlePurchase) { integerColumns.push(1, 4); moneyColumns.push(5, 6, 7, 8); }
     else if (reportType === 'purchases') { integerColumns.push(1, 8, 9); moneyColumns.push(10, 11, 12); }
     if (reportType === 'inventory') { integerColumns.push(1, 6, 7, 8, 9); moneyColumns.push(10, 11, 12, 13); }
-    if (reportType === 'special') { integerColumns.push(4); moneyColumns.push(5, 6); }
+    if (reportType === 'special') { integerColumns.push(4); moneyColumns.push(5, 6, 7); }
     for (let rowNumber = 6; rowNumber <= worksheet.rowCount; rowNumber += 1) {
       integerColumns.forEach((column) => { worksheet.getCell(rowNumber, column).numFmt = '#,##0'; });
       moneyColumns.forEach((column) => { worksheet.getCell(rowNumber, column).numFmt = '#,##0.00'; });
@@ -792,17 +798,17 @@ export const ReportsView: React.FC<{ permissions: POSPermissions }> = ({ permiss
         >
           สัดส่วนช่องทางชำระเงิน
         </button>}
-        {permissions.report_sold_products && <button onClick={() => setReportType('sold_products')} className={`px-3.5 py-1.5 rounded-xl font-bold transition-all ${reportType === 'sold_products' ? 'bg-emerald-500 text-slate-950 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'}`}>
+        {permissions.report_sold_products && <button onClick={() => setReportType('sold_products')} className={`px-3.5 py-1.5 rounded-xl font-bold transition-all ${reportType === 'sold_products' ? 'pos-accent-fill bg-emerald-500 text-slate-950 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'}`}>
           {dateRange === 'day' ? 'สินค้าที่ขายในวันนี้' : 'สินค้าที่ขายในช่วงที่เลือก'}
         </button>}
-        {permissions.report_purchases && <button onClick={() => setReportType('purchases')} className={`px-3.5 py-1.5 rounded-xl font-bold transition-all ${reportType === 'purchases' ? 'bg-emerald-500 text-slate-950 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'}`}>
+        {permissions.report_purchases && <button onClick={() => setReportType('purchases')} className={`px-3.5 py-1.5 rounded-xl font-bold transition-all ${reportType === 'purchases' ? 'pos-accent-fill bg-emerald-500 text-slate-950 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'}`}>
           ซื้อจากซัพพลายเออร์
         </button>}
-        {permissions.report_inventory && <button onClick={() => setReportType('inventory')} className={`px-3.5 py-1.5 rounded-xl font-bold transition-all ${reportType === 'inventory' ? 'bg-emerald-500 text-slate-950 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'}`}>
+        {permissions.report_inventory && <button onClick={() => setReportType('inventory')} className={`px-3.5 py-1.5 rounded-xl font-bold transition-all ${reportType === 'inventory' ? 'pos-accent-fill bg-emerald-500 text-slate-950 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'}`}>
           สินค้าคงเหลือ
         </button>}
-        {permissions.report_transfers && settings.secondaryStockEnabled && <button onClick={() => setReportType('transfers')} className={`px-3.5 py-1.5 rounded-xl font-bold transition-all ${reportType === 'transfers' ? 'bg-emerald-500 text-slate-950 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'}`}>โอนย้ายสต็อก</button>}
-        {permissions.report_special && <button onClick={() => setReportType('special')} className={`px-3.5 py-1.5 rounded-xl font-bold transition-all ${reportType === 'special' ? 'bg-emerald-500 text-slate-950 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'}`}>
+        {permissions.report_transfers && settings.secondaryStockEnabled && <button onClick={() => setReportType('transfers')} className={`px-3.5 py-1.5 rounded-xl font-bold transition-all ${reportType === 'transfers' ? 'pos-accent-fill bg-emerald-500 text-slate-950 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'}`}>โอนย้ายสต็อก</button>}
+        {permissions.report_special && <button onClick={() => setReportType('special')} className={`px-3.5 py-1.5 rounded-xl font-bold transition-all ${reportType === 'special' ? 'pos-accent-fill bg-emerald-500 text-slate-950 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'}`}>
           POS + LiveMatch
         </button>}
       </div>
@@ -1126,7 +1132,7 @@ export const ReportsView: React.FC<{ permissions: POSPermissions }> = ({ permiss
                       <td className="p-3 text-right font-mono text-amber-600">{formatCostSatang(item.discountSatang)}</td>
                       <td className="p-3 text-right font-mono font-bold text-emerald-600">{formatCostSatang(item.netTotalSatang)}</td>
                       <td className="p-3">{item.actorName || '-'}</td>
-                      <td className="p-3"><div className="flex justify-center gap-2"><button type="button" onClick={() => setSelectedPurchase(item)} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 font-bold text-slate-600 hover:border-emerald-500 hover:text-emerald-600 dark:border-slate-700 dark:text-slate-300"><Eye className="h-3.5 w-3.5"/>ดูรายละเอียด</button><button type="button" onClick={() => void handleExportCSV(item)} className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 font-bold text-white hover:bg-emerald-500"><FileSpreadsheet className="h-3.5 w-3.5"/>Excel</button></div></td>
+                      <td className="p-3"><div className="flex justify-center gap-2"><button type="button" onClick={() => setSelectedPurchase(item)} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 font-bold text-slate-600 hover:border-emerald-500 hover:text-emerald-600 dark:border-slate-700 dark:text-slate-300"><Eye className="h-3.5 w-3.5"/>ดูรายละเอียด</button><button type="button" onClick={() => void handleExportCSV(item)} className="pos-accent-fill inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 font-bold text-white hover:bg-emerald-500"><FileSpreadsheet className="h-3.5 w-3.5"/>Excel</button></div></td>
                     </tr>
                   ))}
                 </tbody>
@@ -1153,7 +1159,7 @@ export const ReportsView: React.FC<{ permissions: POSPermissions }> = ({ permiss
               ].map(([label, value]) => <div key={label} className="rounded-2xl bg-slate-50 p-3 dark:bg-slate-950"><p className="text-[10px] font-bold text-slate-400">{label}</p><p className="mt-1 text-sm font-black">{value}</p></div>)}</div>
               <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800"><table className="w-full min-w-[760px] text-xs"><thead className="bg-slate-100 dark:bg-slate-950"><tr><th className="p-3 text-left">สินค้า / SKU</th><th className="p-3 text-right">จำนวน</th><th className="p-3 text-right">ต้นทุน/หน่วย</th><th className="p-3 text-right">ก่อนลด</th><th className="p-3 text-right">ส่วนลด</th><th className="p-3 text-right">สุทธิ</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{(selectedPurchase.lines || []).map((line) => <tr key={`${line.productId}:${line.productSku}`}><td className="p-3"><strong className="block">{line.productName}</strong><span className="text-slate-500">{line.productSku || '-'}</span></td><td className="p-3 text-right font-mono">{line.quantity}</td><td className="p-3 text-right font-mono">{formatCostSatang(line.unitCostSatang)}</td><td className="p-3 text-right font-mono">{formatCostSatang(line.grossTotalSatang)}</td><td className="p-3 text-right font-mono text-amber-600">{formatCostSatang(line.discountSatang)}</td><td className="p-3 text-right font-mono font-black text-emerald-600">{formatCostSatang(line.netTotalSatang)}</td></tr>)}</tbody></table></div>
               {selectedPurchase.note && <p className="mt-4 rounded-xl bg-slate-50 p-3 text-xs text-slate-600 dark:bg-slate-950 dark:text-slate-300">หมายเหตุ: {selectedPurchase.note}</p>}
-              <div className="mt-5 flex justify-end"><button type="button" onClick={() => void handleExportCSV(selectedPurchase)} className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-black text-white hover:bg-emerald-500"><Download className="h-4 w-4"/>Export Excel รายการนี้</button></div>
+              <div className="mt-5 flex justify-end"><button type="button" onClick={() => void handleExportCSV(selectedPurchase)} className="pos-accent-fill inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-black text-white hover:bg-emerald-500"><Download className="h-4 w-4"/>Export Excel รายการนี้</button></div>
             </div>
           </div>
         </div>
@@ -1191,10 +1197,37 @@ export const ReportsView: React.FC<{ permissions: POSPermissions }> = ({ permiss
             ['จองสนาม', `${specialReport?.summary.bookingCount || 0} ชุด · ชำระแล้ว`, specialReport?.summary.bookingRevenueSatang || 0],
           ].map(([label, detail, amount]) => <div key={String(label)} className="min-w-0 rounded-3xl border border-slate-200 bg-white p-4 shadow-md dark:border-slate-800 dark:bg-slate-900"><p className="text-xs text-slate-500">{label}</p><p className={`truncate text-lg font-black ${label === 'เงินสด' ? 'text-amber-500' : label === 'QR' ? 'text-sky-500' : label === 'จองสนาม' ? 'text-violet-500' : 'text-emerald-600'}`}>{formatCurrency(Number(amount) / 100, settings.currencySymbol, 2)}</p><p className="text-[11px] text-slate-400">{detail}</p></div>)}</div>
           {specialReport && specialDifferenceSatang !== 0 && <div className="rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-800 dark:border-sky-900/60 dark:bg-sky-950/30 dark:text-sky-200"><strong className="text-sm">{specialDifferenceSatang > 0 ? 'ยอดขายมากกว่าเงินที่รับจริง' : 'รับเงินจริงมากกว่ายอดขาย'} {formatCurrency(Math.abs(specialDifferenceSatang) / 100, settings.currencySymbol, 2)}</strong><p className="mt-1">ยอดขายยึดวันที่ปิดบิลและวันที่เกิด Session ส่วนเงินสด/QR ยึดวันที่รับเงินจริง จึงอาจต่างกันเมื่อบิลหารชำระคนละวันหรือยังรับเงินไม่ครบ</p></div>}
-          <div className="rounded-3xl border border-slate-200 bg-white overflow-hidden shadow-md dark:border-slate-800 dark:bg-slate-900"><div className="border-b border-slate-200 p-4 dark:border-slate-800"><p className="font-bold">สินค้าที่ขายในช่วงที่เลือก</p><p className="mt-1 text-xs text-slate-500">แสดงเฉพาะรายการขายจาก POS ไม่รวมค่าใช้จ่ายจาก LiveMatch</p></div><div className="overflow-x-auto"><table className="w-full min-w-[620px] text-xs"><thead className="bg-slate-100 dark:bg-slate-950/80"><tr><th className="p-3 text-left">สินค้า</th><th className="p-3 text-right">จำนวน</th><th className="p-3 text-right">บิล</th><th className="p-3 text-right">มูลค่า</th></tr></thead><tbody>{(specialReport?.posItems || []).map((item) => <tr key={`${item.productId}:${item.name}`} className="border-t border-slate-100 dark:border-slate-800"><td className="p-3 font-bold">{item.name}</td><td className="p-3 text-right">{item.quantity}</td><td className="p-3 text-right">{item.billCount}</td><td className="p-3 text-right font-bold text-emerald-600">{formatCurrency(item.revenueSatang / 100, settings.currencySymbol, 2)}</td></tr>)}</tbody></table></div>{specialReport && paginationBar(specialReport.posPagination.page, specialReport.posPagination.totalPages, specialReport.posPagination.total, setSpecialPOSPage)}</div>
+          <div className="rounded-3xl border border-slate-200 bg-white overflow-hidden shadow-md dark:border-slate-800 dark:bg-slate-900">
+            <div className="border-b border-slate-200 p-4 dark:border-slate-800">
+              <p className="font-bold">สินค้าที่ขายในช่วงที่เลือก</p>
+              <p className="mt-1 text-xs text-slate-500">แยกตามราคาขายจริง กำไรใช้ต้นทุนขณะขาย</p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[760px] text-xs">
+                <thead className="bg-slate-100 dark:bg-slate-950/80"><tr>
+                  <th className="p-3 text-left">สินค้า</th><th className="p-3 text-right">จำนวน</th><th className="p-3 text-right">บิล</th>
+                  <th className="p-3 text-right">ราคาขาย / หน่วย</th><th className="p-3 text-right">มูลค่า</th>{canViewCosts && <th className="p-3 text-right">กำไร</th>}
+                </tr></thead>
+                <tbody>{(specialReport?.posItems || []).map(item => <tr key={`${item.productId}:${item.name}:${item.unitPriceSatang}`} className="border-t border-slate-100 dark:border-slate-800">
+                  <td className="p-3 font-bold">{item.name}</td><td className="p-3 text-right">{item.quantity}</td><td className="p-3 text-right">{item.billCount}</td>
+                  <td className="p-3 text-right">{formatCurrency(item.unitPriceSatang / 100, settings.currencySymbol, 2)}</td>
+                  <td className="p-3 text-right font-bold text-emerald-600">{formatCurrency(item.revenueSatang / 100, settings.currencySymbol, 2)}</td>
+                  {canViewCosts && <td className="p-3 text-right font-bold">{item.grossProfitSatang == null ? '—' : formatCurrency(item.grossProfitSatang / 100, settings.currencySymbol, 2)}</td>}
+                </tr>)}</tbody>
+              </table>
+            </div>
+            {specialReport && paginationBar(specialReport.posPagination.page, specialReport.posPagination.totalPages, specialReport.posPagination.total, setSpecialPOSPage)}
+          </div>
+          <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-md dark:border-slate-800 dark:bg-slate-900">
+            <h3 className="text-sm font-bold">รายละเอียดค่าจองสนามที่ชำระแล้ว</h3>
+            <div className="mt-3 space-y-2">{(specialReport?.bookingItems || []).map((item,index) => <div key={index} className="flex justify-between gap-3 border-b border-slate-100 pb-2 text-xs dark:border-slate-800">
+              <span>{item.hasBreakdown && item.unitPriceSatang != null ? `${formatCurrency(item.unitPriceSatang / 100, settings.currencySymbol, 2)} × ${item.quantity} ช่วง (${item.intervalMinutes} นาที)` : `ไม่มีข้อมูลแจกแจงราคา · ${item.quantity} รายการ`}</span>
+              <strong>{formatCurrency(item.totalSatang / 100, settings.currencySymbol, 2)}</strong>
+            </div>)}</div>
+          </div>
           <div className="space-y-3">
             <div><h3 className="font-black">รายละเอียด LiveMatch</h3><p className="mt-1 text-xs text-slate-500">แสดงแยกจากรายการสินค้า POS</p></div>
-            {(specialReport?.sessions || []).map((session) => <div key={session.id} className="rounded-3xl border border-slate-200 bg-white p-4 shadow-md dark:border-slate-800 dark:bg-slate-900"><div className="flex flex-wrap justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800"><div><h3 className="font-bold">{session.name}</h3><p className="text-xs text-slate-500">{formatThaiDateShort(session.occurredAt)} · {session.gameCount} เกม · {session.playerCount} คน</p></div><strong className="text-emerald-600">{formatCurrency(session.totalSatang / 100, settings.currencySymbol, 2)}</strong></div><div className="mt-3 grid gap-4 lg:grid-cols-2"><div><p className="mb-2 text-xs font-bold">ค่าเข้าสนามตามประเภทสมาชิก</p>{session.entryFees.map((item) => <div key={`${item.memberTypeId}:${item.unitPriceSatang}`} className="flex justify-between py-1 text-xs"><span>{item.memberTypeName} · {item.quantity} คน × {formatCurrency(item.unitPriceSatang / 100, settings.currencySymbol, 2)}</span><strong>{formatCurrency(item.totalSatang / 100, settings.currencySymbol, 2)}</strong></div>)}</div><div><p className="mb-2 text-xs font-bold">ลูกแบดที่ใช้จริง</p>{session.shuttles.map((item) => <div key={`${item.brandId}:${item.unitPriceSatang}`} className="flex justify-between py-1 text-xs"><span>{item.brandName} · {item.quantity} ลูก × {formatCurrency(item.unitPriceSatang / 100, settings.currencySymbol, 2)}</span><strong>{formatCurrency(item.totalSatang / 100, settings.currencySymbol, 2)}</strong></div>)}</div></div></div>)}
+            {(specialReport?.sessions || []).map((session) => <div key={session.id} className="rounded-3xl border border-slate-200 bg-white p-4 shadow-md dark:border-slate-800 dark:bg-slate-900"><div className="flex flex-wrap justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800"><div><h3 className="font-bold">{session.name}</h3><p className="text-xs text-slate-500">{formatThaiDateShort(session.occurredAt)} · {session.gameCount} เกม · {session.playerCount} คน</p></div><strong className="text-emerald-600">{formatCurrency(session.totalSatang / 100, settings.currencySymbol, 2)}</strong></div><div className="mt-3 grid gap-4 lg:grid-cols-2"><div><p className="mb-2 text-xs font-bold">ค่าเข้าสนามตามประเภทสมาชิก</p>{session.entryFees.map((item) => <div key={`${item.memberTypeId}:${item.unitPriceSatang}`} className="flex justify-between py-1 text-xs"><span>{item.memberTypeName} · {item.quantity} คน × {formatCurrency(item.unitPriceSatang / 100, settings.currencySymbol, 2)}</span><strong>{formatCurrency(item.totalSatang / 100, settings.currencySymbol, 2)}</strong></div>)}</div><div><p className="mb-2 text-xs font-bold">ลูกแบดที่ใช้จริง</p>{session.shuttles.map((item) => <div key={item.rowKey || `${item.brandId}:${item.unitPriceSatang}`} className="flex justify-between py-1 text-xs"><span>{item.brandName} · {item.quantity} ลูก × {formatCurrency(item.unitPriceSatang / 100, settings.currencySymbol, 2)}</span><span className="text-right"><strong>{formatCurrency(item.totalSatang / 100, settings.currencySymbol, 2)}</strong>{canViewCosts && <span className="block text-slate-500 dark:text-slate-400">กำไร {item.grossProfitSatang == null ? '—' : formatCurrency(item.grossProfitSatang / 100, settings.currencySymbol, 2)}</span>}</span></div>)}</div></div></div>)}
             {specialReport && paginationBar(specialReport.sessionPagination.page, specialReport.sessionPagination.totalPages, specialReport.sessionPagination.total, setSpecialSessionPage)}
           </div>
         </div>

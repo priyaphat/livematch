@@ -79,17 +79,17 @@ function rankStyle(index) {
 </script>
 
 <template>
-  <section class="min-h-screen bg-paper-50 px-3 py-4 dark:bg-paper-900 sm:px-4">
+  <section class="match-page match-page-shared-players min-h-screen bg-paper-50 px-3 py-4 dark:bg-paper-900 sm:px-4">
     <div class="mx-auto grid max-w-3xl gap-4">
       <div class="overflow-hidden rounded-lg border border-stone-200 bg-white shadow-soft dark:border-stone-700 dark:bg-stone-900">
-        <div class="bg-[linear-gradient(135deg,#1f9a78_0%,#2f7f8f_52%,#262b25_100%)] p-4 text-white">
-          <p class="text-xs font-black uppercase tracking-[0.16em] text-white/75">LiveMatch View</p>
+        <div class="match-shared-player-header">
+          <p class="match-section-kicker">รายชื่อผู้เล่น</p>
           <div class="mt-2 flex items-end justify-between gap-3">
             <div class="min-w-0">
               <h1 class="truncate text-2xl font-black leading-tight">{{ state.session.name }}</h1>
-              <p class="mt-1 text-sm font-medium text-white/80">รายชื่อสมาชิกและสรุปค่าใช้จ่าย</p>
+              <p class="match-heading-detail mt-1">รายชื่อสมาชิกและสรุปค่าใช้จ่าย</p>
             </div>
-            <div class="grid h-12 w-12 shrink-0 place-items-center rounded-lg bg-white/15 ring-1 ring-white/20">
+            <div class="match-shared-player-icon grid h-12 w-12 shrink-0 place-items-center rounded-lg">
               <UsersRound class="h-6 w-6" />
             </div>
           </div>
@@ -146,7 +146,7 @@ function rankStyle(index) {
         {{ share.error }}
       </div>
 
-      <div v-else class="overflow-hidden rounded-lg border border-stone-200 bg-white shadow-soft dark:border-stone-700 dark:bg-stone-900">
+      <div v-else class="match-shared-player-list overflow-hidden rounded-lg border border-stone-200 bg-white dark:border-stone-700 dark:bg-stone-900">
         <div
           class="grid grid-cols-[minmax(0,1fr)_3.25rem_3.25rem_3.25rem] items-center gap-2 border-b border-stone-200 bg-paper-100 px-3 py-2 text-xs font-black text-stone-500 dark:border-stone-800 dark:bg-stone-800 dark:text-stone-300"
           :class="share.showPayment ? 'sm:grid-cols-[minmax(0,1fr)_4.25rem_4.25rem_4.25rem_8rem]' : 'sm:grid-cols-[minmax(0,1fr)_4.25rem_4.25rem_4.25rem]'"

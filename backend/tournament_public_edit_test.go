@@ -40,6 +40,7 @@ func TestPublicPlayerEditsPostgres(t *testing.T) {
 	other := entry + "-other"
 	exec(`insert into admin_users(id,email,name,password_hash) values($1,$1||'@test.invalid','test','unused')`, owner)
 	defer db.Exec(`delete from admin_users where id=$1`, owner)
+	exec(`insert into admin_features(admin_id,tournament_enabled) values($1,true) on conflict(admin_id) do update set tournament_enabled=true`, owner)
 	defer db.Exec(`delete from media_files where owner_scope=$1`, owner)
 	exec(`insert into tournaments(id,admin_id,name,public_token_hash) values($1,$2,'QA',$1)`, tid, owner)
 	var pngBytes bytes.Buffer

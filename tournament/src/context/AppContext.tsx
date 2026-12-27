@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { createInitialSystemState } from '../data/mockData';
-import { ApiError, apiFetch, setApiActor } from '../services/api';
+import { ApiError, apiFetch, setApiActor, getOfflineScoreQueue } from '../services/api';
 import {
   DirectorUmpire,
   Language,
@@ -115,7 +115,7 @@ interface AppContextValue {
   confirmState: ConfirmOptions | null;
   requestConfirm: (opts: ConfirmOptions) => void;
   closeConfirm: () => void;
-  applyOptimisticMatch: (match: MatchRecord) => void;
+  applyOptimisticMatch: (match: MatchRecord, options?: { local?: boolean; force?: boolean }) => void;
   replaceTournamentMatches: (tournamentId: string, divisionId: string, format: string, matches: MatchRecord[], knockoutOnly?: boolean) => void;
   upsertTournament: (tournament: Tournament) => void;
   patchTournament: (id: string, patch: Partial<Tournament>) => void;
@@ -125,6 +125,18 @@ interface AppContextValue {
   upsertUmpire: (umpire: DirectorUmpire) => void;
   patchUmpire: (id: string, patch: Partial<DirectorUmpire>) => void;
   setCoinBalance: (balance: number) => void;
+}
+
+function newestMatch(current: MatchRecord, incoming: MatchRecord) {
+  return (current.version ?? 0) > (incoming.version ?? 0) && current.scoreEpoch === incoming.scoreEpoch
+    ? current : incoming;
+}
+function mergeMatchSnapshot(previous: MatchRecord[], incoming: MatchRecord[]) {
+  const byId = new Map(previous.map(match => [match.id, match]));
+  return incoming.map(match => {
+    const existing = byId.get(match.id);
+    return existing ? newestMatch(existing, match) : match;
+  });
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -168,6 +180,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return null;
   });
   const [workspaceView, setWorkspaceView] = useState(workspaceViewFromUrl);
+  const eventView = ['member', 'approval', 'assessment', 'setting'].includes(workspaceView) ? 'registration' : 'workspace';
+  const workspaceViewRef = useRef(workspaceView);
+  workspaceViewRef.current = workspaceView;
   const [venueQueue, setVenueQueue] = useState<{ tournamentId: string; matchIds: string[] } | null>(null);
   const venueMatchIds = venueQueue?.tournamentId === selectedTournamentId ? venueQueue.matchIds : [];
   const setVenueMatchIds = useCallback((tournamentId: string, matchIds: string[]) => setVenueQueue({ tournamentId, matchIds }), []);
@@ -185,10 +200,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
   const [assessmentRevision, setAssessmentRevision] = useState(0);
   const [workspaceResult, setWorkspaceResult] = useState({ key: '', error: '', readyTarget: '' });
+  const [overviewRevision, setOverviewRevision] = useState(0);
   const [overviewResult, setOverviewResult] = useState<{ id: string; data: WorkspaceOverview } | null>(null);
   const workspaceOverview = overviewResult?.id === selectedTournamentId ? overviewResult.data : null;
   const reloadWorkspace = useCallback(() => setWorkspaceRevision((value) => value + 1), []);
-  const workspaceTarget = selectedTournamentId ? `${selectedTournamentId}:${workspaceView}` : '';
+  const workspaceDataView = ['member', 'approval', 'assessment'].includes(workspaceView) ? 'member' : workspaceView;
+  const workspaceTarget = selectedTournamentId ? `${selectedTournamentId}:${workspaceDataView}` : '';
   const workspaceKey = workspaceTarget ? `${workspaceTarget}:${workspaceRevision}` : '';
   const workspaceLoading = Boolean(workspaceKey && workspaceResult.key !== workspaceKey && workspaceResult.readyTarget !== workspaceTarget);
   const workspaceError = workspaceResult.key === workspaceKey ? workspaceResult.error : '';
@@ -337,7 +354,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return;
         }
         const data = await apiFetch<SystemStatePayload>('/api/director/bootstrap');
-        setState(data);
+        setState(previous => {
+          const pending = new Set(getOfflineScoreQueue().map(item => item.matchId));
+          return { ...data, matches: mergeMatchSnapshot(previous.matches.filter(match => pending.has(match.id)), data.matches) };
+        });
         setApiActor(data.activeUserRole, data.activeUserName);
         setAuthStatus('authenticated');
       } catch (err) {
@@ -359,7 +379,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     if (portalMode !== 'tournament_system' || authStatus !== 'authenticated' || !selectedTournamentId) return;
     const controller = new AbortController();
-    const params = new URLSearchParams({ tournamentId: selectedTournamentId, view: workspaceView });
+    const params = new URLSearchParams({ tournamentId: selectedTournamentId, view: workspaceDataView, compact: 'true' });
     apiFetch<TournamentWorkspace>(`/api/workspace?${params}`, { signal: controller.signal }).then((data) => {
       if (controller.signal.aborted) return;
       const tournament = data.tournament;
@@ -367,11 +387,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setState((prev) => ({
         ...prev,
         tournaments: [...prev.tournaments.filter((item) => item.id !== tournament.id), tournament],
-        players: data.players || [],
-        umpires: data.umpires || [],
-        matches: data.matches || [],
-        drawRevisions: data.drawRevisions || [],
-        incidents: data.incidents || [],
+        players: data.players ?? (prev.players.length === 0 ? prev.players : []),
+        umpires: data.umpires ?? (prev.umpires.length === 0 ? prev.umpires : []),
+        matches: data.matches ? mergeMatchSnapshot(prev.matches, data.matches) : (prev.matches.length === 0 ? prev.matches : []),
+        drawRevisions: data.drawRevisions ?? (prev.drawRevisions.length === 0 ? prev.drawRevisions : []),
+        incidents: data.incidents ?? (prev.incidents.length === 0 ? prev.incidents : []),
       }));
       setWorkspaceResult({ key: workspaceKey, readyTarget: workspaceTarget, error: '' });
     }).catch((error: unknown) => {
@@ -380,7 +400,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     });
     return () => controller.abort();
-  }, [authStatus, portalMode, selectedTournamentId, workspaceKey, workspaceTarget, workspaceView]);
+  }, [authStatus, portalMode, selectedTournamentId, workspaceKey, workspaceTarget, workspaceDataView]);
 
   useEffect(() => {
     if (portalMode !== 'tournament_system' || authStatus !== 'authenticated' || !selectedTournamentId) return;
@@ -397,7 +417,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [authStatus, portalMode, selectedTournamentId, state.players, state.umpires, workspaceRevision]);
+  }, [authStatus, portalMode, selectedTournamentId, overviewRevision, workspaceRevision]);
 
   useEffect(() => {
     // DirectorPortal verifies the HttpOnly session with /director/me first and
@@ -418,7 +438,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     // Staff realtime stream. Public and Director portals use their scoped streams.
     const eventParams = new URLSearchParams(selectedTournamentId
-      ? { tournamentId: selectedTournamentId, view: workspaceView === 'member' || workspaceView === 'approval' || workspaceView === 'setting' ? 'registration' : 'workspace' }
+      ? { tournamentId: selectedTournamentId, view: eventView }
       : { view: 'summary' });
     const evtSource = new EventSource(`/api/tournament/events?${eventParams}`, { withCredentials: true });
     let wasConnected = false;
@@ -426,10 +446,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSseConnected(true);
       if (wasConnected) {
         void refreshState();
-        if (selectedTournamentId && workspaceView === 'tournament') void loadVenueQueue(selectedTournamentId);
+        if (selectedTournamentId && workspaceViewRef.current === 'tournament') void loadVenueQueue(selectedTournamentId);
       }
       wasConnected = true;
     });
+    evtSource.addEventListener('resync_required', () => void refreshState());
     evtSource.addEventListener('match_update', (e) => {
       try {
         const payload = JSON.parse((e as MessageEvent).data) as
@@ -440,7 +461,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setState((prev) => ({
           ...prev,
           matches: prev.matches.some((m) => m.id === updatedMatch.id)
-            ? prev.matches.map((m) => (m.id === updatedMatch.id ? updatedMatch : m))
+            ? prev.matches.map((m) => (m.id === updatedMatch.id ? newestMatch(m, updatedMatch) : m))
             : [...prev.matches, updatedMatch],
         }));
       } catch {
@@ -452,6 +473,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const payload = JSON.parse((e as MessageEvent).data) as { entity?: PlayerRecord | DirectorUmpire | Tournament };
         const entity = payload.entity;
         if (!entity?.id) return;
+        if (collection !== 'tournaments') setOverviewRevision(revision => revision + 1);
         setState((prev) => {
           const current = prev[collection] as Array<{ id: string }>;
           const next = current.some((item) => item.id === entity.id)
@@ -464,9 +486,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     };
     evtSource.addEventListener('entry_update', patchEntityEvent('players'));
-    if (workspaceView === 'approval') {
-      evtSource.addEventListener('assessment_update', () => setAssessmentRevision(revision => revision + 1));
-    }
+    evtSource.addEventListener('assessment_update', () => setAssessmentRevision(revision => revision + 1));
     evtSource.addEventListener('venue_queue_update', (event) => {
       if (!selectedTournamentId) return;
       try {
@@ -534,7 +554,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const m = ev.data.match as MatchRecord;
           setState((prev) => ({
             ...prev,
-            matches: prev.matches.map((item) => (item.id === m.id ? m : item)),
+            matches: prev.matches.map((item) => (item.id === m.id ? newestMatch(item, m) : item)),
           }));
         }
       };
@@ -544,7 +564,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       evtSource.close();
       bcRef.current?.close();
     };
-  }, [refreshState, portalMode, authStatus, selectedTournamentId, workspaceView, reloadWorkspace, loadVenueQueue, setVenueMatchIds]);
+  }, [refreshState, portalMode, authStatus, selectedTournamentId, eventView, reloadWorkspace, loadVenueQueue, setVenueMatchIds]);
 
   const switchRole = useCallback(
     async (role: UserRole, name: string) => {
@@ -562,14 +582,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [state.rolePermissions, state.activeUserRole]
   );
 
-  const applyOptimisticMatch = useCallback((match: MatchRecord) => {
+  const applyOptimisticMatch = useCallback((match: MatchRecord, options?: { local?: boolean; force?: boolean }) => {
     setState((prev) => ({
       ...prev,
       matches: prev.matches.some((m) => m.id === match.id)
-        ? prev.matches.map((m) => (m.id === match.id && (match.version ?? 0) >= (m.version ?? 0) ? match : m))
+        ? prev.matches.map((m) => (m.id === match.id ? options?.force ? match : newestMatch(m, match) : m))
         : [...prev.matches, match],
     }));
-    bcRef.current?.postMessage({ type: 'match_update', match });
+    if (!options?.local) bcRef.current?.postMessage({ type: 'match_update', match });
   }, []);
 
   const replaceTournamentMatches = useCallback((tournamentId: string, divisionId: string, format: string, matches: MatchRecord[], knockoutOnly = false) => {
@@ -610,6 +630,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const upsertPlayer = useCallback((player: PlayerRecord) => {
+    setOverviewRevision(revision => revision + 1);
     setState((prev) => ({
       ...prev,
       players: prev.players.some((item) => item.id === player.id)
@@ -619,6 +640,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const patchPlayer = useCallback((id: string, patch: Partial<PlayerRecord>) => {
+    setOverviewRevision(revision => revision + 1);
     setState((prev) => ({
       ...prev,
       players: prev.players.map((item) => item.id === id ? { ...item, ...patch } : item),
@@ -626,6 +648,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const upsertUmpire = useCallback((umpire: DirectorUmpire) => {
+    setOverviewRevision(revision => revision + 1);
     setState((prev) => ({
       ...prev,
       umpires: prev.umpires.some((item) => item.id === umpire.id)
@@ -635,6 +658,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const patchUmpire = useCallback((id: string, patch: Partial<DirectorUmpire>) => {
+    setOverviewRevision(revision => revision + 1);
     setState((prev) => ({
       ...prev,
       umpires: prev.umpires.map((item) => item.id === id ? { ...item, ...patch } : item),

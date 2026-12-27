@@ -69,7 +69,7 @@ func (a *app) currentTournamentPrincipal(ctx context.Context, r *http.Request) (
 	if !ok {
 		if directorToken, directorOK := readSessionCookie(r, tournamentDirectorSessionKind); directorOK {
 			var p tournamentPrincipal
-			err := a.db.QueryRowContext(ctx, `select o.admin_id,o.id,trim(o.first_name||' '||o.last_name),o.email,u.pos_admin_number,u.coins from tournament_director_sessions ds join tournament_officials o on o.id=ds.official_id and o.active join admin_users u on u.id=o.admin_id join admin_features af on af.admin_id=o.admin_id and af.tournament_enabled where (ds.token_hash=$1 or (ds.previous_token_hash=$1 and ds.previous_valid_until>now())) and ds.revoked_at is null and ds.idle_expires_at>now() and ds.absolute_expires_at>now()`, tokenDigest(directorToken)).Scan(&p.AdminID, &p.ActorID, &p.Name, &p.Email, &p.AdminNumber, &p.Coins)
+			err := a.db.QueryRowContext(ctx, `select o.admin_id,o.id,trim(o.first_name||' '||o.last_name),o.email,u.pos_admin_number,u.coins from tournament_director_sessions ds join tournament_officials o on o.id=ds.official_id and o.active join admin_users u on u.id=o.admin_id and u.disabled_at is null join admin_features af on af.admin_id=o.admin_id and af.tournament_enabled where (ds.token_hash=$1 or (ds.previous_token_hash=$1 and ds.previous_valid_until>now())) and ds.revoked_at is null and ds.idle_expires_at>now() and ds.absolute_expires_at>now()`, tokenDigest(directorToken)).Scan(&p.AdminID, &p.ActorID, &p.Name, &p.Email, &p.AdminNumber, &p.Coins)
 			if err == nil {
 				p.Role = "director"
 				p.StaffNumber = p.ActorID
@@ -81,7 +81,7 @@ func (a *app) currentTournamentPrincipal(ctx context.Context, r *http.Request) (
 	}
 	var p tournamentPrincipal
 	var raw []byte
-	err := a.db.QueryRowContext(ctx, `select s.admin_id,s.id,s.name,s.email,s.role,s.staff_number,u.pos_admin_number,u.coins,s.permissions from tournament_staff_sessions ss join tournament_staff s on s.id=ss.staff_id and s.active join admin_users u on u.id=s.admin_id join admin_features af on af.admin_id=s.admin_id and af.tournament_enabled where (ss.token_hash=$1 or (ss.previous_token_hash=$1 and ss.previous_valid_until>now())) and ss.revoked_at is null and ss.idle_expires_at>now() and ss.absolute_expires_at>now()`, tokenDigest(token)).Scan(&p.AdminID, &p.ActorID, &p.Name, &p.Email, &p.Role, &p.StaffNumber, &p.AdminNumber, &p.Coins, &raw)
+	err := a.db.QueryRowContext(ctx, `select s.admin_id,s.id,s.name,s.email,s.role,s.staff_number,u.pos_admin_number,u.coins,s.permissions from tournament_staff_sessions ss join tournament_staff s on s.id=ss.staff_id and s.active join admin_users u on u.id=s.admin_id and u.disabled_at is null join admin_features af on af.admin_id=s.admin_id and af.tournament_enabled where (ss.token_hash=$1 or (ss.previous_token_hash=$1 and ss.previous_valid_until>now())) and ss.revoked_at is null and ss.idle_expires_at>now() and ss.absolute_expires_at>now()`, tokenDigest(token)).Scan(&p.AdminID, &p.ActorID, &p.Name, &p.Email, &p.Role, &p.StaffNumber, &p.AdminNumber, &p.Coins, &raw)
 	if err != nil {
 		return tournamentPrincipal{}, false
 	}
@@ -105,7 +105,7 @@ func (a *app) currentTournamentDirectorPrincipal(ctx context.Context, r *http.Re
 		return tournamentPrincipal{}, false
 	}
 	var p tournamentPrincipal
-	err := a.db.QueryRowContext(ctx, `select o.admin_id,o.id,trim(o.first_name||' '||o.last_name),o.email,u.pos_admin_number,u.coins from tournament_director_sessions ds join tournament_officials o on o.id=ds.official_id and o.active join admin_users u on u.id=o.admin_id join admin_features af on af.admin_id=o.admin_id and af.tournament_enabled where (ds.token_hash=$1 or (ds.previous_token_hash=$1 and ds.previous_valid_until>now())) and ds.revoked_at is null and ds.idle_expires_at>now() and ds.absolute_expires_at>now()`, tokenDigest(directorToken)).Scan(&p.AdminID, &p.ActorID, &p.Name, &p.Email, &p.AdminNumber, &p.Coins)
+	err := a.db.QueryRowContext(ctx, `select o.admin_id,o.id,trim(o.first_name||' '||o.last_name),o.email,u.pos_admin_number,u.coins from tournament_director_sessions ds join tournament_officials o on o.id=ds.official_id and o.active join admin_users u on u.id=o.admin_id and u.disabled_at is null join admin_features af on af.admin_id=o.admin_id and af.tournament_enabled where (ds.token_hash=$1 or (ds.previous_token_hash=$1 and ds.previous_valid_until>now())) and ds.revoked_at is null and ds.idle_expires_at>now() and ds.absolute_expires_at>now()`, tokenDigest(directorToken)).Scan(&p.AdminID, &p.ActorID, &p.Name, &p.Email, &p.AdminNumber, &p.Coins)
 	if err != nil {
 		return tournamentPrincipal{}, false
 	}
@@ -139,7 +139,7 @@ func (a *app) handleTournamentDirectorLogin(w http.ResponseWriter, r *http.Reque
 	var active bool
 	var expiresAt sql.NullTime
 	var payload []byte
-	err := a.db.QueryRowContext(r.Context(), `select o.id,o.admin_id,o.payload,o.approval_status,o.active,o.code_expires_at from tournament_officials o join admin_features af on af.admin_id=o.admin_id and af.tournament_enabled where o.login_code_hash=$1`, tournamentSecretDigest(code)).Scan(&id, &adminID, &payload, &approvalStatus, &active, &expiresAt)
+	err := a.db.QueryRowContext(r.Context(), `select o.id,o.admin_id,o.payload,o.approval_status,o.active,o.code_expires_at from tournament_officials o join admin_features af on af.admin_id=o.admin_id and af.tournament_enabled join admin_users u on u.id=o.admin_id and u.disabled_at is null where o.login_code_hash=$1`, tournamentSecretDigest(code)).Scan(&id, &adminID, &payload, &approvalStatus, &active, &expiresAt)
 	if err != nil {
 		writeJSON(w, 401, map[string]string{"error": "รหัสกรรมการไม่ถูกต้อง"})
 		return
@@ -209,12 +209,11 @@ func (a *app) handleTournamentDirectorBootstrap(w http.ResponseWriter, r *http.R
 		}
 		return
 	}
-	matches, err := a.tournamentPayloadRows(r.Context(), `select id,payload||jsonb_build_object('version',version) from tournament_matches where admin_id=$1 and payload->>'umpireId'='`+strings.ReplaceAll(p.ActorID, "'", "")+`' order by coalesce(payload->>'scheduledTime',''),created_at`, p.AdminID)
+	matches, err := a.tournamentPayloadRows(r.Context(), `select id,payload||jsonb_build_object('version',version) from tournament_matches where admin_id=$1 and payload->>'umpireId'=$2 order by coalesce(payload->>'scheduledTime',''),created_at`, p.AdminID, p.ActorID)
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": "โหลดคู่แข่งขันไม่สำเร็จ"})
 		return
 	}
-	allTournaments, _ := a.tournamentSummaries(r.Context(), p.AdminID)
 	resolvedMatches := make([]map[string]any, 0, len(matches))
 	assignedTournamentIDs := map[string]bool{}
 	for _, match := range matches {
@@ -228,9 +227,15 @@ func (a *app) handleTournamentDirectorBootstrap(w http.ResponseWriter, r *http.R
 	}
 	matches = resolvedMatches
 	tournaments := make([]map[string]any, 0)
-	for _, tournament := range allTournaments {
-		if assignedTournamentIDs[stringValue(tournament["id"], "")] {
-			tournaments = append(tournaments, tournament)
+	if len(assignedTournamentIDs) > 0 {
+		ids := make([]string, 0, len(assignedTournamentIDs))
+		for id := range assignedTournamentIDs {
+			ids = append(ids, id)
+		}
+		tournaments, err = a.tournamentSummaries(r.Context(), p.AdminID, ids...)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": "โหลดข้อมูลรายการแข่งขันไม่สำเร็จ"})
+			return
 		}
 	}
 	var officialRaw []byte
@@ -310,7 +315,7 @@ func (a *app) handleTournamentLogin(w http.ResponseWriter, r *http.Request) {
 	var staffID, adminID, name, email, role, number, pin string
 	var active, enabled bool
 	var rawPermissions []byte
-	err = a.db.QueryRowContext(r.Context(), `select s.id,s.admin_id,s.name,s.email,s.role,s.staff_number,s.pin_hash,s.active,coalesce(af.tournament_enabled,false),s.permissions from tournament_staff s left join admin_features af on af.admin_id=s.admin_id where lower(s.staff_number)=lower($1) or (s.email<>'' and lower(s.email)=lower($1))`, id).Scan(&staffID, &adminID, &name, &email, &role, &number, &pin, &active, &enabled, &rawPermissions)
+	err = a.db.QueryRowContext(r.Context(), `select s.id,s.admin_id,s.name,s.email,s.role,s.staff_number,s.pin_hash,s.active,coalesce(af.tournament_enabled,false),s.permissions from tournament_staff s join admin_users u on u.id=s.admin_id and u.disabled_at is null left join admin_features af on af.admin_id=s.admin_id where lower(s.staff_number)=lower($1) or (s.email<>'' and lower(s.email)=lower($1))`, id).Scan(&staffID, &adminID, &name, &email, &role, &number, &pin, &active, &enabled, &rawPermissions)
 	if err != nil || bcrypt.CompareHashAndPassword([]byte(pin), []byte(b.Password)) != nil {
 		writeJSON(w, 401, map[string]string{"error": "รหัสผู้ใช้หรือ PIN ไม่ถูกต้อง", "code": "invalid_login"})
 		return
@@ -895,8 +900,14 @@ func (a *app) tournamentGlobalSettings(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (a *app) tournamentSummaries(ctx context.Context, adminID string) ([]map[string]any, error) {
-	rows, err := a.db.QueryContext(ctx, `select id,name,status,description,organizer,venue,coalesce(to_char(start_at at time zone 'Asia/Bangkok','YYYY-MM-DD'),settings->>'startDate',''),coalesce(to_char(end_at at time zone 'Asia/Bangkok','YYYY-MM-DD'),settings->>'endDate',''),max_participants,pricing_free_snapshot,pricing_per_participant_snapshot,charged_coin,version,public_token,settings from tournaments where admin_id=$1 and archived_at is null order by updated_at desc`, adminID)
+func (a *app) tournamentSummaries(ctx context.Context, adminID string, ids ...string) ([]map[string]any, error) {
+	query := `select id,name,status,description,organizer,venue,coalesce(to_char(start_at at time zone 'Asia/Bangkok','YYYY-MM-DD'),settings->>'startDate',''),coalesce(to_char(end_at at time zone 'Asia/Bangkok','YYYY-MM-DD'),settings->>'endDate',''),max_participants,pricing_free_snapshot,pricing_per_participant_snapshot,charged_coin,version,public_token,settings from tournaments where admin_id=$1 and archived_at is null`
+	args := []any{adminID}
+	if len(ids) > 0 {
+		query += ` and id=any($2)`
+		args = append(args, ids)
+	}
+	rows, err := a.db.QueryContext(ctx, query+` order by updated_at desc`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -2963,18 +2974,23 @@ func tournamentDivisionQuota(settings map[string]any, divisionID, format string)
 	return 0, false, fmt.Errorf("ไม่พบระดับมือที่เลือก")
 }
 
-func (a *app) tournamentRegistrationAvailability(ctx context.Context, adminID, tournamentID string, settings map[string]any) map[string]any {
+func (a *app) tournamentRegistrationAvailability(ctx context.Context, adminID, tournamentID string, settings map[string]any) (map[string]any, error) {
 	counts := map[string]int{}
-	rows, err := a.db.QueryContext(ctx, `select division_id,format,count(*) from tournament_entries where admin_id=$1 and tournament_id=$2 and withdrawn_at is null and waiting_list=false and document_status<>'rejected' group by division_id,format`, adminID, tournamentID)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var divisionID, format string
-			var count int
-			if rows.Scan(&divisionID, &format, &count) == nil {
-				counts[divisionID+"|"+format] = count
-			}
+	rows, err := a.db.QueryContext(ctx, `select coalesce(division_id,''),format,count(*) from tournament_entries where admin_id=$1 and tournament_id=$2 and withdrawn_at is null and waiting_list=false and document_status<>'rejected' group by division_id,format`, adminID, tournamentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var divisionID, format string
+		var count int
+		if err = rows.Scan(&divisionID, &format, &count); err != nil {
+			return nil, err
 		}
+		counts[divisionID+"|"+format] = count
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
 	}
 	result := map[string]any{}
 	if divisions, ok := settings["divisions"].([]any); ok {
@@ -3001,7 +3017,7 @@ func (a *app) tournamentRegistrationAvailability(ctx context.Context, adminID, t
 			}
 		}
 	}
-	return result
+	return result, nil
 }
 
 type tournamentRegistrationError struct {
@@ -3088,7 +3104,7 @@ func (a *app) reviewTournamentEntryApproval(ctx context.Context, p tournamentPri
 	fail := func(status int, code, message string) (map[string]any, *tournamentRegistrationError) {
 		return nil, &tournamentRegistrationError{Status: status, Code: code, Message: message}
 	}
-	if decision != "approved" && decision != "rejected" {
+	if decision != "approved" && decision != "rejected" && decision != "pending" {
 		return fail(400, "invalid_decision", "ผลการประเมินไม่ถูกต้อง")
 	}
 	tx, err := a.db.BeginTx(ctx, nil)
@@ -3120,6 +3136,32 @@ func (a *app) reviewTournamentEntryApproval(ctx context.Context, p tournamentPri
 	settings := map[string]any{}
 	_ = json.Unmarshal(raw, &item)
 	_ = json.Unmarshal(settingsRaw, &settings)
+	if decision == "pending" {
+		var paymentRows, publishedMatches int
+		if err = tx.QueryRowContext(ctx, `select count(*) from tournament_payments where admin_id=$1 and tournament_id=$2 and entry_id=$3`, p.AdminID, tournamentID, entryID).Scan(&paymentRows); err != nil {
+			return fail(500, "payment_check_failed", "ตรวจสอบการชำระเงินไม่สำเร็จ")
+		}
+		if err = tx.QueryRowContext(ctx, `select count(*) from tournament_matches where admin_id=$1 and tournament_id=$2 and (team_a_id=$3 or team_b_id=$3 or payload->>'teamAId'=$3 or payload->>'teamBId'=$3)`, p.AdminID, tournamentID, entryID).Scan(&publishedMatches); err != nil {
+			return fail(500, "draw_check_failed", "ตรวจสอบสายแข่งขันไม่สำเร็จ")
+		}
+		if paymentStatus != "unpaid" || amountPaid != 0 || strings.TrimSpace(stringValue(item["slipFileId"], "")) != "" || paymentRows > 0 || publishedMatches > 0 {
+			return fail(409, "reopen_not_allowed", "ย้อนสถานะได้เฉพาะทีมที่ยังไม่ได้ชำระเงินและยังไม่เผยแพร่สาย")
+		}
+		if stringValue(item["documentStatus"], "pending") != "approved" {
+			return fail(409, "reopen_not_approved", "ทีมยังไม่ได้รับการอนุมัติ")
+		}
+		item["documentStatus"] = "pending"
+		delete(item, "approvedBy")
+		delete(item, "approvedAt")
+		item["approvalNote"] = reason
+		next, _ := json.Marshal(item)
+		if _, err = tx.ExecContext(ctx, `update tournament_entries set document_status='pending',payload=$3,version=version+1,updated_at=now() where id=$1 and admin_id=$2`, entryID, p.AdminID, next); err != nil || tx.Commit() != nil {
+			return fail(500, "approval_save_failed", "บันทึกสถานะไม่สำเร็จ")
+		}
+		a.tournamentAudit(ctx, p, tournamentID, "REVIEW_APPROVAL", "entry", entryID, reason, map[string]any{"decision": decision})
+		a.emitTournamentRegistrationChanged(ctx, p.AdminID, tournamentID, entryID, "entry_update")
+		return map[string]any{"status": decision, "divisionId": currentDivisionID, "waitingList": currentWaiting}, nil
+	}
 	if requestedDivisionID == "" {
 		requestedDivisionID = currentDivisionID
 	}
@@ -3143,7 +3185,7 @@ func (a *app) reviewTournamentEntryApproval(ctx context.Context, p tournamentPri
 		var paymentRows int
 		_ = tx.QueryRowContext(ctx, `select count(*) from tournament_payments where admin_id=$1 and tournament_id=$2 and entry_id=$3`, p.AdminID, tournamentID, entryID).Scan(&paymentRows)
 		var publishedMatches int
-		_ = tx.QueryRowContext(ctx, `select count(*) from tournament_matches where admin_id=$1 and tournament_id=$2 and (payload->>'teamAId'=$3 or payload->>'teamBId'=$3)`, p.AdminID, tournamentID, entryID).Scan(&publishedMatches)
+		_ = tx.QueryRowContext(ctx, `select count(*) from tournament_matches where admin_id=$1 and tournament_id=$2 and (team_a_id=$3 or team_b_id=$3 or payload->>'teamAId'=$3 or payload->>'teamBId'=$3)`, p.AdminID, tournamentID, entryID).Scan(&publishedMatches)
 		if paymentStatus != "unpaid" || amountPaid > 0 || strings.TrimSpace(stringValue(item["slipFileId"], "")) != "" || paymentRows > 0 {
 			return fail(409, "division_change_payment_exists", "เปลี่ยนระดับมือไม่ได้ เนื่องจากมีสลิปหรือรายการชำระเงินแล้ว")
 		}
@@ -3620,9 +3662,30 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 	parts := strings.Split(path, "/")
 	if len(parts) == 2 && r.Method == http.MethodPatch {
 		var patch map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&patch)
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&patch) != nil || patch == nil {
+			writeJSON(w, 400, map[string]string{"error": "ข้อมูลแมตช์ไม่ถูกต้อง"})
+			return
+		}
+		ctx := r.Context()
+		tx, err := a.db.BeginTx(ctx, nil)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": "เริ่มบันทึกแมตช์ไม่สำเร็จ"})
+			return
+		}
+		defer tx.Rollback()
+		var tournamentID string
+		if err = tx.QueryRowContext(ctx, `select tournament_id from tournament_matches where id=$1 and admin_id=$2`, parts[1], p.AdminID).Scan(&tournamentID); err != nil {
+			writeJSON(w, 404, map[string]string{"error": "not found"})
+			return
+		}
+		// All assign/call operations for a tournament share a transaction lock;
+		// a competing staff request must recheck availability after it commits.
+		if _, err = tx.ExecContext(ctx, `select pg_advisory_xact_lock(hashtextextended($1,0))`, "tournament-schedule:"+p.AdminID+":"+tournamentID); err != nil {
+			writeJSON(w, 500, map[string]string{"error": "ตรวจสอบตารางแข่งขันไม่สำเร็จ"})
+			return
+		}
 		var beforeRaw []byte
-		if err := a.db.QueryRowContext(r.Context(), `select payload from tournament_matches where id=$1 and admin_id=$2`, parts[1], p.AdminID).Scan(&beforeRaw); err != nil {
+		if err := tx.QueryRowContext(ctx, `select payload from tournament_matches where id=$1 and admin_id=$2 and tournament_id=$3 for update`, parts[1], p.AdminID, tournamentID).Scan(&beforeRaw); err != nil {
 			writeJSON(w, 404, map[string]string{"error": "not found"})
 			return
 		}
@@ -3653,14 +3716,19 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 		for key, value := range patch {
 			candidate[key] = value
 		}
+		candidate["id"], candidate["tournamentId"] = parts[1], tournamentID
 		courtID, umpireID, scheduledTime := stringValue(candidate["courtId"], ""), stringValue(candidate["umpireId"], ""), stringValue(candidate["scheduledTime"], "")
+		scheduledDate := stringValue(candidate["scheduledDate"], "")
 		if umpireID != "" && !tournamentMatchParticipantsResolved(candidate) {
 			writeJSON(w, 409, map[string]string{"error": "คู่แข่งขันยังรอผู้ชนะจากรอบก่อนหน้า จึงยังมอบหมายกรรมการไม่ได้", "code": "match_participants_unresolved"})
 			return
 		}
 		if courtID != "" && scheduledTime != "" {
 			var conflict bool
-			_ = a.db.QueryRowContext(r.Context(), `select exists(select 1 from tournament_matches where admin_id=$1 and id<>$2 and tournament_id=$3 and payload->>'courtId'=$4 and payload->>'scheduledTime'=$5 and status not in ('finished','walkover','retired','disqualified'))`, p.AdminID, parts[1], stringValue(candidate["tournamentId"], ""), courtID, scheduledTime).Scan(&conflict)
+			if err = tx.QueryRowContext(ctx, `select exists(select 1 from tournament_matches where admin_id=$1 and id<>$2 and tournament_id=$3 and payload->>'courtId'=$4 and payload->>'scheduledTime'=$5 and ($6='' or coalesce(payload->>'scheduledDate','')='' or payload->>'scheduledDate'=$6) and status not in ('finished','walkover','retired','disqualified'))`, p.AdminID, parts[1], tournamentID, courtID, scheduledTime, scheduledDate).Scan(&conflict); err != nil {
+				writeJSON(w, 500, map[string]string{"error": "ตรวจสอบตารางแข่งขันไม่สำเร็จ"})
+				return
+			}
 			if conflict {
 				writeJSON(w, 409, map[string]string{"error": "สนามนี้มีคู่แข่งขันในเวลาเดียวกัน", "code": "court_schedule_conflict"})
 				return
@@ -3668,28 +3736,40 @@ func (a *app) tournamentMatchRoutes(w http.ResponseWriter, r *http.Request, path
 		}
 		if umpireID != "" && scheduledTime != "" {
 			var conflict bool
-			_ = a.db.QueryRowContext(r.Context(), `select exists(select 1 from tournament_matches where admin_id=$1 and id<>$2 and tournament_id=$3 and payload->>'umpireId'=$4 and payload->>'scheduledTime'=$5 and status not in ('finished','walkover','retired','disqualified'))`, p.AdminID, parts[1], stringValue(candidate["tournamentId"], ""), umpireID, scheduledTime).Scan(&conflict)
+			if err = tx.QueryRowContext(ctx, `select exists(select 1 from tournament_matches where admin_id=$1 and id<>$2 and tournament_id=$3 and payload->>'umpireId'=$4 and payload->>'scheduledTime'=$5 and ($6='' or coalesce(payload->>'scheduledDate','')='' or payload->>'scheduledDate'=$6) and status not in ('finished','walkover','retired','disqualified'))`, p.AdminID, parts[1], tournamentID, umpireID, scheduledTime, scheduledDate).Scan(&conflict); err != nil {
+				writeJSON(w, 500, map[string]string{"error": "ตรวจสอบตารางแข่งขันไม่สำเร็จ"})
+				return
+			}
 			if conflict {
 				writeJSON(w, 409, map[string]string{"error": "กรรมการคนนี้มีคู่แข่งขันในเวลาเดียวกัน", "code": "umpire_schedule_conflict"})
 				return
 			}
 		}
-		if err := a.patchTournamentPayload(r.Context(), "tournament_matches", parts[1], p.AdminID, patch); err != nil {
-			writeJSON(w, 404, map[string]string{"error": "not found"})
+		// Exclude any client-supplied identity or version from the stored payload.
+		delete(candidate, "version")
+		raw, err := json.Marshal(candidate)
+		if err != nil {
+			writeJSON(w, 400, map[string]string{"error": "ข้อมูลแมตช์ไม่ถูกต้อง"})
 			return
 		}
-		var raw []byte
 		var version int64
-		_ = a.db.QueryRowContext(r.Context(), `select payload,version from tournament_matches where id=$1 and admin_id=$2`, parts[1], p.AdminID).Scan(&raw, &version)
-		var match map[string]any
-		_ = json.Unmarshal(raw, &match)
-		match["id"], match["version"] = parts[1], version
+		if err = tx.QueryRowContext(ctx, `update tournament_matches set payload=$3,
+			court_id=nullif($4,''),official_id=nullif($5,''),status=coalesce(nullif($6,''),status),
+			version=version+1,updated_at=now() where id=$1 and admin_id=$2 returning version`,
+			parts[1], p.AdminID, raw, courtID, umpireID, stringValue(candidate["status"], "")).Scan(&version); err != nil {
+			writeJSON(w, 500, map[string]string{"error": "บันทึกแมตช์ไม่สำเร็จ"})
+			return
+		}
+		match := candidate
+		match["version"] = version
 		match["participantsResolved"] = tournamentMatchParticipantsResolved(match)
-		_, _ = a.db.ExecContext(r.Context(), `update tournament_matches set court_id=nullif($3,''),official_id=nullif($4,''),status=coalesce(nullif($5,''),status) where id=$1 and admin_id=$2`, parts[1], p.AdminID, stringValue(match["courtId"], ""), stringValue(match["umpireId"], ""), stringValue(match["status"], ""))
-		tx, _ := a.db.BeginTx(r.Context(), nil)
-		if tx != nil {
-			_ = insertTournamentRealtimeEventTx(r.Context(), tx, p.AdminID, stringValue(match["tournamentId"], ""), parts[1], "match_update", map[string]any{"match": match})
-			_ = tx.Commit()
+		event := map[string]any{"match": match}
+		if previous := stringValue(before["umpireId"], ""); previous != umpireID {
+			event["previousUmpireId"] = previous
+		}
+		if err = insertTournamentRealtimeEventTx(ctx, tx, p.AdminID, tournamentID, parts[1], "match_update", event); err != nil || tx.Commit() != nil {
+			writeJSON(w, 500, map[string]string{"error": "บันทึกแมตช์ไม่สำเร็จ"})
+			return
 		}
 		if callingAthletes {
 			a.tournamentAudit(r.Context(), p, stringValue(match["tournamentId"], ""), "CALL_ATHLETES", "match", parts[1], "", map[string]any{"callCount": match["callCount"], "courtId": match["courtId"]})
@@ -4613,15 +4693,24 @@ func publicTournamentRosterImage(source, id, slot, token string, _ int64) string
 	return source
 }
 
-func (a *app) publicTournamentTeams(ctx context.Context, adminID, tournamentID, token string, settings map[string]any) []map[string]any {
+func (a *app) publicTournamentTeams(ctx context.Context, adminID, tournamentID, token string, settings map[string]any, selection ...[]string) ([]map[string]any, error) {
 	eventDate := time.Now().In(time.FixedZone("Asia/Bangkok", 7*60*60))
 	if parsed, err := time.Parse("2006-01-02", stringValue(settings["startDate"], "")); err == nil {
 		eventDate = parsed
 	}
-	rows, err := a.db.QueryContext(ctx, `select id,team_name,coalesce(division_id,''),format,document_status,payment_status,waiting_list,withdrawn_at is not null,version,payload
-		from tournament_entries where admin_id=$1 and tournament_id=$2 and withdrawn_at is null`+tournamentPublicRosterFilterSQL+` order by division_id,team_name,id`, adminID, tournamentID)
+	query := `select id,team_name,coalesce(division_id,''),format,document_status,payment_status,waiting_list,withdrawn_at is not null,version,payload
+		from tournament_entries where admin_id=$1 and tournament_id=$2 and withdrawn_at is null` + tournamentPublicRosterFilterSQL
+	args := []any{adminID, tournamentID}
+	if len(selection) == 2 {
+		if len(selection[0]) == 0 && len(selection[1]) == 0 {
+			return []map[string]any{}, nil
+		}
+		query += ` and (id=any($3) or team_name=any($4))`
+		args = append(args, selection[0], selection[1])
+	}
+	rows, err := a.db.QueryContext(ctx, query+` order by division_id,team_name,id`, args...)
 	if err != nil {
-		return []map[string]any{}
+		return nil, err
 	}
 	defer rows.Close()
 	result := []map[string]any{}
@@ -4630,8 +4719,8 @@ func (a *app) publicTournamentTeams(ctx context.Context, adminID, tournamentID, 
 		var waiting, withdrawn bool
 		var version int64
 		var raw []byte
-		if rows.Scan(&id, &teamName, &divisionID, &format, &documentStatus, &paymentStatus, &waiting, &withdrawn, &version, &raw) != nil {
-			continue
+		if err = rows.Scan(&id, &teamName, &divisionID, &format, &documentStatus, &paymentStatus, &waiting, &withdrawn, &version, &raw); err != nil {
+			return nil, err
 		}
 		payload := map[string]any{}
 		_ = json.Unmarshal(raw, &payload)
@@ -4676,13 +4765,38 @@ func (a *app) publicTournamentTeams(ctx context.Context, adminID, tournamentID, 
 		publicTournamentImageURLTree(team, token)
 		result = append(result, team)
 	}
-	return result
+	return result, rows.Err()
 }
 
-func (a *app) publicTournamentPrivateStatusSummary(ctx context.Context, adminID, tournamentID string) map[string]int {
+// For scoreboards only, keep roster identities that appear in a match so
+// team logos and portraits remain available. The complete roster is loaded on
+// the Players tab.
+func publicMatchRosterSelection(matches []map[string]any) ([]string, []string) {
+	ids, names := map[string]struct{}{}, map[string]struct{}{}
+	for _, match := range matches {
+		for _, prefix := range []string{"teamA", "teamB"} {
+			if id := stringValue(match[prefix+"Id"], ""); id != "" {
+				ids[id] = struct{}{}
+			}
+			if name := stringValue(match[prefix+"Name"], ""); name != "" {
+				names[name] = struct{}{}
+			}
+		}
+	}
+	idList, nameList := make([]string, 0, len(ids)), make([]string, 0, len(names))
+	for id := range ids {
+		idList = append(idList, id)
+	}
+	for name := range names {
+		nameList = append(nameList, name)
+	}
+	return idList, nameList
+}
+
+func (a *app) publicTournamentPrivateStatusSummary(ctx context.Context, adminID, tournamentID string) (map[string]int, error) {
 	var assessmentRejected, withdrawn int
-	_ = a.db.QueryRowContext(ctx, `select count(*) filter(where document_status='rejected' and withdrawn_at is null),count(*) filter(where withdrawn_at is not null) from tournament_entries where admin_id=$1 and tournament_id=$2`, adminID, tournamentID).Scan(&assessmentRejected, &withdrawn)
-	return map[string]int{"assessmentRejected": assessmentRejected, "withdrawn": withdrawn}
+	err := a.db.QueryRowContext(ctx, `select count(*) filter(where document_status='rejected' and withdrawn_at is null),count(*) filter(where withdrawn_at is not null) from tournament_entries where admin_id=$1 and tournament_id=$2`, adminID, tournamentID).Scan(&assessmentRejected, &withdrawn)
+	return map[string]int{"assessmentRejected": assessmentRejected, "withdrawn": withdrawn}, err
 }
 
 func (a *app) tournamentPromptPayForPublic(ctx context.Context, adminID string, settings map[string]any) promptPaySettings {
@@ -4703,6 +4817,80 @@ func (a *app) tournamentPromptPayForPublic(ctx context.Context, adminID string, 
 	}
 	effective, _ := a.effectivePOSPromptPay(ctx, adminID, posSettings)
 	return effective
+}
+
+func (a *app) publicTournamentSnapshot(ctx context.Context, adminID, tid, token, view string,
+	tournament, allTournamentSettings, publicConfig map[string]any) ([]byte, error) {
+	tournament["id"] = tid
+	availability, err := a.tournamentRegistrationAvailability(ctx, adminID, tid, allTournamentSettings)
+	if err != nil {
+		return nil, err
+	}
+	tournament["registrationAvailability"] = availability
+	tournament["directorApplicationAvailability"] = tournamentDirectorApplicationAvailability(allTournamentSettings, time.Now())
+	if view == "form" {
+		publicTournamentImageURLTree(tournament, token)
+		return json.Marshal(map[string]any{"tournaments": []any{tournament}})
+	}
+	var cursor int64
+	if err := a.db.QueryRowContext(ctx, `select coalesce(max(id),0) from tournament_realtime_events where admin_id=$1 and tournament_id=$2`, adminID, tid).Scan(&cursor); err != nil {
+		return nil, err
+	}
+	projection := `payload`
+	if view == "summary" {
+		projection = `(payload - 'timeline') || jsonb_build_object('timeline', jsonb_path_query_array(payload, '$.timeline[0 to 9]'))`
+	}
+	matches, matchErr := a.tournamentPayloadRows(ctx, `select id,`+projection+`||jsonb_build_object('version',version) from tournament_matches where admin_id=$1 and tournament_id=$2 order by created_at,id`, adminID, tid)
+	if matchErr != nil {
+		return nil, matchErr
+	}
+	showUmpire, _ := publicConfig["showUmpireName"].(bool)
+	for _, m := range matches {
+		delete(m, "phone")
+		delete(m, "email")
+		delete(m, "birthDate")
+		delete(m, "health")
+		delete(m, "slipImage")
+		delete(m, "umpireId")
+		delete(m, "version")
+		delete(m, "scoreEpoch")
+		if !showUmpire {
+			delete(m, "umpireName")
+			if timeline, ok := m["timeline"].([]any); ok {
+				for _, raw := range timeline {
+					if item, ok := raw.(map[string]any); ok {
+						item["actor"] = "กรรมการ"
+					}
+				}
+			}
+		}
+	}
+	var teams []map[string]any
+	if view == "summary" {
+		ids, names := publicMatchRosterSelection(matches)
+		teams, err = a.publicTournamentTeams(ctx, adminID, tid, token, allTournamentSettings, ids, names)
+	} else {
+		teams, err = a.publicTournamentTeams(ctx, adminID, tid, token, allTournamentSettings)
+	}
+	if err != nil {
+		return nil, err
+	}
+	statusSummary, err := a.publicTournamentPrivateStatusSummary(ctx, adminID, tid)
+	if err != nil {
+		return nil, err
+	}
+	venueMatchIDs, err := venueQueueIDs(ctx, a.db, adminID, tid)
+	if err != nil {
+		return nil, err
+	}
+	var assessmentPublic bool
+	err = a.db.QueryRowContext(ctx, `select coalesce(config->'public'='true'::jsonb,false) from tournament_assessment_settings where admin_id=$1 and tournament_id=$2`, adminID, tid).Scan(&assessmentPublic)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	// Feature access was already checked before the public bootstrap.
+	publicTournamentImageURLTree(tournament, token)
+	return json.Marshal(map[string]any{"tournaments": []any{tournament}, "matches": matches, "teams": teams, "rosterComplete": view != "summary", "statusSummary": statusSummary, "venueMatchIds": venueMatchIDs, "assessmentPublic": assessmentPublic, "serverTime": time.Now().UTC().Format(time.RFC3339), "streamCursor": cursor})
 }
 
 func (a *app) handlePublicTournamentRoutes(w http.ResponseWriter, r *http.Request) {
@@ -4758,6 +4946,10 @@ func (a *app) handlePublicTournamentRoutes(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, 404, map[string]string{"error": "ไม่พบรายการแข่งขัน"})
 		return
 	}
+	if !a.features(r.Context(), adminID).TournamentEnabled {
+		writeJSON(w, 403, map[string]string{"error": "ระบบจัดการแข่งขันถูกปิดใช้งาน", "code": "tournament_disabled"})
+		return
+	}
 	allTournamentSettings := map[string]any{}
 	_ = json.Unmarshal(settings, &allTournamentSettings)
 	publicTournament := scrubPublicTournamentSettings(allTournamentSettings)
@@ -4790,11 +4982,27 @@ func (a *app) handlePublicTournamentRoutes(w http.ResponseWriter, r *http.Reques
 			writeJSON(w, 403, map[string]string{"error": "ผู้จัดปิดหน้า Public View", "code": "public_view_disabled"})
 			return
 		}
-		writeJSON(w, 200, map[string]any{
-			"teams":                    a.publicTournamentTeams(r.Context(), adminID, tid, token, allTournamentSettings),
-			"statusSummary":            a.publicTournamentPrivateStatusSummary(r.Context(), adminID, tid),
-			"registrationAvailability": a.tournamentRegistrationAvailability(r.Context(), adminID, tid, allTournamentSettings),
-		})
+		var teams []map[string]any
+		var teamsErr error
+		complete := r.URL.Query().Get("view") != "matches"
+		if complete {
+			teams, teamsErr = a.publicTournamentTeams(r.Context(), adminID, tid, token, allTournamentSettings)
+		} else {
+			matches, queryErr := a.tournamentPayloadRows(r.Context(), `select id,jsonb_build_object('teamAId',payload->>'teamAId','teamBId',payload->>'teamBId','teamAName',payload->>'teamAName','teamBName',payload->>'teamBName') from tournament_matches where admin_id=$1 and tournament_id=$2`, adminID, tid)
+			if queryErr != nil {
+				writeJSON(w, 500, map[string]string{"error": "โหลดรายชื่อคู่แข่งขันไม่สำเร็จ"})
+				return
+			}
+			ids, names := publicMatchRosterSelection(matches)
+			teams, teamsErr = a.publicTournamentTeams(r.Context(), adminID, tid, token, allTournamentSettings, ids, names)
+		}
+		summary, summaryErr := a.publicTournamentPrivateStatusSummary(r.Context(), adminID, tid)
+		availability, availabilityErr := a.tournamentRegistrationAvailability(r.Context(), adminID, tid, allTournamentSettings)
+		if teamsErr != nil || summaryErr != nil || availabilityErr != nil {
+			writeJSON(w, 500, map[string]string{"error": "โหลดรายชื่อผู้สมัครไม่สำเร็จ"})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"teams": teams, "rosterComplete": complete, "statusSummary": summary, "registrationAvailability": availability})
 		return
 	}
 	if path == "manifest.webmanifest" && r.Method == http.MethodGet {
@@ -4808,7 +5016,7 @@ func (a *app) handlePublicTournamentRoutes(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		showUmpire, _ := publicConfig["showUmpireName"].(bool)
-		a.serveTournamentRealtime(w, r, &tournamentRealtimeSubscription{adminID: adminID, tournamentID: tid, public: true, publicQueueOnly: !showLive, showUmpire: showUmpire, channel: make(chan tournamentRealtimeEvent, 128)})
+		a.serveTournamentRealtime(w, r, &tournamentRealtimeSubscription{adminID: adminID, tournamentID: tid, public: true, publicQueueOnly: !showLive, compactPublic: r.URL.Query().Get("view") == "summary", showUmpire: showUmpire, channel: make(chan tournamentRealtimeEvent, 128)})
 		return
 	}
 	if strings.HasPrefix(path, "files/") && r.Method == http.MethodGet {
@@ -4825,41 +5033,31 @@ func (a *app) handlePublicTournamentRoutes(w http.ResponseWriter, r *http.Reques
 			writeJSON(w, 403, map[string]string{"error": "ผู้จัดปิดหน้า Public View", "code": "public_view_disabled"})
 			return
 		}
-		tournament["id"] = tid
-		tournament["registrationAvailability"] = a.tournamentRegistrationAvailability(r.Context(), adminID, tid, allTournamentSettings)
-		tournament["directorApplicationAvailability"] = tournamentDirectorApplicationAvailability(allTournamentSettings, time.Now())
-		var cursor int64
-		_ = a.db.QueryRowContext(r.Context(), `select coalesce(max(id),0) from tournament_realtime_events where admin_id=$1 and tournament_id=$2`, adminID, tid).Scan(&cursor)
-		matches, _ := a.tournamentPayloadRows(r.Context(), `select id,payload||jsonb_build_object('version',version) from tournament_matches where admin_id=$1 and tournament_id='`+strings.ReplaceAll(tid, "'", "")+`' order by created_at`, adminID)
-		showUmpire, _ := publicConfig["showUmpireName"].(bool)
-		for _, m := range matches {
-			delete(m, "phone")
-			delete(m, "email")
-			delete(m, "birthDate")
-			delete(m, "health")
-			delete(m, "slipImage")
-			delete(m, "umpireId")
-			delete(m, "version")
-			delete(m, "scoreEpoch")
-			if !showUmpire {
-				delete(m, "umpireName")
-				if timeline, ok := m["timeline"].([]any); ok {
-					for _, raw := range timeline {
-						if item, ok := raw.(map[string]any); ok {
-							item["actor"] = "กรรมการ"
-						}
-					}
-				}
-			}
+		view := r.URL.Query().Get("view")
+		if view != "summary" && view != "form" {
+			view = ""
 		}
-		teams := a.publicTournamentTeams(r.Context(), adminID, tid, token, allTournamentSettings)
-		statusSummary := a.publicTournamentPrivateStatusSummary(r.Context(), adminID, tid)
-		venueMatchIDs, _ := venueQueueIDs(r.Context(), a.db, adminID, tid)
-		var assessmentPublic bool
-		_ = a.db.QueryRowContext(r.Context(), `select config->'public'='true'::jsonb from tournament_assessment_settings where admin_id=$1 and tournament_id=$2`, adminID, tid).Scan(&assessmentPublic)
-		assessmentPublic = assessmentPublic && a.features(r.Context(), adminID).TournamentEnabled
-		publicTournamentImageURLTree(tournament, token)
-		writeJSON(w, 200, map[string]any{"tournaments": []any{tournament}, "matches": matches, "teams": teams, "statusSummary": statusSummary, "venueMatchIds": venueMatchIDs, "assessmentPublic": assessmentPublic, "serverTime": time.Now().UTC().Format(time.RFC3339), "streamCursor": cursor})
+		// The key includes tenant, public credential, current settings and
+		// projection. Authorization was checked independently for every caller.
+		key := fmt.Sprintf("%s:%s:%s:%x:%s", adminID, tid, tournamentSecretDigest(token), sha256.Sum256(settings), view)
+		pending := a.publicTournamentReads.DoChan(key, func() (any, error) {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 8*time.Second)
+			defer cancel()
+			return a.publicTournamentSnapshot(ctx, adminID, tid, token, view, tournament, allTournamentSettings, publicConfig)
+		})
+		select {
+		case <-r.Context().Done():
+			return
+		case result := <-pending:
+			if result.Err != nil {
+				writeJSON(w, 500, map[string]string{"error": "โหลดข้อมูลการแข่งขันไม่สำเร็จ"})
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(200)
+			_, _ = w.Write(result.Val.([]byte))
+		}
 		return
 	}
 	if path == "player-status" && r.Method == http.MethodGet {

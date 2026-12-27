@@ -462,11 +462,14 @@ func bookingAcceptanceOpen(settings bookingSettingsRecord, now time.Time) bool {
 }
 
 type bookingCourt struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Price  int    `json:"pricePerInterval"`
-	Active bool   `json:"active"`
-	Sort   int    `json:"sortOrder"`
+	ID            string          `json:"id"`
+	Name          string          `json:"name"`
+	Price         int             `json:"pricePerInterval"`
+	Active        bool            `json:"active"`
+	Sort          int             `json:"sortOrder"`
+	SlotPrices    json.RawMessage `json:"slotPrices,omitempty"`
+	SeparatePrice *int            `json:"separatePricePerInterval,omitempty"`
+	Deleted       bool            `json:"deleted,omitempty"`
 }
 
 type bookingRecord struct {
@@ -517,7 +520,7 @@ func validateChangedMemberName(current, candidate string) error {
 
 func (a *app) features(ctx context.Context, adminID string) adminFeatures {
 	var f adminFeatures
-	_ = a.db.QueryRowContext(ctx, `select member_enabled, booking_enabled, pos_enabled, tournament_enabled from admin_features where admin_id = $1`, adminID).Scan(&f.MemberEnabled, &f.BookingEnabled, &f.POSEnabled, &f.TournamentEnabled)
+	_ = a.db.QueryRowContext(ctx, `select member_enabled, booking_enabled, pos_enabled, tournament_enabled from admin_features f join admin_users u on u.id=f.admin_id where f.admin_id = $1 and u.disabled_at is null`, adminID).Scan(&f.MemberEnabled, &f.BookingEnabled, &f.POSEnabled, &f.TournamentEnabled)
 	return f
 }
 
@@ -1321,10 +1324,12 @@ func (a *app) bookingSlipOKSettings(ctx context.Context, adminID string) slipOKS
 
 func (a *app) bookingCourts(ctx context.Context, adminID string, activeOnly bool) ([]bookingCourt, error) {
 	where := ""
+	separatePrice := "separate_price_per_interval"
 	if activeOnly {
 		where = "and active and deleted_at is null"
+		separatePrice = "null::integer"
 	}
-	rows, err := a.db.QueryContext(ctx, `select id,name,price_per_interval,active,sort_order from booking_courts where admin_id=$1 `+where+` order by sort_order,id`, adminID)
+	rows, err := a.db.QueryContext(ctx, `select id,name,price_per_interval,active,sort_order,slot_prices,`+separatePrice+`,deleted_at is not null from booking_courts where admin_id=$1 `+where+` order by sort_order,id`, adminID)
 	if err != nil {
 		return nil, err
 	}
@@ -1332,7 +1337,7 @@ func (a *app) bookingCourts(ctx context.Context, adminID string, activeOnly bool
 	items := []bookingCourt{}
 	for rows.Next() {
 		var c bookingCourt
-		if err = rows.Scan(&c.ID, &c.Name, &c.Price, &c.Active, &c.Sort); err != nil {
+		if err = rows.Scan(&c.ID, &c.Name, &c.Price, &c.Active, &c.Sort, &c.SlotPrices, &c.SeparatePrice, &c.Deleted); err != nil {
 			return nil, err
 		}
 		items = append(items, c)
@@ -1348,6 +1353,8 @@ func (a *app) handleAdminBooking(w http.ResponseWriter, r *http.Request, user ad
 	switch {
 	case r.Method == http.MethodGet && (path == "" || path == "/overview"):
 		a.writeBookingOverview(w, r, user.ID, true)
+	case r.Method == http.MethodPut && path == "/pricing":
+		a.saveBookingPricing(w, r, user)
 	case r.Method == http.MethodGet && path == "/history":
 		a.writeBookingHistory(w, r, user.ID)
 	case r.Method == http.MethodGet && path == "/dashboard":
@@ -1364,7 +1371,12 @@ func (a *app) handleAdminBooking(w http.ResponseWriter, r *http.Request, user ad
 		settings := a.bookingSlipOKSettings(r.Context(), user.ID)
 		// Provider quota belongs to the operator/backoffice view. User admins only
 		// receive their LiveMatch usage and configured monthly limit.
-		writeJSON(w, http.StatusOK, a.slipOKUsage(r.Context(), user.ID, "booking", settings, false))
+		usage := a.slipOKUsage(r.Context(), user.ID, "booking", settings, false)
+		if usage.Error != "" {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": usage.Error})
+			return
+		}
+		writeJSON(w, http.StatusOK, usage)
 	case r.Method == http.MethodGet && path == "/blacklist":
 		a.writeBookingIncidents(w, r, user.ID)
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/blacklist/") && strings.HasSuffix(path, "/block"):
@@ -2086,6 +2098,10 @@ func (a *app) saveBookingSettings(w http.ResponseWriter, r *http.Request, user a
 		slipOKAPIKey = currentSlipOK.APIKey
 	}
 	usage := a.slipOKUsage(r.Context(), user.ID, "booking", currentSlipOK, false)
+	if usage.Error != "" {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": usage.Error})
+		return
+	}
 	if b.SlipOKMonthlyCap < 0 || (b.SlipOKEnabled && (normalizeSlipOKBranchID(b.SlipOKBranchID) == "" || slipOKAPIKey == "")) {
 		writeJSON(w, 400, map[string]string{"error": "เปิด Auto Slip ต้องกรอก Branch ID และ API Key"})
 		return
@@ -2148,6 +2164,10 @@ func (a *app) saveBookingSettings(w http.ResponseWriter, r *http.Request, user a
 		writeJSON(w, 400, map[string]string{"error": "บันทึกรูปตั้งค่าการจองไม่สำเร็จ"})
 		return
 	}
+	if err = changeBookingPriceMode(r.Context(), tx, user.ID, b.UseSamePrice); err != nil {
+		writeJSON(w, 500, map[string]string{"error": "บันทึกราคาไม่สำเร็จ"})
+		return
+	}
 	_, err = tx.ExecContext(r.Context(), `update booking_settings set open_time=$2,close_time=$3,interval_minutes=$4,allow_overnight=$5,use_same_price=$6,promptpay_type=$7,promptpay_id=$8,promptpay_receiver_name=$9,bank_account_number=$10,logo_data=$11,telegram_bot_token=$12,telegram_chat_id=$13,telegram_webhook_id=$14,telegram_secret_hash=$15,telegram_bot_fingerprint=$16,booking_acceptance_enabled=$17,booking_acceptance_open_time=nullif($18,'')::time,booking_acceptance_close_time=nullif($19,'')::time,single_slot_purchase_enabled=$20,popup_enabled=$21,popup_image=$22,popup_revision=$23,slipok_enabled=$24,slipok_branch_id=$25,slipok_api_key=$26,slipok_monthly_cap=$27,slipok_limit_enabled=$28,block_account_enabled=$29,block_ip_enabled=$30,block_duration_minutes=$31,payment_qr_mode=$32,payment_qr_image=$33,show_booker_name=$34,allow_past_booking=$35,booking_paused=coalesce($36,booking_paused),updated_at=now() where admin_id=$1`, user.ID, b.OpenTime, b.CloseTime, b.IntervalMinutes, b.AllowOvernight, b.UseSamePrice, b.PromptPayType, b.PromptPayID, strings.TrimSpace(b.PromptPayReceiverName), b.BankAccountNumber, logoData, botEncrypted, strings.TrimSpace(b.TelegramChatID), webhookID, secretHash, botFingerprint, b.BookingAcceptanceEnabled, strings.TrimSpace(b.BookingAcceptanceOpenTime), strings.TrimSpace(b.BookingAcceptanceCloseTime), b.SingleSlotPurchaseEnabled, b.PopupEnabled, popupImage, popupRevision, b.SlipOKEnabled, normalizeSlipOKBranchID(b.SlipOKBranchID), slipOKEncrypted, b.SlipOKMonthlyCap, b.SlipOKLimitEnabled, b.BlockAccountEnabled, b.BlockIPEnabled, b.BlockDurationMinutes, b.PaymentQRMode, paymentQRImage, b.ShowBookerName, b.AllowPastBooking, b.BookingPaused)
 	if err != nil {
 		if strings.Contains(err.Error(), "idx_booking_settings_telegram_bot") {
@@ -2157,16 +2177,15 @@ func (a *app) saveBookingSettings(w http.ResponseWriter, r *http.Request, user a
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
+	if b.UseSamePrice {
+		if _, err = tx.ExecContext(r.Context(), `update booking_courts set price_per_interval=(select price_per_interval from booking_courts where admin_id=$1 and deleted_at is null order by sort_order,id limit 1),updated_at=now() where admin_id=$1 and deleted_at is null`, user.ID); err != nil {
+			writeJSON(w, 500, map[string]string{"error": "บันทึกราคาไม่สำเร็จ"})
+			return
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		writeJSON(w, 500, map[string]string{"error": "บันทึกการตั้งค่าจองสนามไม่สำเร็จ"})
 		return
-	}
-	if b.UseSamePrice {
-		var price int
-		_ = a.db.QueryRowContext(r.Context(), `select price_per_interval from booking_courts where admin_id=$1 and deleted_at is null order by sort_order limit 1`, user.ID).Scan(&price)
-		if price >= 0 {
-			_, _ = a.db.ExecContext(r.Context(), `update booking_courts set price_per_interval=$2,updated_at=now() where admin_id=$1 and deleted_at is null`, user.ID, price)
-		}
 	}
 	a.insertActivityLog(r.Context(), "admin", user.ID, "update_booking_settings", "booking_settings", user.ID, map[string]any{"intervalMinutes": b.IntervalMinutes, "allowOvernight": b.AllowOvernight, "useSamePrice": b.UseSamePrice, "promptPayType": b.PromptPayType, "paymentQRMode": b.PaymentQRMode, "telegramConfigured": botEncrypted != ""})
 	a.writeBookingOverview(w, r, user.ID, true)
@@ -2487,7 +2506,7 @@ func (a *app) processBookingSlipOKRetry(ctx context.Context, job bookingSlipOKRe
 	}
 	stored, err := a.bookingSlipData(ctx, job.PaymentID, job.AdminID)
 	if err != nil {
-		a.releaseSlipOKUsage(ctx, job.AdminID, "booking")
+		a.releaseSlipOKUsage(ctx, job.AdminID, "booking", usage.Month)
 		return a.finishBookingSlipOKRetry(ctx, job, slipOKResult{Status: "manual_review", Note: "ไม่พบไฟล์สลิปสำหรับตรวจซ้ำ ส่งให้ผู้ดูแลตรวจสอบเอง"})
 	}
 	mimeType := stored.MIME
@@ -2499,7 +2518,7 @@ func (a *app) processBookingSlipOKRetry(ctx context.Context, job bookingSlipOKRe
 	result := a.checkSlipOK(checkCtx, settings, dataURL, job.AmountTHB, slipOKLogMeta{AdminID: job.AdminID, SourceSystem: "booking", ReferenceID: job.BookingID, Attempt: job.Count + 2})
 	cancel()
 	if !result.Sent {
-		a.releaseSlipOKUsage(ctx, job.AdminID, "booking")
+		a.releaseSlipOKUsage(ctx, job.AdminID, "booking", usage.Month)
 	}
 	if result.Retryable {
 		nextCount := job.Count + 1
@@ -2650,11 +2669,11 @@ func (a *app) createBookingTx(ctx context.Context, adminID, courtID, memberID, b
 		return bookingRecord{}, errors.New("เวลาเริ่มต้องตรงกับช่วงเวลาที่กำหนด")
 	}
 	var court bookingCourt
-	if err = a.db.QueryRowContext(ctx, `select id,name,price_per_interval,active,sort_order from booking_courts where id=$1 and admin_id=$2 and active and deleted_at is null`, courtID, adminID).Scan(&court.ID, &court.Name, &court.Price, &court.Active, &court.Sort); err != nil {
+	if err = a.db.QueryRowContext(ctx, `select id,name,price_per_interval,active,sort_order,slot_prices from booking_courts where id=$1 and admin_id=$2 and active and deleted_at is null`, courtID, adminID).Scan(&court.ID, &court.Name, &court.Price, &court.Active, &court.Sort, &court.SlotPrices); err != nil {
 		return bookingRecord{}, errors.New("ไม่พบสนาม")
 	}
-	slots := int(duration.Minutes()) / s.IntervalMinutes
-	total := slots * court.Price
+	total, unitPrice, priceSnapshot := bookingRangePriceSnapshot(court, s, start, end)
+	court.Price = unitPrice
 	id := randUUID()
 	payment := "unpaid"
 	var expires any = nil
@@ -2669,7 +2688,7 @@ func (a *app) createBookingTx(ctx context.Context, adminID, courtID, memberID, b
 	if err = a.deleteExpiredHoldsTx(ctx, tx, adminID); err != nil {
 		return bookingRecord{}, err
 	}
-	_, err = tx.ExecContext(ctx, `insert into bookings (id,admin_id,court_id,member_id,booked_by,booker_name,start_at,end_at,interval_minutes,unit_price_thb,total_price_thb,status,payment_status,hold_expires_at) values ($1,$2,$3,nullif($4,''),$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, id, adminID, courtID, memberID, bookedBy, bookerName, start, end, s.IntervalMinutes, court.Price, total, status, payment, expires)
+	_, err = tx.ExecContext(ctx, `insert into bookings (id,admin_id,court_id,member_id,booked_by,booker_name,start_at,end_at,interval_minutes,unit_price_thb,total_price_thb,status,payment_status,hold_expires_at,slot_price_snapshot) values ($1,$2,$3,nullif($4,''),$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb)`, id, adminID, courtID, memberID, bookedBy, bookerName, start, end, s.IntervalMinutes, court.Price, total, status, payment, expires, priceSnapshot)
 	if err != nil {
 		return bookingRecord{}, err
 	}
@@ -2744,13 +2763,14 @@ func (a *app) createAdminBooking(w http.ResponseWriter, r *http.Request, user ad
 			return
 		}
 		var court bookingCourt
-		if err = tx.QueryRowContext(r.Context(), `select id,name,price_per_interval,active,sort_order from booking_courts where id=$1 and admin_id=$2 and active and deleted_at is null`, item.CourtID, user.ID).Scan(&court.ID, &court.Name, &court.Price, &court.Active, &court.Sort); err != nil {
+		if err = tx.QueryRowContext(r.Context(), `select id,name,price_per_interval,active,sort_order,slot_prices from booking_courts where id=$1 and admin_id=$2 and active and deleted_at is null`, item.CourtID, user.ID).Scan(&court.ID, &court.Name, &court.Price, &court.Active, &court.Sort, &court.SlotPrices); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ไม่พบสนามที่เลือก"})
 			return
 		}
 		bookingID := randUUID()
-		itemTotal := int(end.Sub(start).Minutes()) / settings.IntervalMinutes * court.Price
-		_, err = tx.ExecContext(r.Context(), `insert into bookings (id,admin_id,court_id,member_id,booked_by,booker_name,start_at,end_at,interval_minutes,unit_price_thb,total_price_thb,status,payment_status,booking_batch_id,decision_source,decision_at,decision_by) values ($1,$2,$3,nullif($4,''),'admin',$5,$6,$7,$8,$9,$10,'confirmed','unpaid',$11,'web',now(),$2)`, bookingID, user.ID, item.CourtID, b.MemberID, name, start, end, settings.IntervalMinutes, court.Price, itemTotal, batchID)
+		itemTotal, unitPrice, priceSnapshot := bookingRangePriceSnapshot(court, settings, start, end)
+		court.Price = unitPrice
+		_, err = tx.ExecContext(r.Context(), `insert into bookings (id,admin_id,court_id,member_id,booked_by,booker_name,start_at,end_at,interval_minutes,unit_price_thb,total_price_thb,status,payment_status,booking_batch_id,decision_source,decision_at,decision_by,slot_price_snapshot) values ($1,$2,$3,nullif($4,''),'admin',$5,$6,$7,$8,$9,$10,'confirmed','unpaid',$11,'web',now(),$2,$12::jsonb)`, bookingID, user.ID, item.CourtID, b.MemberID, name, start, end, settings.IntervalMinutes, court.Price, itemTotal, batchID, priceSnapshot)
 		if err == nil {
 			_, err = tx.ExecContext(r.Context(), `insert into booking_occupancies (admin_id,court_id,booking_id,kind,occupied_range) values ($1,$2,$3,'booking',tstzrange($4,$5,'[)'))`, user.ID, item.CourtID, bookingID, start, end)
 		}
@@ -3077,7 +3097,7 @@ func (a *app) writeBookingOverview(w http.ResponseWriter, r *http.Request, admin
 		payload["settings"] = s
 	}
 	if !admin {
-		revisionRaw, _ := json.Marshal(map[string]any{"bookings": bookings, "closures": closures, "date": date, "bookingDateAllowed": payload["bookingDateAllowed"], "bookingAcceptanceOpen": payload["bookingAcceptanceOpen"], "bookingPaused": s.BookingPaused})
+		revisionRaw, _ := json.Marshal(map[string]any{"bookings": bookings, "closures": closures, "date": date, "bookingDateAllowed": payload["bookingDateAllowed"], "bookingAcceptanceOpen": payload["bookingAcceptanceOpen"], "bookingPaused": s.BookingPaused, "courts": courts, "settings": s.UseSamePrice})
 		etag := `"` + shortHash(string(revisionRaw)) + `"`
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", "private, no-cache")
@@ -3533,6 +3553,7 @@ func (a *app) createPublicHold(w http.ResponseWriter, r *http.Request, adminID, 
 	var b struct {
 		CourtID, StartAt, EndAt string
 		Items                   []holdItem `json:"items"`
+		ExpectedTotal           *int       `json:"expectedTotal"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&b) != nil {
 		writeJSON(w, 400, map[string]string{"error": "invalid booking"})
@@ -3572,7 +3593,7 @@ func (a *app) createPublicHold(w http.ResponseWriter, r *http.Request, adminID, 
 	}
 	defer tx.Rollback()
 	var paused bool
-	if err = tx.QueryRowContext(r.Context(), `select booking_paused from booking_settings where admin_id=$1 for share`, adminID).Scan(&paused); err != nil {
+	if err = tx.QueryRowContext(r.Context(), `select booking_paused,use_same_price from booking_settings where admin_id=$1 for share`, adminID).Scan(&paused, &s.UseSamePrice); err != nil {
 		writeJSON(w, 500, map[string]string{"error": "ตรวจสอบสถานะรับจองไม่สำเร็จ"})
 		return
 	}
@@ -3643,15 +3664,15 @@ func (a *app) createPublicHold(w http.ResponseWriter, r *http.Request, adminID, 
 			writeJSON(w, status, map[string]string{"error": validationErr.Error()})
 			return
 		}
-		durationMinutes := int(end.Sub(start).Minutes())
 		var court bookingCourt
-		if err = tx.QueryRowContext(r.Context(), `select id,name,price_per_interval,active,sort_order from booking_courts where id=$1 and admin_id=$2 and active and deleted_at is null`, item.CourtID, adminID).Scan(&court.ID, &court.Name, &court.Price, &court.Active, &court.Sort); err != nil {
+		if err = tx.QueryRowContext(r.Context(), `select id,name,price_per_interval,active,sort_order,slot_prices from booking_courts where id=$1 and admin_id=$2 and active and deleted_at is null`, item.CourtID, adminID).Scan(&court.ID, &court.Name, &court.Price, &court.Active, &court.Sort, &court.SlotPrices); err != nil {
 			writeJSON(w, 400, map[string]string{"error": "ไม่พบสนาม"})
 			return
 		}
-		itemTotal := durationMinutes / s.IntervalMinutes * court.Price
+		itemTotal, unitPrice, priceSnapshot := bookingRangePriceSnapshot(court, s, start, end)
+		court.Price = unitPrice
 		bookingID := randUUID()
-		_, err = tx.ExecContext(r.Context(), `insert into bookings (id,admin_id,court_id,member_id,booked_by,booker_name,start_at,end_at,interval_minutes,unit_price_thb,total_price_thb,status,payment_status,hold_expires_at,booking_batch_id) values ($1,$2,$3,$4,'member',$5,$6,$7,$8,$9,$10,'hold','unpaid',$11,$12)`, bookingID, adminID, item.CourtID, memberID, name, start, end, s.IntervalMinutes, court.Price, itemTotal, expires, batchID)
+		_, err = tx.ExecContext(r.Context(), `insert into bookings (id,admin_id,court_id,member_id,booked_by,booker_name,start_at,end_at,interval_minutes,unit_price_thb,total_price_thb,status,payment_status,hold_expires_at,booking_batch_id,slot_price_snapshot) values ($1,$2,$3,$4,'member',$5,$6,$7,$8,$9,$10,'hold','unpaid',$11,$12,$13::jsonb)`, bookingID, adminID, item.CourtID, memberID, name, start, end, s.IntervalMinutes, court.Price, itemTotal, expires, batchID, priceSnapshot)
 		if err == nil {
 			_, err = tx.ExecContext(r.Context(), `insert into booking_occupancies (admin_id,court_id,booking_id,kind,occupied_range) values ($1,$2,$3,'booking',tstzrange($4,$5,'[)'))`, adminID, item.CourtID, bookingID, start, end)
 		}
@@ -3665,6 +3686,10 @@ func (a *app) createPublicHold(w http.ResponseWriter, r *http.Request, adminID, 
 		}
 		records = append(records, bookingRecord{ID: bookingID, CourtID: court.ID, CourtName: court.Name, MemberID: memberID, BookerName: name, BookedBy: "member", StartAt: start.Format(time.RFC3339), EndAt: end.Format(time.RFC3339), Interval: s.IntervalMinutes, UnitPrice: court.Price, TotalPrice: itemTotal, Status: "hold", PaymentStatus: "unpaid", HoldExpiresAt: expires.Format(time.RFC3339)})
 		totalAmount += itemTotal
+	}
+	if b.ExpectedTotal != nil && *b.ExpectedTotal != totalAmount {
+		writeJSON(w, 409, map[string]string{"error": "ราคาจองเปลี่ยนแปลง กรุณาตรวจสอบราคาและเลือกใหม่"})
+		return
 	}
 	if err = tx.Commit(); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
@@ -3835,7 +3860,7 @@ func (a *app) uploadBookingSlip(w http.ResponseWriter, r *http.Request, adminID,
 		} else {
 			checked := a.checkSlipOK(r.Context(), slipSettings, slipDataURL, amount, slipLogMeta)
 			if !checked.Sent {
-				a.releaseSlipOKUsage(r.Context(), adminID, "booking")
+				a.releaseSlipOKUsage(r.Context(), adminID, "booking", usage.Month)
 			}
 			provider = "slipok"
 			providerErrorCode = checked.ErrorCode
@@ -4263,7 +4288,8 @@ func (a *app) handleProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	var m memberRecord
 	var adminID, phone string
-	err := a.db.QueryRowContext(r.Context(), `select m.id,m.admin_id,m.name,m.phone,u.email,m.member_type,m.active,m.avatar_version from members m join public_users u on u.id=m.public_user_id where m.profile_token_hash=$1 and m.public_user_id=$2 and m.deleted_at is null`, tokenDigest(token), u.ID).Scan(&m.ID, &adminID, &m.Name, &phone, &m.Email, &m.MemberType, &m.Active, &m.AvatarVersion)
+	var hasAvatar bool
+	err := a.db.QueryRowContext(r.Context(), `select m.id,m.admin_id,m.name,m.phone,u.email,m.member_type,m.active,m.avatar_version,(m.avatar_file_url<>'' or coalesce(octet_length(m.avatar_data),0)>0) from members m join public_users u on u.id=m.public_user_id where m.profile_token_hash=$1 and m.public_user_id=$2 and m.deleted_at is null`, tokenDigest(token), u.ID).Scan(&m.ID, &adminID, &m.Name, &phone, &m.Email, &m.MemberType, &m.Active, &m.AvatarVersion, &hasAvatar)
 	if err != nil {
 		writeJSON(w, 404, map[string]string{"error": "profile not found"})
 		return
@@ -4292,7 +4318,9 @@ func (a *app) handleProfile(w http.ResponseWriter, r *http.Request) {
 	paymentPage, _ := requestPage(r, "paymentPage", "pageSize", 10, 50)
 	matchPage, _ := requestPage(r, "matchPage", "pageSize", 10, 50)
 	m.Phone = displayPhone(phone)
-	m.AvatarURL = memberAvatarURL(m.ID, m.AvatarVersion)
+	if hasAvatar {
+		m.AvatarURL = memberAvatarURL(m.ID, m.AvatarVersion)
+	}
 	a.expireHolds(r.Context(), adminID)
 	bookingToken := ""
 	if features.BookingEnabled {

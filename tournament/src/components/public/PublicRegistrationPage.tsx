@@ -61,10 +61,12 @@ export const PublicRegistrationPage: React.FC = () => {
     }
     setPublicTournament(null);
     setPublicLoading(true);
-    void apiFetch<{ tournaments: PublicRegistrationTournament[] }>(`/api/public-tournament/state?token=${encodeURIComponent(linkToken)}`)
-      .then((response) => setPublicTournament(response.tournaments[0] || null))
-      .catch((error) => notify('error', error instanceof Error ? error.message : 'ไม่พบรายการแข่งขัน'))
-      .finally(() => setPublicLoading(false));
+    const controller = new AbortController();
+    void apiFetch<{ tournaments: PublicRegistrationTournament[] }>(`/api/public-tournament/state?view=form&token=${encodeURIComponent(linkToken)}`, { signal: controller.signal })
+      .then((response) => { if (!controller.signal.aborted) setPublicTournament(response.tournaments[0] || null); })
+      .catch((error) => { if (!controller.signal.aborted) notify('error', error instanceof Error ? error.message : 'ไม่พบรายการแข่งขัน'); })
+      .finally(() => { if (!controller.signal.aborted) setPublicLoading(false); });
+    return () => controller.abort();
   }, [linkToken, notify]);
 
   const tournament = useMemo<PublicRegistrationTournament | null>(

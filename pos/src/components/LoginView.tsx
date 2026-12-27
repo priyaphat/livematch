@@ -1,5 +1,6 @@
 import React, { FormEvent, useState } from 'react';
 import { ArrowRight, Eye, EyeOff, LoaderCircle, LockKeyhole, Mail, ShieldCheck, Store } from 'lucide-react';
+import { AppearanceControl } from './AppearanceControl';
 import { InstallPwaButton } from './InstallPwaButton';
 import { AuthApiError, LoginCredentials } from '../api/auth';
 
@@ -47,7 +48,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
       </div>
 
       <div className="relative mx-auto grid w-full max-w-5xl overflow-hidden rounded-[2rem] border border-white/10 bg-slate-900/90 shadow-2xl shadow-black/40 backdrop-blur-xl lg:grid-cols-[1.08fr_.92fr]">
-        <section className="relative hidden min-h-[620px] overflow-hidden bg-gradient-to-br from-red-700 via-red-600 to-amber-500 p-12 lg:flex lg:flex-col lg:justify-between">
+        <section className="pos-login-hero relative hidden min-h-[620px] overflow-hidden bg-gradient-to-br from-red-700 via-red-600 to-amber-500 p-12 lg:flex lg:flex-col lg:justify-between">
           <div className="absolute -right-20 top-20 h-64 w-64 rounded-full border-[42px] border-white/10" />
           <div className="absolute -bottom-16 -left-14 h-56 w-56 rotate-12 rounded-[3rem] bg-slate-950/15" />
 
@@ -76,7 +77,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
         <section className="flex min-h-[620px] flex-col bg-white p-6 text-slate-900 dark:bg-slate-900 dark:text-white sm:p-10 lg:p-12">
           <div className="flex items-center justify-between lg:justify-end">
             <div className="flex items-center gap-2.5 lg:hidden">
-              <span className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-red-600 to-amber-500 text-white shadow-lg shadow-red-600/20">
+              <span className="pos-accent-fill grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-red-600 to-amber-500 text-white shadow-lg shadow-red-600/20">
                 <Store className="h-5 w-5" />
               </span>
               <div>
@@ -84,7 +85,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
                 <p className="text-[10px] font-semibold text-slate-500">Admin access</p>
               </div>
             </div>
-            <InstallPwaButton />
+            <div className="relative flex items-center gap-2"><AppearanceControl/><InstallPwaButton /></div>
           </div>
 
           <div className="my-auto py-10">
@@ -146,7 +147,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
               </div>
 
               {error && (
-                <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-bold leading-5 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+                <div role="alert" className="pos-semantic rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-bold leading-5 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
                   {error}
                 </div>
               )}

@@ -474,8 +474,12 @@ async function exportExcel() {
 </script>
 
 <template>
-  <section class="grid gap-4">
-    <div data-testid="member-combobox-row" class="grid gap-3 rounded-lg border border-stone-200 bg-white p-4 dark:border-stone-700 dark:bg-stone-900 md:grid-cols-[1fr_auto]">
+  <section class="match-page match-page-players grid gap-4">
+    <header class="match-page-heading">
+      <div><p class="match-section-kicker">{{ state.session?.name || 'Session' }}</p><h1>สมาชิกใน Session</h1><p class="match-heading-detail">เพิ่มผู้เล่น ตรวจยอดค่าใช้จ่ายและชำระเงิน</p></div>
+      <div class="match-heading-count"><strong>{{ state.players.filter(player => player.active).length }}</strong> คนที่เข้าร่วม</div>
+    </header>
+    <div data-testid="member-combobox-row" class="match-member-entry grid gap-3 rounded-lg border border-stone-200 bg-white p-4 dark:border-stone-700 dark:bg-stone-900 md:grid-cols-[1fr_auto]">
       <div class="relative">
         <div class="relative">
           <input
@@ -538,8 +542,8 @@ async function exportExcel() {
       </p>
     </div>
 
-    <div class="grid gap-3 rounded-lg border border-stone-200 bg-white p-4 dark:border-stone-700 dark:bg-stone-900">
-      <div class="grid gap-2 text-sm sm:grid-cols-2">
+    <div class="match-member-share grid gap-3 rounded-lg border border-stone-200 bg-white p-4 dark:border-stone-700 dark:bg-stone-900">
+      <div class="grid gap-2 text-sm">
         <label class="flex items-center gap-2">
           <input v-model="state.settings.showPaymentOnShare" type="checkbox" :disabled="isSessionReadOnly" @change="saveSettings" />
           แสดงสถานะจ่ายเงินในลิงก์แชร์
@@ -549,7 +553,7 @@ async function exportExcel() {
           แสดงยอดรวมในลิงก์แชร์
         </label>
       </div>
-      <div class="grid gap-2 sm:grid-cols-2">
+      <div class="match-member-share-actions">
         <button class="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-stone-900 px-4 text-sm font-semibold text-white dark:bg-white dark:text-stone-900" @click="sharePlayers">
           <Copy class="h-4 w-4" />
           คัดลอกลิงก์สมาชิก
@@ -578,7 +582,7 @@ async function exportExcel() {
       <p v-if="exportError" class="text-sm font-semibold text-rose-700 dark:text-rose-300">{{ exportError }}</p>
     </div>
 
-    <div class="overflow-hidden rounded-lg border border-stone-200 bg-white dark:border-stone-700 dark:bg-stone-900">
+    <div class="match-member-list overflow-hidden rounded-lg border border-stone-200 bg-white dark:border-stone-700 dark:bg-stone-900">
       <div class="grid gap-3 border-b border-stone-200 bg-paper-100 p-3 dark:border-stone-800 dark:bg-stone-800 lg:grid-cols-[1fr_auto_auto]">
         <label class="flex h-11 items-center gap-2 rounded-md border border-stone-200 bg-white px-3 dark:border-stone-700 dark:bg-stone-900">
           <Search class="h-4 w-4 text-court-600" />
@@ -699,7 +703,7 @@ async function exportExcel() {
 
     <div
       v-if="paymentPlayer"
-      class="fixed inset-0 z-[60] grid place-items-end bg-stone-950/50 p-3 sm:place-items-center"
+      class="match-dialog-backdrop fixed inset-0 z-[60] grid place-items-end bg-stone-950/50 p-3 sm:place-items-center"
       role="dialog"
       aria-modal="true"
       aria-labelledby="player-payment-title"
@@ -836,7 +840,7 @@ async function exportExcel() {
 
     <div
       v-if="paymentConfirmOpen && paymentPlayer"
-      class="fixed inset-0 z-[70] grid place-items-center bg-stone-950/60 p-4"
+      class="match-dialog-backdrop fixed inset-0 z-[70] grid place-items-center bg-stone-950/60 p-4"
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="payment-confirm-title"
@@ -857,7 +861,7 @@ async function exportExcel() {
 
     <div
       v-if="resumePlayerTarget"
-      class="fixed inset-0 z-[75] grid place-items-center bg-stone-950/60 p-4"
+      class="match-dialog-backdrop fixed inset-0 z-[75] grid place-items-center bg-stone-950/60 p-4"
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="resume-player-title"
@@ -880,7 +884,7 @@ async function exportExcel() {
 
     <div
       v-if="editingPlayer"
-      class="fixed inset-0 z-50 grid place-items-end bg-stone-950/45 p-3 sm:place-items-center"
+      class="match-dialog-backdrop fixed inset-0 z-50 grid place-items-end bg-stone-950/45 p-3 sm:place-items-center"
       role="dialog"
       aria-modal="true"
       aria-label="แก้ไข"
@@ -939,7 +943,7 @@ async function exportExcel() {
         </p>
       </div>
     </div>
-    <div v-if="showCreateMember" class="fixed inset-0 z-[60] grid place-items-center bg-black/50 p-3" @click.self="showCreateMember=false">
+    <div v-if="showCreateMember" class="match-dialog-backdrop fixed inset-0 z-[60] grid place-items-center bg-black/50 p-3" @click.self="showCreateMember=false">
       <form class="w-full max-w-md rounded-lg bg-white p-4 dark:bg-stone-900" @submit.prevent="createAndSelectMember">
         <h2 class="text-xl font-black">เพิ่มสมาชิกใหม่</h2>
         <div class="mt-3 grid gap-3">

@@ -308,7 +308,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
         <div className="bg-slate-100/70 dark:bg-slate-950 px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
           <div>
             <span className="text-xs font-bold text-slate-500 dark:text-slate-400">ยอดที่ต้องชำระสุทธิ (Total Due)</span>
-            <div className="text-2xl sm:text-3xl font-black text-red-600 dark:text-yellow-400 tracking-tight font-mono">
+            <div className="text-2xl sm:text-3xl font-black pos-accent-text text-red-600 dark:text-yellow-400 tracking-tight font-mono">
               {formatCurrency(totalDue, settings.currencySymbol, settings.decimalPlaces)}
             </div>
           </div>
@@ -329,7 +329,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
               onClick={() => setMethod('cash')}
               className={`flex items-center justify-center gap-3 p-3.5 rounded-2xl border transition-all ${
                 method === 'cash'
-                  ? 'bg-red-600 border-red-500 text-white shadow-lg shadow-red-600/30'
+                  ? 'pos-accent-fill bg-red-600 border-red-500 text-white shadow-lg shadow-red-600/30'
                   : 'bg-white dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
@@ -348,7 +348,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
               onClick={() => setMethod('promptpay')}
               className={`flex items-center justify-center gap-3 p-3.5 rounded-2xl border transition-all ${
                 method === 'promptpay'
-                  ? 'bg-red-600 border-red-500 text-white shadow-lg shadow-red-600/30'
+                  ? 'pos-accent-fill bg-red-600 border-red-500 text-white shadow-lg shadow-red-600/30'
                   : 'bg-white dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
@@ -380,7 +380,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
                       readOnly
                       value={cashInput}
                       placeholder="0.00"
-                      className="w-full text-2xl font-black bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-2xl px-4 py-3 text-red-600 dark:text-yellow-400 focus:outline-none font-mono"
+                      className="w-full text-2xl font-black bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-2xl px-4 py-3 pos-accent-text text-red-600 dark:text-yellow-400 focus:outline-none font-mono"
                     />
                     <span className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 font-bold">
                       ฿
@@ -439,7 +439,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
                   className={`p-4 rounded-2xl border transition-all ${
                     isCashSufficient
                       ? 'bg-slate-50 dark:bg-slate-950 border-slate-300 dark:border-yellow-500/40 shadow-xs'
-                      : 'bg-red-50 dark:bg-red-950/20 border-red-200 dark:border-red-500/30'
+                      : 'pos-semantic bg-red-50 dark:bg-red-950/20 border-red-200 dark:border-red-500/30'
                   }`}
                 >
                   <div className="flex items-center justify-between">
@@ -468,7 +468,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
                   )}
                 </div>
 
-                {qrError && <p className="mt-2 text-xs font-bold text-red-600">{qrError}</p>}
+                {qrError && <p role="alert" className="mt-2 text-xs font-bold text-red-600">{qrError}</p>}
               </div>
 
               {/* Right: Numeric Numpad */}
@@ -590,7 +590,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
             className={`flex-1 flex items-center justify-center gap-2 py-3 px-6 rounded-xl font-black text-sm shadow-md transition-all ${
               !canConfirm
                 ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 cursor-not-allowed border border-slate-300 dark:border-slate-700'
-                : 'bg-gradient-to-r from-red-600 to-red-500 hover:from-red-500 hover:to-red-600 text-white shadow-red-600/30 scale-[1.01] active:scale-[0.99]'
+                : 'pos-accent-fill bg-gradient-to-r from-red-600 to-red-500 hover:from-red-500 hover:to-red-600 text-white shadow-red-600/30 scale-[1.01] active:scale-[0.99]'
             }`}
           >
             <CheckCircle2 className="w-5 h-5 text-yellow-300" />

@@ -140,8 +140,8 @@
   .booking-business-dashboard .booking-dashboard-header h2 {font-size:17px;}
   #app .workspace .booking-renew .booking-primary-button,#app .workspace .booking-renew .booking-secondary-button {min-height:38px;}
 }
-.booking-renew {--booking-ring-busy:#269d86;--booking-ring-free:#b8d7c4;--booking-ring-pending:#dbc17b;--booking-ring-closed:#a8aaa2;}
-.dark .booking-renew {--booking-ring-busy:#44bfa5;--booking-ring-free:#426657;--booking-ring-pending:#ae9051;--booking-ring-closed:#88918b;}
+.booking-renew {--booking-ring-busy:#16a34a;--booking-ring-free:#ffffff;--booking-ring-pending:#dbc17b;--booking-ring-closed:#dc2626;}
+.dark .booking-renew {--booking-ring-busy:#22c55e;--booking-ring-free:#ffffff;--booking-ring-pending:#ae9051;--booking-ring-closed:#ef4444;}
 .booking-availability-panel .workspace-legend-label i {background:var(--booking-ring-busy);}
 .booking-availability-panel .booking-legend-free {background:var(--booking-ring-free);}
 .booking-availability-panel .booking-legend-pending {background:var(--booking-ring-pending);}
@@ -157,6 +157,296 @@
 .dark #app .workspace .booking-renew .legend-dot--busy {background:#315b4b;border-color:#628c79;}
 .dark #app .workspace .booking-renew .legend-dot--closed {background:repeating-linear-gradient(135deg,#333d38 0 3px,#3c4841 3px 6px);border-color:#68746c;}
 #app .workspace .booking-renew input[type=checkbox] {accent-color:var(--ws-accent);}
-.booking-availability-panel .workspace-legend-label i.booking-legend-free {background:var(--booking-ring-free);}
+.booking-availability-panel .workspace-legend-label i.booking-legend-free {background:var(--booking-ring-free);border:1px solid #b8c4cf;}
 .booking-availability-panel .workspace-legend-label i.booking-legend-pending {background:var(--booking-ring-pending);}
 .booking-availability-panel .workspace-legend-label i.booking-legend-closed {background:var(--booking-ring-closed);}
+
+/* High contrast court states, shared with the matching legend. */
+#app .workspace .booking-renew .booking-slot.booking-state--free {background:#ffffff;color:#334155;border-color:#b8c4cf;font-weight:650;}
+#app .workspace .booking-renew .legend-dot--free {background:#ffffff;border-color:#b8c4cf;}
+#app .workspace .booking-renew .booking-slot.booking-state--busy {background:#bbf7d0;color:#14532d;border-color:#16a34a;font-weight:650;}
+#app .workspace .booking-renew .legend-dot--busy {background:#bbf7d0;border-color:#16a34a;}
+#app .workspace .booking-renew .booking-slot.booking-state--pending {background:#fff0c2;color:#713f08;border-color:#d8951a;font-weight:650;}
+#app .workspace .booking-renew .legend-dot--pending {background:#fff0c2;border-color:#d8951a;}
+#app .workspace .booking-renew .booking-slot.booking-state--hold {background:#ebddfb;color:#552182;border-color:#a47cdb;font-weight:650;}
+#app .workspace .booking-renew .legend-dot--hold {background:#ebddfb;border-color:#a47cdb;}
+#app .workspace .booking-renew .booking-slot.booking-state--closed {background:#fecaca;color:#7f1d1d;border-color:#dc2626;font-weight:650;}
+#app .workspace .booking-renew .legend-dot--closed {background:#fecaca;border-color:#dc2626;}
+#app .workspace .booking-renew .booking-slot.booking-state--selected {background:#087f68;color:#ffffff;border-color:#087f68;font-weight:650;}
+#app .workspace .booking-renew .legend-dot--selected {background:#087f68;border-color:#087f68;}
+.dark #app .workspace .booking-renew .booking-slot.booking-state--free {background:#ffffff;color:#334155;border-color:#b8c4cf;font-weight:650;}
+.dark #app .workspace .booking-renew .legend-dot--free {background:#ffffff;border-color:#b8c4cf;}
+.dark #app .workspace .booking-renew .booking-slot.booking-state--busy {background:#166534;color:#f0fdf4;border-color:#4ade80;font-weight:650;}
+.dark #app .workspace .booking-renew .legend-dot--busy {background:#166534;border-color:#4ade80;}
+.dark #app .workspace .booking-renew .booking-slot.booking-state--pending {background:#70480a;color:#fff3cf;border-color:#fbc15d;font-weight:650;}
+.dark #app .workspace .booking-renew .legend-dot--pending {background:#70480a;border-color:#fbc15d;}
+.dark #app .workspace .booking-renew .booking-slot.booking-state--hold {background:#53337e;color:#f6eaff;border-color:#bb9af2;font-weight:650;}
+.dark #app .workspace .booking-renew .legend-dot--hold {background:#53337e;border-color:#bb9af2;}
+.dark #app .workspace .booking-renew .booking-slot.booking-state--closed {background:#991b1b;color:#fff1f2;border-color:#f87171;font-weight:650;}
+.dark #app .workspace .booking-renew .legend-dot--closed {background:#991b1b;border-color:#f87171;}
+.dark #app .workspace .booking-renew .booking-slot.booking-state--selected {background:#46c9a9;color:#0d3429;border-color:#46c9a9;font-weight:650;}
+.dark #app .workspace .booking-renew .legend-dot--selected {background:#46c9a9;border-color:#46c9a9;}
+
+/* Court management: separation of venue details and the pricing workspace. */
+.court-management { display: grid; gap: 12px; min-width: 0; }
+.court-management-hero { display: grid; grid-template-columns: minmax(0,1fr) auto auto; align-items: center; gap: 16px; padding: 18px; background: var(--ws-lime); border: 1px solid var(--ws-line); border-radius: 9px; }
+.court-pattern { position: relative; overflow: hidden; isolation: isolate; }
+.court-pattern::before, .court-pattern::after { content: ''; position: absolute; z-index: -1; border: 1px solid var(--ws-deep); transform: rotate(-27deg); opacity: .14; pointer-events: none; }
+.court-pattern::before { right: 21%; top: -59%; width: 30%; height: 190%; background: repeating-linear-gradient(90deg,transparent 0 32%,var(--ws-deep) 32% calc(32% + 1px),transparent calc(32% + 1px) 66%); }
+.court-pattern::after { right: 27%; top: -28%; width: 18%; height: 140%; }
+.court-management-hero h2 { font-size: 22px; font-weight: 650; line-height: 1.3; color: var(--ws-ink); }
+.court-management-hero p { color: var(--ws-deep); font-size: 12px; margin-top: 4px; }
+.court-management-metrics { display: flex; align-items: stretch; gap: 16px; }
+.court-management-metrics > div { display: grid; align-content: center; gap: 2px; border-left: 1px solid color-mix(in srgb,var(--ws-deep) 20%,transparent); padding-left: 14px; }
+.court-management-metrics span { color: var(--ws-deep); font-size: 11px; }
+.court-management-metrics strong { font-size: 24px; line-height: 1.2; color: var(--ws-ink); font-weight: 650; white-space: nowrap; }
+.court-management-metrics strong small { font-size: 12px; font-weight: 500; }
+.court-management-metrics strong.court-mode-value { font-size: 17px; }
+.court-management .court-primary, .court-management .court-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; border: 1px solid var(--ws-line); border-radius: 6px; padding: 8px 12px; background: var(--ws-panel); color: var(--ws-text); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.court-management .court-primary { background: var(--ws-accent); color: white; border-color: var(--ws-accent); }
+.dark .court-management .court-primary { color: #102e26; }
+.court-management .court-primary:not(:disabled):hover { background: var(--ws-deep); border-color: var(--ws-deep); color: white; }
+.dark .court-management .court-primary:not(:disabled):hover { color: #102e26; }
+.court-management .court-secondary:not(:disabled):hover, .court-management .court-secondary.is-selected { background: var(--ws-lime); color: var(--ws-deep); }
+.court-management :is(button,input,select):disabled { opacity: .52; cursor: not-allowed; }
+.court-management .court-danger, .court-management .court-danger:not(:disabled):hover { color: var(--ws-danger); }
+.court-management .court-delete-button { background: var(--ws-danger); border-color: var(--ws-danger); color: white; }
+.court-management .court-delete-button:not(:disabled):hover { background: var(--ws-danger); border-color: var(--ws-danger); color: white; }
+.court-panel { min-width: 0; background: var(--ws-panel); border: 1px solid var(--ws-line); border-radius: 9px; overflow: hidden; }
+.court-pricing-panel { overflow: visible; }
+.court-panel-heading { display: flex; align-items: center; gap: 10px; padding: 14px 16px; min-width: 0; }
+.court-heading-icon { width: 38px; height: 38px; display: grid; place-items: center; flex: none; border-radius: 7px; background: var(--ws-lime); color: var(--ws-deep); }
+.court-panel-heading h3 { font-size: 17px; font-weight: 650; color: var(--ws-ink); }
+.court-panel-heading p, .court-list-footer, .court-help { font-size: 12px; color: var(--ws-muted); }
+.court-list-count, .court-mode-indicator { margin-left: auto; padding: 4px 8px; background: var(--ws-soft); border-radius: 5px; color: var(--ws-deep); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.court-mode-indicator.is-dirty { color: #713f08; background: #fff0c2; }
+.dark .court-mode-indicator.is-dirty { color: #fff3cf; background: #70480a; }
+.court-list { min-width: 0; }
+.court-list-header, .court-list-row { display: grid; grid-template-columns: minmax(0,1.6fr) minmax(105px,.8fr) minmax(115px,.8fr) minmax(118px,auto); align-items: center; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--ws-line); }
+.court-list-header { background: var(--ws-soft); color: var(--ws-muted); font-weight: 600; font-size: 11px; }
+.court-list-row { color: var(--ws-text); }
+.court-list-identity { min-width: 0; display: flex; align-items: center; gap: 9px; }
+.court-list-icon { display: grid; place-items: center; width: 32px; height: 32px; flex: none; background: var(--ws-soft); color: var(--ws-deep); border-radius: 6px; }
+.court-list-identity strong { color: var(--ws-ink); font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
+.court-list-identity small { display: block; color: var(--ws-muted); font-size: 11px; }
+.court-list-price { display: grid; gap: 2px; }
+.court-list-price strong { color: var(--ws-ink); font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.court-list-price small { display: none; color: var(--ws-muted); font-size: 10px; }
+.court-status-toggle { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; background: var(--ws-soft); color: var(--ws-muted); border: 1px solid var(--ws-line); border-radius: 5px; font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.court-status-toggle.is-active { color: var(--ws-deep); background: var(--ws-lime); }
+.court-status-toggle input { width: 15px; height: 15px; }
+.court-list-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.court-list-actions .court-secondary { min-height: 33px; font-size: 12px; padding: 5px 10px; }
+.court-list-footer { padding: 10px 16px; border-top: 1px solid var(--ws-line); }
+.court-empty { display: grid; justify-items: center; gap: 8px; padding: 26px; color: var(--ws-muted); font-size: 13px; text-align: center; }
+.court-price-mode { display: grid; grid-template-columns: minmax(0,1.4fr) minmax(180px,.6fr); align-items: center; gap: 15px; margin: 0 16px 15px; padding: 14px; background: var(--ws-soft); border: 1px solid var(--ws-line); border-radius: 7px; }
+.court-mode-toggle { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; }
+.court-mode-toggle input { width: 20px; height: 20px; flex: none; margin-top: 1px; }
+.court-mode-toggle strong { display: block; font-size: 15px; font-weight: 650; color: var(--ws-ink); }
+.court-mode-toggle small, .court-mode-description > p, .court-shared-price > small { display: block; color: var(--ws-muted); font-size: 11px; line-height: 1.5; }
+.court-mode-description > p { margin: 8px 0 0 29px; }
+.court-shared-price { display: grid; gap: 6px; }
+.court-split-summary { display: grid; gap: 3px; justify-content: end; text-align: right; }
+.court-split-summary strong { color: var(--ws-deep); font-size: 19px; font-weight: 650; }
+.court-split-summary span { font-size: 12px; color: var(--ws-muted); }
+.court-field { display: grid; gap: 6px; min-width: 0; color: var(--ws-text); font-size: 12px; font-weight: 600; }
+.court-field small { font-weight: 450; color: var(--ws-muted); font-size: 11px; }
+#app .workspace .booking-renew .court-management .court-field :is(input,select) { width: 100%; min-width: 0; height: 42px; border: 1px solid var(--ws-line); padding: 8px 10px; border-radius: 6px; background: var(--ws-panel); color: var(--ws-ink); font-size: 14px; }
+.court-price-input { position: relative; min-width: 0; }
+.court-price-input > span { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--ws-muted); pointer-events: none; }
+#app .workspace .booking-renew .court-management .court-price-input input { padding-left: 28px; font-variant-numeric: tabular-nums; }
+.court-price-workspace { display: grid; gap: 10px; padding: 0 16px 15px; min-width: 0; }
+.court-price-toolbar { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.court-price-toolbar h4 { color: var(--ws-ink); font-weight: 650; font-size: 15px; }
+.court-price-toolbar p { font-size: 11px; color: var(--ws-muted); }
+.court-toolbar-actions { display: flex; gap: 6px; }
+.court-day-tabs { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 5px; }
+.court-day-tabs button { min-width: 0; min-height: 37px; border-radius: 6px; border: 1px solid var(--ws-line); background: var(--ws-soft); color: var(--ws-text); padding: 5px 4px; font-size: 12px; font-weight: 550; }
+.court-day-tabs button.is-active { background: var(--ws-accent); color: #fff; border-color: var(--ws-accent); }
+.dark .court-day-tabs button.is-active { color: #102e26; }
+.court-bulk-panel { display: grid; gap: 12px; padding: 13px; background: var(--ws-soft); border: 1px solid var(--ws-line); border-radius: 7px; }
+.court-bulk-heading, .court-choice-heading, .court-bulk-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.court-bulk-heading strong { color: var(--ws-ink); font-weight: 650; font-size: 14px; }
+.court-text-button { color: var(--ws-deep); font-size: 12px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; padding: 5px; }
+.court-choice-heading { font-size: 12px; font-weight: 600; color: var(--ws-text); }
+.court-choice-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 5px; }
+.court-choice { display: inline-flex; align-items: center; gap: 5px; min-height: 33px; padding: 5px 8px; border: 1px solid var(--ws-line); border-radius: 5px; background: var(--ws-panel); color: var(--ws-text); font-size: 12px; cursor: pointer; }
+.court-choice:has(input:checked) { border-color: var(--ws-chart); background: var(--ws-lime); color: var(--ws-deep); }
+.court-choice input { width: 15px; height: 15px; }
+.court-bulk-fields { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 9px; }
+.court-bulk-footer { padding-top: 10px; border-top: 1px solid var(--ws-line); }
+.court-bulk-footer > span { color: var(--ws-deep); font-size: 12px; font-weight: 600; }
+.court-table-caption { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.court-table-caption > span { display: inline-flex; align-items: center; gap: 6px; color: var(--ws-ink); font-weight: 650; font-size: 13px; }
+.court-table-caption > div { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+.court-price-key { display: inline-flex; align-items: center; gap: 5px; color: var(--ws-muted); font-size: 11px; }
+.court-price-key i { width: 11px; height: 11px; border: 1px solid var(--ws-line); background: var(--ws-panel); border-radius: 3px; }
+.court-price-key.is-custom i { background: var(--ws-lime); border-color: var(--ws-chart); }
+.court-price-table-scroll { width: 100%; min-width: 0; max-width: 100%; overflow: auto; max-height: 63dvh; border: 1px solid var(--ws-line); border-radius: 7px; }
+#app .workspace .booking-renew .court-price-table { width: 100%; border-collapse: separate; border-spacing: 0; min-width: max-content; font-variant-numeric: tabular-nums; }
+#app .workspace .booking-renew .court-price-table thead th { position: sticky; top: 0; z-index: 2; background: var(--ws-soft); color: var(--ws-text); text-align: center; padding: 10px; min-width: 112px; border-bottom: 1px solid var(--ws-line); }
+.court-price-table thead th strong { display: block; color: var(--ws-ink); font-weight: 650; font-size: 12px; max-width: 140px; overflow-wrap: anywhere; margin: auto; }
+.court-price-table thead th small { display: block; color: var(--ws-muted); font-size: 10px; white-space: nowrap; }
+#app .workspace .booking-renew .court-price-table th:first-child { position: sticky; left: 0; z-index: 1; min-width: 80px; text-align: left; padding: 10px; background: var(--ws-panel); border-right: 1px solid var(--ws-line); }
+#app .workspace .booking-renew .court-price-table thead th:first-child { width: 90px; }
+#app .workspace .booking-renew .court-price-table thead th:first-child { z-index: 3; background: var(--ws-soft); }
+.court-price-table td { padding: 5px 6px; min-width: 112px; border-top: 1px solid var(--ws-line); }
+.court-price-table tbody th { border-top: 1px solid var(--ws-line); font-variant-numeric: tabular-nums; }
+.court-price-cell { display: grid; grid-template-columns: auto minmax(0,1fr) 20px; align-items: center; gap: 3px; padding: 3px 4px 3px 7px; min-width: 100px; border: 1px solid var(--ws-line); border-radius: 5px; background: var(--ws-panel); color: var(--ws-muted); }
+.court-price-cell.is-custom { background: var(--ws-lime); border-color: var(--ws-chart); color: var(--ws-deep); }
+#app .workspace .booking-renew .court-price-cell input { background: transparent; border: 0; border-radius: 3px; padding: 3px; box-shadow: none; width: 100%; min-width: 0; text-align: right; color: var(--ws-ink); font-size: 13px; height: 30px; font-weight: 600; appearance: textfield; }
+.court-price-cell input::-webkit-inner-spin-button,.court-price-cell input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.court-price-cell input::placeholder { color: var(--ws-muted); font-weight: 450; opacity: 1; }
+.court-price-cell button { border-radius: 4px; width: 20px; height: 23px; color: var(--ws-deep); }
+.court-price-cell button:hover { background: var(--ws-panel); }
+.court-price-cell:focus-within { outline: 2px solid var(--ws-accent); outline-offset: 1px; }
+.court-help { margin: 0; }
+.court-save-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--ws-line); background: var(--ws-panel); }
+.court-save-bar.is-dirty { position: sticky; bottom: 0; z-index: 6; border-radius: 0 0 9px 9px; box-shadow: 0 -4px 14px #142a2412; }
+.court-save-bar > span { color: var(--ws-muted); font-size: 12px; }
+.court-save-bar > div { display: flex; gap: 7px; }
+.court-notice, .court-error { margin: 0 16px 12px; padding: 9px 11px; border-radius: 6px; font-size: 12px; }
+.court-notice { display: flex; gap: 6px; align-items: center; background: var(--ws-lime); color: var(--ws-deep); }
+.court-error { color: var(--ws-danger); background: color-mix(in srgb,var(--ws-danger) 10%,var(--ws-panel)); }
+.court-modal-backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 16px; background: #142a2480; }
+.court-modal { width: min(100%, 425px); max-height: 90dvh; overflow: auto; background: var(--ws-panel); border: 1px solid var(--ws-line); border-radius: 10px; color: var(--ws-text); }
+.court-modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px; border-bottom: 1px solid var(--ws-line); }
+.court-modal-header h3 { color: var(--ws-ink); font-size: 19px; font-weight: 650; }
+.court-modal-header p { color: var(--ws-muted); font-size: 12px; margin-top: 3px; }
+.court-icon-control { width: 34px; height: 34px; display: grid; place-items: center; flex: none; border-radius: 6px; background: var(--ws-soft); color: var(--ws-deep); }
+.court-modal-fields { display: grid; gap: 15px; padding: 18px; }
+.court-modal-fields > .court-choice { justify-self: start; }
+.court-modal-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 18px; border-top: 1px solid var(--ws-line); }
+@media(max-width:1000px) {
+  .court-management-hero { grid-template-columns: minmax(0,1fr) auto; }
+  .court-management-hero > div:first-child { grid-column: 1/-1; }
+  .court-management-metrics { gap: 10px; }
+}
+@media(max-width:680px) {
+  #app .workspace .booking-renew .booking-settings-nav { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 5px; overflow: visible; }
+  #app .workspace .booking-renew .booking-settings-nav button { min-width: 0; height: auto; min-height: 38px; padding: 6px 5px; font-size: 11px; white-space: normal; line-height: 1.35; }
+  .court-management { gap: 9px; }
+  .court-management-hero { padding: 13px; gap: 12px; }
+  .court-management-hero h2 { font-size: 19px; }
+  .court-management-metrics { gap: 8px; flex-wrap: wrap; }
+  .court-management-metrics > div { padding-left: 8px; }
+  .court-management-metrics strong { font-size: 19px; }
+  .court-management-metrics strong.court-mode-value { font-size: 14px; }
+  .court-management-hero .court-add-button { padding: 7px 9px; font-size: 12px; }
+  .court-panel-heading { padding: 12px; gap: 8px; }
+  .court-panel-heading h3 { font-size: 16px; }
+  .court-panel-heading p { font-size: 11px; }
+  .court-list-header { display: none; }
+  .court-list-row { grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 9px; padding: 12px; }
+  .court-list-identity { grid-column: 1; }
+  .court-list-price { text-align: right; justify-items: end; }
+  .court-list-price small { display: block; }
+  .court-list-actions { justify-content: flex-end; }
+  .court-list-footer { padding: 10px 12px; }
+  .court-price-mode { grid-template-columns: minmax(0,1fr); padding: 11px; gap: 10px; margin: 0 10px 12px; }
+  .court-split-summary { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding-top: 8px; border-top: 1px solid var(--ws-line); text-align: left; }
+  .court-price-workspace { padding: 0 10px 13px; gap: 9px; }
+  .court-price-toolbar { flex-direction: column; align-items: stretch; }
+  .court-toolbar-actions { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
+  .court-toolbar-actions .court-secondary { font-size: 11px; padding: 8px 5px; }
+  .court-day-tabs { grid-template-columns: repeat(4,minmax(0,1fr)); }
+  .court-day-tabs button { min-height: 38px; }
+  .court-bulk-panel { padding: 10px; }
+  .court-bulk-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .court-bulk-fields .court-field:last-child { grid-column: 1/-1; }
+  .court-price-table-scroll { max-height: 58dvh; }
+  .court-save-bar { padding: 11px; align-items: stretch; }
+  .court-save-bar > span { width: 100%; }
+  .court-save-bar > div { flex: 1; }
+  .court-save-bar > div .court-secondary { flex: 1; }
+  .court-save-bar > div .court-primary { flex: 2; }
+  .court-modal-backdrop { padding: 10px; }
+  #app .workspace .booking-renew .court-management .court-field :is(input,select) { font-size: 16px; }
+}
+
+/* Booking settings use the same panels, field controls and patterned header as court management. */
+.booking-settings-renew { min-width: 0; }
+.settings-hero { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 13px; padding: 18px; background: var(--ws-lime); border: 1px solid var(--ws-line); border-radius: 9px; }
+.settings-hero-icon { width: 43px; height: 43px; flex: none; display: grid; place-items: center; border-radius: 7px; background: color-mix(in srgb,var(--ws-panel) 82%,transparent); color: var(--ws-deep); }
+.settings-hero h2 { font-size: 22px; font-weight: 650; line-height: 1.3; color: var(--ws-ink); }
+.settings-hero p { margin-top: 4px; font-size: 12px; color: var(--ws-deep); }
+.settings-panels { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; align-items: start; min-width: 0; }
+.settings-panel-wide { grid-column: 1/-1; }
+.settings-card-body { min-width: 0; padding: 0 16px 16px; display: grid; gap: 13px; }
+.settings-card-body > *, .settings-fields > * { min-width: 0; }
+.settings-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; min-width: 0; }
+.settings-hours-fields { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.settings-inset { padding: 13px; background: var(--ws-soft); border: 1px solid var(--ws-line); border-radius: 7px; }
+.settings-toggle { display: flex; align-items: flex-start; gap: 9px; min-width: 0; min-height: 66px; padding: 11px; background: var(--ws-panel); border: 1px solid var(--ws-line); border-radius: 7px; color: var(--ws-text); cursor: pointer; }
+.settings-toggle:hover { border-color: var(--ws-chart); }
+.settings-toggle:has(input:checked) { background: var(--ws-soft); border-color: var(--ws-chart); }
+.settings-toggle input { width: 18px; height: 18px; flex: 0 0 18px; margin-top: 2px; cursor: pointer; }
+.settings-toggle > span:nth-child(2) { flex: 1; min-width: 0; }
+.settings-toggle strong { color: var(--ws-ink); display: block; font-size: 13px; font-weight: 650; line-height: 1.45; overflow-wrap: anywhere; }
+.settings-toggle small { display: block; color: var(--ws-muted); font-size: 11px; font-weight: 450; margin-top: 3px; line-height: 1.45; overflow-wrap: anywhere; }
+.settings-toggle-feature { background: var(--ws-soft); }
+.settings-state { flex: none; padding: 4px 7px; border-radius: 4px; color: var(--ws-deep); background: var(--ws-lime); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.settings-toggle-warning:has(input:checked) { background: color-mix(in srgb,#e3b64f 10%,var(--ws-panel)); border-color: #c89c41; }
+.settings-state.is-warning { color: #713f08; background: #fff0c2; }
+.dark .settings-state.is-warning { color: #fff3cf; background: #70480a; }
+.settings-help-note { padding: 11px 12px; background: var(--ws-soft); border: 1px solid var(--ws-line); border-radius: 6px; color: var(--ws-deep); font-size: 12px; line-height: 1.55; }
+.settings-help-note strong { font-weight: 650; }
+.settings-help-note p { margin-top: 3px; color: var(--ws-muted); }
+.settings-small { color: var(--ws-muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.settings-preview { display: grid; justify-items: center; align-content: center; gap: 10px; min-width: 0; padding: 15px; min-height: 174px; background: var(--ws-soft); border: 1px solid var(--ws-line); border-radius: 7px; color: var(--ws-deep); }
+.settings-preview > span { color: var(--ws-muted); font-size: 12px; text-align: center; }
+.settings-preview-empty { border-style: dashed; }
+.settings-qr-preview img { display: block; width: min(100%, 220px); aspect-ratio: 1; object-fit: contain; background: white; border: 1px solid var(--ws-line); border-radius: 7px; padding: 8px; }
+.settings-logo-preview { min-height: 144px; }
+.settings-logo-preview img { width: 96px; height: 96px; object-fit: contain; background: var(--ws-panel); border-radius: 7px; padding: 8px; }
+.settings-popup-preview img { max-height: 240px; max-width: 100%; object-fit: contain; border-radius: 5px; }
+.settings-upload-actions { display: flex; align-items: stretch; gap: 8px; flex-wrap: wrap; }
+.settings-upload-actions > * { flex: 1; }
+.settings-upload-button { cursor: pointer; }
+.settings-upload-button.is-busy { opacity: .55; cursor: wait; pointer-events: none; }
+.settings-action-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.settings-action-row > p { min-width: 0; flex: 1; }
+.settings-json { min-width: 0; max-height: 270px; margin: 0; padding: 12px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--ws-bg); color: var(--ws-ink); border: 1px solid var(--ws-line); border-radius: 6px; font-size: 12px; line-height: 1.5; }
+.settings-quota-summary { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 10px; padding: 14px; background: var(--ws-lime); border-radius: 7px; color: var(--ws-deep); }
+.settings-quota-summary > div:not(.settings-quota-meter) { display: grid; gap: 4px; min-width: 0; align-content: center; }
+.settings-quota-summary > div:nth-child(2) { border-left: 1px solid color-mix(in srgb,var(--ws-deep) 18%,transparent); padding-left: 11px; }
+.settings-quota-summary span { font-size: 12px; font-weight: 550; }
+.settings-quota-summary strong { color: var(--ws-ink); font-size: 30px; line-height: 1.2; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.settings-quota-summary strong small { font-size: 12px; font-weight: 500; }
+.settings-quota-summary strong.settings-unlimited { font-size: 17px; }
+.settings-quota-meter { grid-column: 1/-1; height: 6px; border-radius: 3px; background: color-mix(in srgb,var(--ws-panel) 62%,transparent); overflow: hidden; }
+.settings-quota-meter span { background: var(--ws-accent); display: block; height: 100%; }
+.settings-inline-error,.settings-success { margin: 0; padding: 10px 12px; display: flex; align-items: flex-start; gap: 7px; border-radius: 6px; color: var(--ws-danger); background: color-mix(in srgb,var(--ws-danger) 10%,var(--ws-panel)); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.settings-success { background: var(--ws-lime); color: var(--ws-deep); }
+.settings-save-panel { display: grid; gap: 10px; min-width: 0; padding: 12px 16px; border: 1px solid var(--ws-line); border-radius: 8px; background: var(--ws-panel); }
+.settings-save-panel.is-dirty { position: sticky; bottom: 0; z-index: 6; box-shadow: 0 -4px 14px #142a2412; }
+.settings-save-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.settings-save-footer strong { font-weight: 650; color: var(--ws-ink); font-size: 13px; }
+.settings-save-footer p { color: var(--ws-muted); font-size: 11px; }
+.settings-save-actions { display: flex; align-items: stretch; gap: 7px; }
+@media(max-width:1000px) {
+  .settings-hours-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .settings-hours-fields > :last-child { grid-column: 1/-1; }
+}
+@media(max-width:760px) {
+  .settings-panels { grid-template-columns: minmax(0,1fr); gap: 9px; }
+  .settings-panel-wide { grid-column: auto; }
+  .settings-hero { gap: 9px; padding: 13px; }
+  .settings-hero h2 { font-size: 18px; }
+  .settings-hero p { font-size: 11px; }
+  .settings-hero-icon { width: 35px; height: 35px; }
+  .settings-hero .court-mode-indicator { grid-column: 2; justify-self: start; margin-left: 0; }
+  .settings-card-body { padding: 0 12px 13px; gap: 10px; }
+  .settings-fields { grid-template-columns: minmax(0,1fr); gap: 10px; }
+  .settings-hours-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .settings-toggle { padding: 10px; gap: 8px; }
+  .settings-toggle strong { font-size: 13px; }
+  .settings-action-row { align-items: stretch; flex-direction: column; }
+  .settings-save-panel { padding: 11px; }
+  .settings-save-footer { flex-direction: column; align-items: stretch; gap: 8px; }
+  .settings-save-actions .court-secondary { flex: 1; }
+  .settings-save-actions .court-primary { flex: 2; }
+  .settings-upload-actions .court-secondary { white-space: normal; }
+  .settings-preview { min-height: 140px; }
+  .settings-qr-preview img { width: min(100%,200px); }
+}

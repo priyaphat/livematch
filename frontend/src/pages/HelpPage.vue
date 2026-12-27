@@ -186,8 +186,8 @@ const subtitle = computed(() => props.isLiveShare
 </script>
 
 <template>
-  <section class="mx-auto grid max-w-5xl gap-4">
-    <header class="rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900 sm:p-5">
+  <section class="match-page match-page-help mx-auto grid max-w-5xl gap-4">
+    <header class="match-page-heading">
       <div class="flex items-start gap-3">
         <span class="grid h-11 w-11 shrink-0 place-items-center rounded-md bg-court-500/10 text-court-700 dark:text-court-300">
           <BookOpen class="h-5 w-5" />

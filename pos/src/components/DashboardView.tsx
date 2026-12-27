@@ -72,7 +72,7 @@ export const DashboardView: React.FC = () => {
                 type="button"
                 onClick={() => setRange(item)}
                 disabled={isLoading && item === range}
-                className={`min-w-10 rounded-lg px-2.5 py-1.5 text-xs font-black transition-colors ${range === item ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'}`}
+                className={`min-w-10 rounded-lg px-2.5 py-1.5 text-xs font-black transition-colors ${range === item ? 'pos-accent-fill bg-emerald-600 text-white shadow-sm' : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'}`}
               >
                 {item}
               </button>
@@ -215,7 +215,7 @@ export const DashboardView: React.FC = () => {
                       style={{ height: `${heightPercent}%` }}
                       className={`w-full rounded-t-lg transition-all duration-500 group-hover:brightness-110 ${
                         item.amount === maxTimeline && item.amount > 0
-                          ? 'bg-gradient-to-t from-emerald-600 to-emerald-400 shadow-lg shadow-emerald-500/20'
+                          ? 'pos-accent-fill bg-gradient-to-t from-emerald-600 to-emerald-400 shadow-lg shadow-emerald-500/20'
                           : 'bg-gradient-to-t from-slate-400 dark:from-slate-700 to-teal-500/80'
                       }`}
                     />

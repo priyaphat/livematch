@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { PlayerRecord } from '../types/tournament';
 import type { AssessmentLimits, AssessmentPlayer } from '../utils/assessmentResults';
 import { apiFetch } from './api';
@@ -58,22 +58,55 @@ export function useRegistrationPage<T>(query: string | null, refreshKey: unknown
     query: '', page: null, error: '',
   });
   const [attempt, setAttempt] = useState(0);
+  const previousQuery = useRef<string | null>(null);
+  const scopeRef = useRef<{ query: string; refresh: () => void } | null>(null);
+  const previousRefresh = useRef({ query, refreshKey, revision, attempt });
   useEffect(() => {
-    if (!query) return;
+    if (!query) { scopeRef.current = null; return; }
     const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      registrationPage<T>(new URLSearchParams(query), controller.signal).then((page) => {
+    const previous = previousQuery.current;
+    previousQuery.current = query;
+    const searchChanged = previous !== null &&
+      new URLSearchParams(previous).get('search') !== new URLSearchParams(query).get('search');
+    let timer: number | undefined;
+    let inFlight = false;
+    let dirty = false;
+    const load = () => {
+      timer = undefined;
+      if (controller.signal.aborted) return;
+      inFlight = true;
+      dirty = false;
+      void registrationPage<T>(new URLSearchParams(query), controller.signal).then(page => {
         if (!controller.signal.aborted) setResult({ query, page, error: '' });
       }).catch((error: unknown) => {
-        if (!controller.signal.aborted) {
-          setResult({ query, page: null, error: error instanceof Error ? error.message : 'โหลดข้อมูลไม่สำเร็จ' });
-        }
+        if (!controller.signal.aborted) setResult({ query, page: null, error: error instanceof Error ? error.message : 'โหลดข้อมูลไม่สำเร็จ' });
+      }).finally(() => {
+        inFlight = false;
+        if (dirty && !controller.signal.aborted) scheduleRefresh();
       });
-    }, 150);
+    };
+    const scheduleRefresh = () => {
+      if (controller.signal.aborted) return;
+      // Do not abort or postpone an active request on every SSE event.
+      // One trailing refresh incorporates all mutations that occurred in flight.
+      if (inFlight) { dirty = true; return; }
+      if (timer === undefined) timer = window.setTimeout(load, 100);
+    };
+    scopeRef.current = { query, refresh: scheduleRefresh };
+    timer = window.setTimeout(load, searchChanged ? 150 : 0);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
+      scopeRef.current = null;
     };
+  }, [query, attempt]);
+  useEffect(() => {
+    const previous = previousRefresh.current;
+    previousRefresh.current = { query, refreshKey, revision, attempt };
+    if (previous.query === query && previous.attempt === attempt &&
+      (previous.refreshKey !== refreshKey || previous.revision !== revision)) {
+      scopeRef.current?.refresh();
+    }
   }, [query, refreshKey, revision, attempt]);
   const current = result.query === query ? result : null;
   return {

@@ -179,7 +179,7 @@ func (a *app) currentPOSPrincipal(ctx context.Context, r *http.Request) (posPrin
 			ps.id,ps.staff_number,ps.name,ps.email,ps.role
 		from pos_staff_sessions s
 		join pos_staff ps on ps.id=s.staff_id and ps.active
-		join admin_users u on u.id=ps.admin_id
+		join admin_users u on u.id=ps.admin_id and u.disabled_at is null
 		join admin_features af on af.admin_id=u.id and af.pos_enabled
 		where (s.token_hash=$1 or (s.previous_token_hash=$1 and s.previous_valid_until>now()))
 			and s.revoked_at is null and s.idle_expires_at>now() and s.absolute_expires_at>now()
@@ -217,7 +217,7 @@ func (a *app) adminByPOSIdentifier(ctx context.Context, identifier string) (admi
 	err := a.db.QueryRowContext(ctx, `
 		select id,email,name,pos_admin_number,password_hash,verified_at is not null,coins,
 			to_char(created_at at time zone 'Asia/Bangkok','YYYY-MM-DD HH24:MI')
-		from admin_users where pos_admin_number::text=$1
+		from admin_users where pos_admin_number::text=$1 and disabled_at is null
 	`, identifier).Scan(&user.ID, &user.Email, &user.Name, &user.POSAdminNumber, &passwordHash, &user.Verified, &user.Coins, &user.CreatedAt)
 	return user, passwordHash, err
 }
@@ -340,7 +340,7 @@ func (a *app) currentPOSPrincipalForStaff(ctx context.Context, staffID string) (
 	err := a.db.QueryRowContext(ctx, `
 		select u.id,u.email,u.name,u.pos_admin_number,u.verified_at is not null,u.coins,
 			to_char(u.created_at at time zone 'Asia/Bangkok','YYYY-MM-DD HH24:MI'),ps.staff_number,ps.name,ps.email,ps.role
-		from pos_staff ps join admin_users u on u.id=ps.admin_id join admin_features af on af.admin_id=u.id and af.pos_enabled
+		from pos_staff ps join admin_users u on u.id=ps.admin_id and u.disabled_at is null join admin_features af on af.admin_id=u.id and af.pos_enabled
 		where ps.id=$1 and ps.active
 	`, staffID).Scan(&user.ID, &user.Email, &user.Name, &user.POSAdminNumber, &user.Verified, &user.Coins, &user.CreatedAt, &number, &name, &email, &role)
 	if err != nil {

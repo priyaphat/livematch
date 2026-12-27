@@ -10,6 +10,7 @@ const props = defineProps([
   'selectBackofficeTab',
   'selectBackofficeOverviewTab',
   'loadBackofficeAdmins',
+  'mutateAdminAccount',
   'loadBackofficeAdminOptions',
   'loadBackofficeCoinOrders',
   'loadBackofficeCoinLedger',
@@ -46,6 +47,23 @@ const props = defineProps([
   'coinOrderStatusClass'
 ])
 
+const accountModal = ref(null)
+const accountBusy = ref(false)
+const accountError = ref('')
+function openAccount(user = null, deleting = false) {
+  accountError.value = ''
+  accountModal.value = { id: user?.id || '', name: user?.name || '', email: user?.email || '', phone: user?.phone || '', password: '', deleting, confirmation: '' }
+}
+async function submitAccount() {
+  accountBusy.value = true
+  accountError.value = ''
+  try {
+    await props.mutateAdminAccount(accountModal.value)
+    accountModal.value = null
+    await props.loadBackofficeAdmins(1)
+  } catch (err) { accountError.value = err.message || 'บันทึกไม่สำเร็จ' }
+  finally { accountBusy.value = false }
+}
 const summary = computed(() => props.forms.backofficeSummary || {})
 const users = computed(() => summary.value.users || [])
 const ledger = computed(() => summary.value.coinLedger || [])
@@ -830,7 +848,7 @@ function closeSlipPreview() {
               <Users class="h-5 w-5 text-court-600" />
               <h2 class="text-lg font-black">สมาชิก admin</h2>
             </div>
-            <span class="rounded-md bg-paper-100 px-3 py-1 text-xs font-black text-stone-600 dark:bg-stone-800 dark:text-stone-300">{{ forms.backofficeAdminsPagination?.total ?? users.length }} คน</span>
+            <div class="flex items-center gap-2"><span class="rounded-md bg-paper-100 px-3 py-1 text-xs font-black text-stone-600 dark:bg-stone-800 dark:text-stone-300">{{ forms.backofficeAdminsPagination?.total ?? users.length }} คน</span><button class="h-10 rounded-md bg-court-600 px-3 text-white font-bold" @click="openAccount()">เพิ่มแอดมิน</button></div>
           </div>
           <form class="mt-3 flex gap-2" @submit.prevent="loadBackofficeAdmins(1)">
             <input v-model="forms.backofficeAdminsSearch" class="h-10 min-w-0 flex-1 rounded-md border border-stone-200 bg-paper-50 px-3 text-sm font-bold dark:border-stone-700 dark:bg-stone-800" placeholder="ค้นหาชื่อ อีเมล หรือ Admin No." />
@@ -840,7 +858,7 @@ function closeSlipPreview() {
             <div v-for="user in users" :key="user.id" class="grid gap-2 p-3 sm:grid-cols-[1fr_auto] sm:items-center">
               <div class="min-w-0">
                 <p class="truncate font-black">{{ user.email }}</p>
-                <p class="mt-1 truncate text-xs font-semibold text-stone-500">{{ user.name }} · {{ user.sessions }} session · {{ user.verified ? 'verified' : 'not verified' }}</p>
+                <p class="mt-1 truncate text-xs font-semibold text-stone-500">{{ user.name }} · {{ user.sessions }} session · {{ user.disabled ? 'ปิดใช้งาน' : user.verified ? 'ใช้งานได้' : 'รอเปิดบัญชี' }}</p>
                 <div class="mt-2 flex flex-wrap gap-1.5">
                   <span v-if="Number(user.discountPercent || 0) > 0" class="rounded bg-coral-100 px-2 py-1 text-[11px] font-black text-coral-500">ลด {{ user.discountPercent }}%</span>
                   <span v-if="user.subscription" class="rounded px-2 py-1 text-[11px] font-black" :class="subscriptionStatusClass(user.subscription.status)">
@@ -852,7 +870,7 @@ function closeSlipPreview() {
                 </div>
               </div>
               <div class="flex items-center justify-end gap-2">
-                <p class="text-right text-lg font-black tabular-nums">{{ user.coins }} coin</p>
+                <p class="text-right text-lg font-black tabular-nums">{{ user.coins }} coin</p><button class="rounded-md border p-2 text-sm font-bold" @click="openAccount(user)">แก้ไข / รหัสผ่าน</button><button v-if="!user.disabled" class="rounded-md border border-red-300 p-2 text-red-600" @click="openAccount(user,true)">ลบ</button>
                 <button class="inline-flex h-10 items-center gap-2 rounded-md border border-stone-200 px-3 text-sm font-black dark:border-stone-700" @click="openBackofficeAdminDetail(user.id)">
                   <Eye class="h-4 w-4" />
                   Admin DB Preview / ตั้งค่าสิทธิ์
@@ -1134,7 +1152,7 @@ function closeSlipPreview() {
             <div class="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h3 class="font-black text-sky-950 dark:text-sky-100">การใช้งาน Auto Slip ของระบบจอง</h3>
-                <p class="mt-1 text-xs font-semibold text-sky-800/70 dark:text-sky-200/70">ข้อมูลโควตาจริงแสดงเฉพาะ Backoffice และยอดย้อนหลังอ้างอิงเวลา Asia/Bangkok</p>
+                <p class="mt-1 text-xs font-semibold text-sky-800/70 dark:text-sky-200/70">ยอดใช้จองสนามของบัญชีนี้ตามเดือนเวลาไทย · โควตาผู้ให้บริการแสดงแยกต่างหาก</p>
               </div>
               <div class="flex flex-wrap items-end gap-2">
                 <label class="grid gap-1 text-xs font-black text-stone-500 dark:text-stone-300">
@@ -1150,7 +1168,7 @@ function closeSlipPreview() {
             <div v-if="forms.backofficeAdminSlipOKLoading && !forms.backofficeAdminSlipOKUsage" class="mt-3 rounded-md bg-white p-4 text-sm font-bold text-stone-500 dark:bg-stone-900">กำลังโหลดข้อมูล Auto Slip…</div>
             <div v-else class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <article class="rounded-md bg-white p-3 dark:bg-stone-900">
-                <p class="text-xs font-bold text-stone-500">ใช้ใน {{ formatSlipOKMonth(adminSlipOKUsage.month || forms.backofficeAdminSlipOKMonth) }}</p>
+                <p class="text-xs font-bold text-stone-500">ใช้ใน {{ formatSlipOKMonth(adminSlipOKUsage.month || forms.backofficeAdminSlipOKMonth) }} · จองสนาม</p>
                 <p class="mt-2 text-2xl font-black tabular-nums">{{ Number(adminSlipOKUsage.used || 0).toLocaleString('th-TH') }} <small class="text-xs text-stone-500">ครั้ง</small></p>
                 <p class="mt-1 text-xs font-semibold text-stone-500"><template v-if="adminSlipOKUsage.limitEnabled">เทียบเพดานปัจจุบัน: คงเหลือ {{ Number(adminSlipOKUsage.remaining || 0).toLocaleString('th-TH') }} / {{ Number(adminSlipOKUsage.limit || 0).toLocaleString('th-TH') }}</template><template v-else>ไม่จำกัดภายใน LiveMatch</template></p>
               </article>
@@ -1162,7 +1180,7 @@ function closeSlipPreview() {
               <article class="rounded-md bg-white p-3 dark:bg-stone-900">
                 <p class="text-xs font-bold text-stone-500">โควตา SlipOK จริง · คงเหลือ</p>
                 <p class="mt-2 text-2xl font-black tabular-nums" :class="adminSlipOKProvider.available && Number(adminSlipOKProvider.remaining || 0) <= 0 ? 'text-red-600' : 'text-sky-700 dark:text-sky-300'">{{ adminSlipOKProvider.available ? Number(adminSlipOKProvider.remaining || 0).toLocaleString('th-TH') : '-' }} <small class="text-xs text-stone-500">ครั้ง</small></p>
-                <p class="mt-1 text-xs font-semibold text-stone-500">ใช้แล้ว {{ adminSlipOKProvider.available ? Number(adminSlipOKProvider.used || 0).toLocaleString('th-TH') : '-' }} / {{ adminSlipOKProvider.available ? Number(adminSlipOKProvider.limit || 0).toLocaleString('th-TH') : '-' }}</p>
+                <p class="mt-1 text-xs font-semibold text-stone-500">จำนวนคงเหลือจากผู้ให้บริการ · แยกจากยอดใช้รายเดือน</p>
               </article>
               <article class="rounded-md bg-white p-3 dark:bg-stone-900">
                 <p class="text-xs font-bold text-stone-500">สถานะการเชื่อมต่อ</p>
@@ -1470,5 +1488,11 @@ function closeSlipPreview() {
         </div>
       </div>
     </div>
+    <Teleport to="body"><div v-if="accountModal" class="fixed inset-0 z-[100] grid place-items-center bg-black/60 p-3"><form role="dialog" aria-modal="true" class="max-h-[90dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-xl bg-white p-5 text-stone-900 dark:bg-stone-900 dark:text-white" @submit.prevent="submitAccount">
+      <h2 class="text-xl font-bold">{{ accountModal.deleting ? 'ปิดใช้งานบัญชีแอดมิน' : accountModal.id ? 'แก้ไขบัญชีแอดมิน' : 'เพิ่มบัญชีแอดมิน' }}</h2>
+      <template v-if="accountModal.deleting"><p>ปิดการเข้าสู่ระบบของ {{ accountModal.email }} และเก็บประวัติทั้งหมด</p><label class="grid gap-1">พิมพ์ delete เพื่อยืนยัน<input v-model="accountModal.confirmation" class="rounded-md border p-2 dark:bg-stone-800" required /></label></template>
+      <template v-else><label class="grid gap-1">ชื่อ<input v-model="accountModal.name" class="rounded-md border p-2 dark:bg-stone-800" required /></label><label class="grid gap-1">อีเมล<input v-model="accountModal.email" type="email" class="rounded-md border p-2 dark:bg-stone-800" required /></label><label class="grid gap-1">เบอร์โทร<input v-model="accountModal.phone" type="tel" class="rounded-md border p-2 dark:bg-stone-800" /></label><label class="grid gap-1">รหัสผ่าน<input v-model="accountModal.password" type="password" minlength="8" :required="!accountModal.id" class="rounded-md border p-2 dark:bg-stone-800" placeholder="เว้นว่างเพื่อใช้รหัสเดิม" /></label></template>
+      <p v-if="accountError" role="alert" class="text-red-600">{{ accountError }}</p><div class="flex justify-end gap-2"><button type="button" class="rounded-md border px-4 py-2" :disabled="accountBusy" @click="accountModal=null">ยกเลิก</button><button class="rounded-md bg-court-600 px-4 py-2 text-white disabled:opacity-50" :disabled="accountBusy || (accountModal.deleting && accountModal.confirmation !== 'delete')">{{ accountBusy ? 'กำลังบันทึก' : accountModal.deleting ? 'ยืนยันปิดบัญชี' : 'บันทึก' }}</button></div>
+    </form></div></Teleport>
   </section>
 </template>

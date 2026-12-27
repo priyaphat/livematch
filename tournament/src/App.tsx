@@ -1,5 +1,4 @@
-import { AssessmentView } from './components/level2/AssessmentView';
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import {
   ChevronLeft,
   Coins,
@@ -21,18 +20,20 @@ import {
   Trophy,
   X,
 } from 'lucide-react';
-import loginCourtImage from './assets/images/tournament-login-court.png';
+import loginCourtImage from './assets/images/tournament-login-court.jpg';
 import { ConfirmModal, QRCodeMatrix, ToastStack } from './components/common/UIPrimitives';
-import { DirectorPortal } from './components/director/DirectorPortal';
-import { TournamentCoinShopModal } from './components/level1/TournamentCoinShopModal';
-import { TournamentListView } from './components/level1/TournamentListView';
-import { TournamentShell } from './components/level2/TournamentShell';
-import { PublicLiveScoreView } from './components/public/PublicLiveScoreView';
-import { PublicPlayerStatusPage } from './components/public/PublicPlayerStatusPage';
-import { PublicRegistrationPage } from './components/public/PublicRegistrationPage';
-import { PublicDirectorApplicationPage } from './components/public/PublicDirectorApplicationPage';
 import { AppProvider, useApp } from './context/AppContext';
 import { apiFetch } from './services/api';
+
+const AssessmentView = lazy(() => import('./components/level2/AssessmentView').then(module => ({ default: module.AssessmentView })));
+const DirectorPortal = lazy(() => import('./components/director/DirectorPortal').then(module => ({ default: module.DirectorPortal })));
+const TournamentCoinShopModal = lazy(() => import('./components/level1/TournamentCoinShopModal').then(module => ({ default: module.TournamentCoinShopModal })));
+const TournamentListView = lazy(() => import('./components/level1/TournamentListView').then(module => ({ default: module.TournamentListView })));
+const TournamentShell = lazy(() => import('./components/level2/TournamentShell').then(module => ({ default: module.TournamentShell })));
+const PublicLiveScoreView = lazy(() => import('./components/public/PublicLiveScoreView').then(module => ({ default: module.PublicLiveScoreView })));
+const PublicPlayerStatusPage = lazy(() => import('./components/public/PublicPlayerStatusPage').then(module => ({ default: module.PublicPlayerStatusPage })));
+const PublicRegistrationPage = lazy(() => import('./components/public/PublicRegistrationPage').then(module => ({ default: module.PublicRegistrationPage })));
+const PublicDirectorApplicationPage = lazy(() => import('./components/public/PublicDirectorApplicationPage').then(module => ({ default: module.PublicDirectorApplicationPage })));
 
 const TournamentLogin: React.FC<{
   onSuccess: () => Promise<void>;
@@ -612,7 +613,9 @@ const MainWorkspace: React.FC = () => {
 export default function App() {
   return (
     <AppProvider>
-      <MainWorkspace />
+      <Suspense fallback={<div className="p-6 text-sm" role="status">กำลังโหลด...</div>}>
+        <MainWorkspace />
+      </Suspense>
     </AppProvider>
   );
 }

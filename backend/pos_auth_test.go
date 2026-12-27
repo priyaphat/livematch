@@ -562,6 +562,27 @@ func TestPOSSaleIntegration(t *testing.T) {
 	if len(receivablePayload.Items) != 1 || receivablePayload.Items[0].BillingAccountID != matchAccountID || receivablePayload.Items[0].MatchTotalSatang != 12000 || receivablePayload.Items[0].POSTotalSatang != 0 {
 		t.Fatalf("match-only receivables=%#v", receivablePayload.Items)
 	}
+	// The paid flag can lag an already-settled credit; a zero outstanding
+	// Match balance must be removed before count and pagination.
+	if _, err = db.Exec(`update players set settled_amount_satang=12000 where session_id=$1 and id=1`, matchSessionID); err != nil {
+		t.Fatal(err)
+	}
+	phantomID := "empty-sale-" + randHex(8)
+	if _, err = db.Exec(`insert into pos_sales(id,admin_id,billing_account_id,status,total_thb,total_satang) values($1,$2,$3,'open',100,10000)`, phantomID, adminID, matchAccountID); err != nil {
+		t.Fatal(err)
+	}
+	emptyRecorder := httptest.NewRecorder()
+	a.writePOSReceivables(emptyRecorder, httptest.NewRequest(http.MethodGet, "/api/admin/pos/receivables?page=3&pageSize=1&view=summary", nil), adminID)
+	var emptyPayload struct {
+		Items                   []billingReceivable
+		Total, Page, TotalPages int
+	}
+	if emptyRecorder.Code != http.StatusOK || json.Unmarshal(emptyRecorder.Body.Bytes(), &emptyPayload) != nil || emptyPayload.Total != 0 || len(emptyPayload.Items) != 0 || emptyPayload.Page != 1 || emptyPayload.TotalPages != 1 {
+		t.Fatalf("phantom receivable: %s", emptyRecorder.Body.String())
+	}
+	if _, err = db.Exec(`delete from pos_sales where id=$1 and admin_id=$2`, phantomID, adminID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = db.Exec(`update players set paid=true where session_id=$1 and id=1`, matchSessionID); err != nil {
 		t.Fatal(err)
 	}

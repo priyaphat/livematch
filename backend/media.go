@@ -447,6 +447,9 @@ func (a *app) canReadManagedImage(r *http.Request, owner, kind string, staged bo
 			}
 		}
 	case "tournament_portrait":
+		if !a.features(r.Context(), owner).TournamentEnabled {
+			return false
+		}
 		if p, ok := a.currentTournamentPrincipal(r.Context(), r); ok && p.AdminID == owner {
 			return true
 		}

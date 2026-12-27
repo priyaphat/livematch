@@ -80,15 +80,15 @@ function confirmStartMatch() {
 </script>
 
 <template>
-  <section class="grid gap-4">
-    <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900">
+  <section class="match-page match-page-queue grid gap-4">
+    <header class="match-page-heading">
       <div class="flex items-center gap-3">
         <span class="grid h-11 w-11 place-items-center rounded-md bg-court-500/10 text-court-700 dark:text-court-300">
           <Clock3 class="h-5 w-5" />
         </span>
         <div>
           <h1 class="text-xl font-black">รอคิว</h1>
-          <p class="text-sm font-semibold text-stone-500 dark:text-stone-400">เกมที่ยืนยันแล้ว รอเลือกสนามและเริ่มการแข่งขัน</p>
+          <p class="match-heading-detail">{{ state.queue.length }} เกม · เลือกสนามแล้วเริ่มการแข่งขัน</p>
         </div>
       </div>
       <div class="grid w-full gap-2 sm:w-auto sm:grid-cols-2">
@@ -101,7 +101,7 @@ function confirmStartMatch() {
           QR แสดงคิว
         </button>
       </div>
-    </div>
+    </header>
 
     <div v-if="!state.queue.length" class="lm-empty">
       <LineArt name="queue" tone="sky" class="mx-auto mb-4 max-w-sm" />
@@ -110,13 +110,13 @@ function confirmStartMatch() {
     </div>
 
     <div class="grid gap-3">
-      <article v-for="match in state.queue" :key="match.id" class="relative rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900">
-        <div class="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-start">
+      <article v-for="match in state.queue" :key="match.id" class="match-queue-card relative rounded-lg border border-stone-200 bg-white p-4 dark:border-stone-700 dark:bg-stone-900">
+        <div class="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-center">
           <div>
             <p class="text-sm text-stone-500">เกมที่ {{ match.id }} · ระดับ {{ matchLevelLabel(match) }}</p>
             <h2 class="mt-1 text-xl font-black">{{ teamName(match, 'A') }} vs {{ teamName(match, 'B') }}</h2>
           </div>
-          <div class="grid gap-2 sm:min-w-96 sm:grid-cols-[1fr_auto_auto_auto]">
+          <div class="match-queue-actions">
             <select v-model="forms.matchCourts[match.id]" class="h-10 rounded-md border border-stone-200 bg-paper-50 px-3 dark:border-stone-700 dark:bg-stone-800" :disabled="isSessionReadOnly">
               <option disabled value="">{{ availableCourtNames.length ? 'เลือกสนาม' : 'สนามเต็ม' }}</option>
               <option v-for="court in availableCourtNames" :key="court" :value="court">{{ court }}</option>
@@ -150,7 +150,7 @@ function confirmStartMatch() {
               ยกเลิกคิว
             </button>
           </div>
-          <p v-if="!forms.matchCourts[match.id]" class="text-xs font-semibold text-amber-700 dark:text-shuttle-400 sm:col-span-2">
+          <p v-if="!forms.matchCourts[match.id]" class="text-xs font-semibold text-amber-700 dark:text-shuttle-400 lg:col-span-2">
             ต้องเลือกสนามก่อนเริ่มการแข่งขัน
           </p>
         </div>
@@ -160,7 +160,7 @@ function confirmStartMatch() {
 
   <div
     v-if="startMatchSelection"
-    class="fixed inset-0 z-50 grid place-items-end bg-black/45 p-3 sm:place-items-center"
+    class="match-dialog-backdrop fixed inset-0 z-50 grid place-items-end bg-black/45 p-3 sm:place-items-center"
     role="dialog"
     aria-modal="true"
     aria-label="เลือกยี่ห้อลูกแบด"

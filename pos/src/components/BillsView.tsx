@@ -258,7 +258,7 @@ export const BillsView: React.FC = () => {
     };
   }, [activeSegment, heldPage, heldPageSize, heldSearchQuery]);
   useEffect(() => {
-    if (!heldLoading && heldPagination.page === heldPage && heldPagination.totalPages < heldPage) setHeldPage(heldPagination.totalPages || 1);
+    if (!heldLoading && heldPagination.totalPages < heldPage) setHeldPage(heldPagination.totalPages || 1);
   }, [heldPagination.totalPages, heldPagination.page, heldPage, heldLoading]);
 
   useEffect(() => {
@@ -680,7 +680,7 @@ export const BillsView: React.FC = () => {
             </div>
           )}
 
-          {batchFailures.length > 0 && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-slate-900 dark:text-amber-300"><p className="font-bold">บิลที่ชำระไม่สำเร็จ</p>{batchFailures.map(failure => <div key={failure.id} className="flex flex-wrap items-center gap-2"><span>{failure.name} · {failure.reason}</span><button type="button" className="underline" onClick={() => { setSelectedHeldIds(previous => previous.filter(id => id !== failure.id)); setBatchFailures(previous => previous.filter(item => item.id !== failure.id)); }}>ยกเลิกการเลือก</button></div>)}</div>}
+          {batchFailures.length > 0 && <div role="alert" className="pos-semantic rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-slate-900 dark:text-amber-300"><p className="font-bold">บิลที่ชำระไม่สำเร็จ</p>{batchFailures.map(failure => <div key={failure.id} className="flex flex-wrap items-center gap-2"><span>{failure.name} · {failure.reason}</span><button type="button" className="underline" onClick={() => { setSelectedHeldIds(previous => previous.filter(id => id !== failure.id)); setBatchFailures(previous => previous.filter(item => item.id !== failure.id)); }}>ยกเลิกการเลือก</button></div>)}</div>}
           {heldLoading ? <div className="p-8 text-center text-sm">กำลังโหลดรายการพักยอด…</div> : heldLoadError ? <div className="p-4 text-sm text-rose-500" role="alert">{heldLoadError}</div> : heldOrders.length === 0 ? (
             <div className="bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-3xl p-12 text-center flex flex-col items-center justify-center space-y-3 shadow-xs">
               <div className="w-14 h-14 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 dark:text-slate-500">
@@ -1586,7 +1586,7 @@ export const BillsView: React.FC = () => {
                 className={`flex-1 flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl text-xs font-black shadow-lg transition-all ${
                   isBatchPaying || (batchPayMethod === 'cash' && !isBatchCashSufficient) || (batchPayMethod === 'promptpay' && !batchQrDataUrl)
                     ? 'bg-slate-300 dark:bg-slate-800 text-slate-500 cursor-not-allowed'
-                    : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-600/25'
+                    : 'pos-accent-fill bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-600/25'
                 }`}
               >
                 <CheckCircle2 className="w-4 h-4" />

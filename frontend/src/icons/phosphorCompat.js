@@ -39,6 +39,7 @@ import {
   PhMinus,
   PhPackage,
   PhPencilSimple,
+  PhPhone,
   PhPlay,
   PhPlus,
   PhPulse,
@@ -103,6 +104,7 @@ export const Lock = PhLock
 export const LogOut = PhXCircle
 export const LogIn = PhKey
 export const Mail = PhEnvelope
+export const Phone = PhPhone
 export const MailCheck = PhEnvelopeSimpleOpen
 export const Medal = PhMedal
 export const MessageCircleWarning = PhSealWarning

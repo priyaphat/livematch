@@ -27,7 +27,7 @@ services:
       DATABASE_URL: postgres://livematch_qa:livematch_qa_only@postgres:5432/livematch_qa?sslmode=disable
       APP_BASE_URL: http://localhost:5273
       POS_BASE_URL: http://localhost:5275
-      APP_ALLOWED_ORIGINS: http://localhost:5273,http://localhost:5275
+      APP_ALLOWED_ORIGINS: http://localhost:5273,http://localhost:5275,http://localhost:5281
       COOKIE_SECURE: "false"
       MEDIA_STORAGE_DIR: /var/lib/livematch/media
       MEDIA_REQUIRE_MOUNTS: "true"

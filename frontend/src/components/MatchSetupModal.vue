@@ -147,12 +147,13 @@ function groupValue(group) {
 function changeGroupStatus(group, event) {
   if (props.isSessionReadOnly) return
   const level = event.target.value
-  group.ids.forEach((id) => props.updatePlayerRandomStatus(id, level))
+  // One player update also synchronizes their partner on the server and in local state.
+  props.updatePlayerRandomStatus(group.ids[0], level)
 }
 </script>
 
 <template>
-  <div class="fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center">
+  <div class="match-dialog-backdrop fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center">
     <div class="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-lg bg-white p-4 shadow-soft dark:bg-stone-900">
       <div class="flex items-center justify-between">
         <h2 class="text-lg font-bold">{{ ui.showCouponModal ? 'คูปองระดับมือ / สิทธิ์สุ่ม' : 'จับคู่' }}</h2>

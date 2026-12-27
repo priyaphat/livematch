@@ -58,6 +58,11 @@ export const TournamentHomeView: React.FC<{
     [tMatches]
   );
 
+  const queueRevision = useMemo(() => tMatches
+    .filter(match => ['scheduled', 'calling'].includes(match.status))
+    .map(match => [match.id, match.status, match.courtId, match.umpireId, match.callCount, match.scheduledDate, match.scheduledTime].join(':'))
+    .join('|'), [tMatches]);
+
   useEffect(() => {
     const controller = new AbortController();
     const params = new URLSearchParams({ tournamentId: tournament.id, page: String(nextPage), pageSize: String(nextPageSize) });
@@ -65,15 +70,16 @@ export const TournamentHomeView: React.FC<{
     setNextQueueLoading(true);
     apiFetch<{ items: MatchRecord[]; total: number; page: number }>(`/api/matches/next?${params}`, { signal: controller.signal })
       .then((data) => {
+        if (controller.signal.aborted) return;
         setNextQueue(data);
         if (data.page !== nextPage) setNextPage(data.page);
       })
       .catch((error) => {
-        if (!(error instanceof DOMException && error.name === 'AbortError')) notify('error', error instanceof Error ? error.message : 'โหลดคิวถัดไปไม่สำเร็จ');
+        if (!controller.signal.aborted) notify('error', error instanceof Error ? error.message : 'โหลดคิวถัดไปไม่สำเร็จ');
       })
-      .finally(() => setNextQueueLoading(false));
+      .finally(() => { if (!controller.signal.aborted) setNextQueueLoading(false); });
     return () => controller.abort();
-  }, [nextDivisionId, nextPage, nextPageSize, notify, tournament.id]);
+  }, [nextDivisionId, nextPage, nextPageSize, notify, tournament.id, queueRevision]);
 
   const nextMatches = nextQueue.items;
 

@@ -92,6 +92,15 @@ func TestBookingLedgerReconciliationIntegration(t *testing.T) {
 	if len(payload.Bookings) != 2 || payload.TotalPriceTHB != 390 || payload.Bookings[0].TotalPrice != 240 || payload.Bookings[1].TotalPrice != 150 {
 		t.Fatalf("batch pricing mismatch: %#v", payload)
 	}
+	var snapshotRaw []byte
+	if err = db.QueryRow(`select slot_price_snapshot from bookings where id=$1`, payload.Bookings[0].ID).Scan(&snapshotRaw); err != nil {
+		t.Fatal(err)
+	}
+	var slotPrices []int
+	if err = json.Unmarshal(snapshotRaw, &slotPrices); err != nil || len(slotPrices) != 2 || slotPrices[0] != 120 || slotPrices[1] != 120 {
+		t.Fatalf("booking snapshot %s: %v", snapshotRaw, err)
+	}
+
 	var bookingCount, occupancyCount, total int
 	if err = db.QueryRow(`select count(*),sum(total_price_thb) from bookings where admin_id=$1 and booking_batch_id=$2`, adminID, payload.BatchID).Scan(&bookingCount, &total); err != nil {
 		t.Fatal(err)

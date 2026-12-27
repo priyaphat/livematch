@@ -146,7 +146,7 @@ describe('LiveMatch app', () => {
 
     expect(wrapper.text()).toContain('LiveMatch')
     expect(wrapper.text()).toContain('เข้าสู่ระบบ')
-    expect(wrapper.text()).toContain('สมัครสมาชิก')
+    expect(wrapper.text()).not.toContain('สมัครสมาชิก')
     expect(wrapper.text()).not.toContain('ผู้เล่นวันนี้')
     expect(wrapper.text()).not.toContain('จัดคู่')
   })
@@ -279,7 +279,7 @@ describe('LiveMatch app', () => {
 		})
 		const wrapper = mount(App)
 		expect(wrapper.find('[data-testid="auth-boot-screen"]').exists()).toBe(false)
-		expect(wrapper.text()).toContain('Admin')
+		expect(wrapper.find('.match-login-form').exists()).toBe(true)
 		wrapper.unmount()
 		globalThis.fetch = originalFetch
 	})
@@ -706,7 +706,7 @@ describe('LiveMatch app', () => {
 
     const usage = wrapper.get('[data-testid="admin-slipok-usage"]')
     expect(usage.text()).toContain('โควตา SlipOK จริง · คงเหลือ')
-    expect(usage.text()).toContain('ใช้แล้ว 95 / 95')
+    expect(usage.text()).toContain('จำนวนคงเหลือจากผู้ให้บริการ')
     expect(usage.text()).toContain('ใช้เกินโควตา 4 ครั้ง')
     expect(usage.text()).toContain('31')
     await usage.get('input[type="month"]').setValue('2026-07')
@@ -819,7 +819,7 @@ describe('LiveMatch app', () => {
   it('shows the guide tab after settings for liveMatch sessions', async () => {
     localStorage.setItem('livematch.language', 'th')
     const { wrapper, originalFetch } = await openMockedOwnedSession('liveMatch')
-    const labels = wrapper.findAll('header nav button').map((button) => button.text().trim())
+    const labels = wrapper.findAll('nav[aria-label="เมนู Match"] button').map((button) => button.text().trim())
     const settingsIndex = labels.findIndex((label) => label.includes('ตั้งค่า') || label.includes('Settings'))
     const guideIndex = labels.findIndex((label) => label.includes('วิธีใช้') || label.includes('Guide'))
     const hoursIndex = labels.findIndex((label) => label.includes('ชั่วโมงเล่น') || label.includes('Hours'))
@@ -836,7 +836,7 @@ describe('LiveMatch app', () => {
   it('shows the guide tab after liveShare hours for liveShare sessions', async () => {
     localStorage.setItem('livematch.language', 'th')
     const { wrapper, originalFetch } = await openMockedOwnedSession('liveShare')
-    const labels = wrapper.findAll('header nav button').map((button) => button.text().trim())
+    const labels = wrapper.findAll('nav[aria-label="เมนู Match"] button').map((button) => button.text().trim())
     const settingsIndex = labels.findIndex((label) => label.includes('ตั้งค่า') || label.includes('Settings'))
     const hoursIndex = labels.findIndex((label) => label.includes('ชั่วโมงเล่น') || label.includes('Hours'))
     const guideIndex = labels.findIndex((label) => label.includes('วิธีใช้') || label.includes('Guide'))
@@ -856,7 +856,7 @@ describe('LiveMatch app', () => {
       readOnly: true,
       readOnlyReason: 'paid_complete_24h'
     })
-    const guideButton = wrapper.findAll('header nav button').find((button) => button.text().includes('วิธีใช้') || button.text().includes('Guide'))
+    const guideButton = wrapper.findAll('nav[aria-label="เมนู Match"] button').find((button) => button.text().includes('วิธีใช้') || button.text().includes('Guide'))
     expect(guideButton?.exists()).toBe(true)
     await guideButton.trigger('click')
     await flushPromises()
@@ -1039,6 +1039,30 @@ describe('LiveMatch app', () => {
     const select = wrapper.get('select')
     expect(select.element.value).toBe('not-ready')
     expect(wrapper.text()).toContain('ยังไม่พร้อม')
+  })
+
+  it('updates a coupled coupon group with one request to avoid session version conflicts', async () => {
+    const updatePlayerRandomStatus = vi.fn()
+    const wrapper = mount(MatchSetupModal, {
+      props: {
+        state: {
+          settings: { levels: ['light', 'middle'] },
+          players: [
+            { id: 1, name: 'Player One', active: true },
+            { id: 2, name: 'Player Two', active: true }
+          ]
+        },
+        forms: { couponPage: 1, couponPageSize: 8 },
+        ui: { showCouponModal: true, showCoupleModal: false },
+        couponGroups: [{ ids: [1, 2], name: 'Player One + Player Two', level: 'light', coupon: false }],
+        levelLabel: (level) => level,
+        updatePlayerRandomStatus
+      }
+    })
+
+    await wrapper.get('select').setValue('middle')
+    expect(updatePlayerRandomStatus).toHaveBeenCalledExactlyOnceWith(1, 'middle')
+    wrapper.unmount()
   })
 
   it('resets the coupon list to page one whenever the modal reopens', async () => {

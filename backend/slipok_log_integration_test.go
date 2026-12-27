@@ -68,6 +68,19 @@ func TestSlipOKAuditLogIntegration(t *testing.T) {
 		t.Fatalf("atomic monthly limit reserved=%d usage=%#v", reservedCount, usage)
 	}
 
+	// A reservation released after midnight must decrement its original month.
+	older := slipOKMonthStart(time.Now()).AddDate(0, -1, 0)
+	if _, err = db.Exec(`insert into slipok_monthly_usage(admin_id,source_system,month_start,used) values($1,'booking',$2,1)`, adminID, older.Format("2006-01-02")); err != nil {
+		t.Fatal(err)
+	}
+	a.releaseSlipOKUsage(t.Context(), adminID, "booking", older.Format("2006-01"))
+	if previous, err := a.slipOKMonthlyUsed(t.Context(), adminID, "booking", older); err != nil || previous != 0 {
+		t.Fatalf("previous month usage=%d err=%v", previous, err)
+	}
+	if current, err := a.slipOKMonthlyUsed(t.Context(), adminID, "booking", slipOKMonthStart(time.Now())); err != nil || current != 3 {
+		t.Fatalf("current month usage=%d err=%v", current, err)
+	}
+
 	settings := slipOKSettings{Enabled: true, BranchID: "branch-test", APIKey: "must-not-be-logged", MonthlyCap: 100}
 	meta := slipOKLogMeta{AdminID: adminID, SourceSystem: "booking", ReferenceID: "booking-ref-1"}
 	a.recordSlipOKDecision(meta, settings, 120, "disabled", "ไม่ได้ส่งตรวจ: ปิดใช้งาน", map[string]any{"enabled": false})
@@ -100,6 +113,17 @@ func TestSlipOKAuditLogIntegration(t *testing.T) {
 		t.Fatalf("unexpected OKSlip check result: %#v", checked)
 	}
 
+	unsent := a.checkSlipOK(t.Context(), settings, "invalid-data", 120, slipOKLogMeta{AdminID: adminID, SourceSystem: "booking", ReferenceID: "booking-not-sent"})
+	if unsent.Sent {
+		t.Fatal("invalid image unexpectedly sent")
+	}
+	var method string
+	if err = db.QueryRow(`select request_method from slipok_logs where admin_id=$1 and reference_id='booking-not-sent'`, adminID).Scan(&method); err != nil || method != "PRECHECK" {
+		t.Fatalf("unsent request logged as %s err=%v", method, err)
+	}
+	if _, err = db.Exec(`delete from slipok_logs where admin_id=$1 and reference_id='booking-not-sent'`, adminID); err != nil {
+		t.Fatal(err)
+	}
 	var total int
 	if err = db.QueryRow(`select count(*) from slipok_logs where admin_id in ($1,$2)`, adminID, otherAdminID).Scan(&total); err != nil || total != 5 {
 		t.Fatalf("audit log rows=%d err=%v, want 5", total, err)

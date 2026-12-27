@@ -65,6 +65,8 @@ type publicPlayerEditQuerier interface {
 
 const publicPlayerEditLookupSQL = `select e.id,e.admin_id,e.tournament_id,e.document_status,e.format,e.team_name,e.version,e.withdrawn_at is not null,e.payload
 	from tournament_entries e join tournaments t on t.id=e.tournament_id and t.admin_id=e.admin_id
+	join admin_features f on f.admin_id=e.admin_id and f.tournament_enabled
+	join admin_users u on u.id=e.admin_id and u.disabled_at is null
 	where e.registration_code=$1 and e.verification_code_hash=$2 and t.archived_at is null`
 
 func loadPublicPlayerEditEntry(ctx context.Context, db publicPlayerEditQuerier, credentials publicPlayerEditCredentials) (publicPlayerEditEntry, error) {

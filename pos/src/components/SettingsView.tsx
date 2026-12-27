@@ -22,6 +22,7 @@ import {
 } from '../api/posAccess';
 import { getPOSPaymentQR } from '../api/posSales';
 import { printIminText, probeIminPrinter } from '../utils/iminPrinter';
+import { AppearanceSettings } from './AppearanceControl';
 import { SystemSelect } from './SystemSelect';
 import {
   Settings,
@@ -215,8 +216,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser }) => {
     };
   }, [printerDocumentMode]);
 
-  const openPrinterDialog = async (mode: 'discover' | 'test') => {
-    if (isAndroid) {
+  const openPrinterDialog = async (mode: 'discover' | 'test', androidPrintOnly = false) => {
+    if (isAndroid && !androidPrintOnly) {
       setIminPrinterState('checking');
       setIminPrinterMessage('กำลังเชื่อมต่อ iMin Web Print…');
       try {
@@ -407,7 +408,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser }) => {
 
         <button
           onClick={() => setActiveTab('stock')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold whitespace-nowrap transition-all ${activeTab === 'stock' ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'}`}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold whitespace-nowrap transition-all ${activeTab === 'stock' ? 'pos-accent-fill bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'}`}
         >
           <Store className="w-4 h-4" />
           <span>ตั้งค่าสต็อก</span>
@@ -476,7 +477,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser }) => {
             </button>
             <button
               onClick={() => setActiveTab('activity')}
-              className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold whitespace-nowrap transition-all ${activeTab === 'activity' ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'}`}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold whitespace-nowrap transition-all ${activeTab === 'activity' ? 'pos-accent-fill bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'}`}
             >
               <History className="w-4 h-4" />
               <span>ประวัติความปลอดภัย</span>
@@ -494,6 +495,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser }) => {
               <Store className="w-4 h-4 text-emerald-500" />
               <span>ข้อมูลประจำร้านค้า</span>
             </h3>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-4"><AppearanceSettings /></div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
@@ -818,7 +820,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser }) => {
                 <div className="flex flex-wrap gap-2">
                   <button id="discover-printer-btn" type="button" disabled={iminPrinterState === 'checking'} onClick={() => void openPrinterDialog('discover')} className="inline-flex items-center gap-2 rounded-xl border border-sky-300 bg-sky-50 px-4 py-2.5 text-xs font-bold text-sky-700 disabled:opacity-60 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-300"><Search className="h-4 w-4" />ตรวจหา InnerPrinter / Android</button>
                   <button id="test-printer-btn" type="button" disabled={iminPrinterState === 'checking'} onClick={() => void openPrinterDialog('test')} className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-700 disabled:opacity-60 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"><Printer className="h-4 w-4" />ทดสอบพิมพ์ InnerPrinter</button>
+                  <button id="test-android-printer-btn" type="button" disabled={iminPrinterState === 'checking'} onClick={() => void openPrinterDialog('test', true)} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-slate-50 px-4 py-2.5 text-xs font-bold text-slate-700 disabled:opacity-60 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"><Printer className="h-4 w-4" />ทดสอบผ่าน Android Print / Ocha</button>
                 </div>
+                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Chrome ไม่สามารถอ่านรายชื่อเครื่องพิมพ์ในตัวโดยตรง โปรดเลือกเครื่องพิมพ์จากหน้าต่างของ Android หากมี</p>
                 <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[10px] leading-relaxed text-amber-800 dark:border-amber-500/20 dark:bg-amber-500/5 dark:text-amber-300">
                   <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
                   <p>รองรับ iMin H5 Web Print ที่ <b>127.0.0.1:8081</b> โดยตรง ไม่ต้องให้ InnerPrinter ปรากฏใน Android Print Dialog หาก Web Print ใช้ไม่ได้ ระบบจะกลับไปใช้ Print Service ตามเดิม</p>
@@ -1061,7 +1065,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser }) => {
                     บทบาท
                     <SystemSelect value="owner" options={OWNER_ROLE_OPTIONS} onChange={() => undefined} disabled className="h-10" ariaLabel="บทบาทเจ้าของระบบ" />
                   </label>
-                  {isOwner ? <button type="button" disabled={Boolean(memberSaveState[member.id])} onClick={() => void saveMember(member, { name: memberEdits[member.id]?.name ?? member.name, email: member.email }, true)} className={`inline-flex h-10 min-w-32 items-center justify-center gap-2 rounded-xl px-4 text-xs font-black shadow-sm transition active:scale-[.98] disabled:cursor-wait ${memberSaveState[member.id] === 'success' ? 'bg-emerald-600 text-white' : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'}`}>
+                  {isOwner ? <button type="button" disabled={Boolean(memberSaveState[member.id])} onClick={() => void saveMember(member, { name: memberEdits[member.id]?.name ?? member.name, email: member.email }, true)} className={`inline-flex h-10 min-w-32 items-center justify-center gap-2 rounded-xl px-4 text-xs font-black shadow-sm transition active:scale-[.98] disabled:cursor-wait ${memberSaveState[member.id] === 'success' ? 'bg-emerald-600 text-white' : 'pos-accent-fill bg-emerald-500 text-slate-950 hover:bg-emerald-400'}`}>
                     {memberSaveState[member.id] === 'saving' ? <LoaderCircle className="h-4 w-4 animate-spin" /> : memberSaveState[member.id] === 'success' ? <CircleCheck className="h-4 w-4" /> : <Save className="h-4 w-4" />}
                     {memberSaveState[member.id] === 'saving' ? 'กำลังบันทึก...' : memberSaveState[member.id] === 'success' ? 'บันทึกสำเร็จ' : 'บันทึกชื่อ'}
                   </button> : null}
@@ -1106,7 +1110,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser }) => {
                     </div>
                     <div className="border-t border-slate-200 px-4 py-3 text-[10px] text-slate-500 dark:border-slate-800">เข้าใช้ล่าสุด: {member.lastLoginAt || 'ยังไม่เคย'} · เข้าผิดสะสม: <span className={member.failedLoginCount ? 'font-black text-rose-600' : 'font-bold'}>{member.failedLoginCount || 0}</span></div>
                     {isOwner ? <div className="grid grid-cols-2 gap-2 border-t border-slate-200 p-3 dark:border-slate-800 sm:grid-cols-4">
-                      <button type="button" disabled={Boolean(memberSaveState[member.id])} onClick={() => void saveMember(member, memberEdits[member.id] || {}, true)} className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-3 text-[10px] font-black transition disabled:cursor-wait ${memberSaveState[member.id] === 'success' ? 'bg-emerald-600 text-white' : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'}`}>
+                      <button type="button" disabled={Boolean(memberSaveState[member.id])} onClick={() => void saveMember(member, memberEdits[member.id] || {}, true)} className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-3 text-[10px] font-black transition disabled:cursor-wait ${memberSaveState[member.id] === 'success' ? 'bg-emerald-600 text-white' : 'pos-accent-fill bg-emerald-500 text-slate-950 hover:bg-emerald-400'}`}>
                         {memberSaveState[member.id] === 'saving' ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : memberSaveState[member.id] === 'success' ? <CircleCheck className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
                         {memberSaveState[member.id] === 'saving' ? 'กำลังบันทึก' : memberSaveState[member.id] === 'success' ? 'สำเร็จ' : 'บันทึก'}
                       </button>

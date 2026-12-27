@@ -182,3 +182,29 @@
   .public-page-title {font-size:15px;}
   .public-booking-header .public-brand-caption {font-size:9px;}
 }
+
+/* High contrast court states, shared with the matching legend. */
+#app .public-renew .public-slot--free {background:#ffffff;color:#334155;border-color:#b8c4cf;font-weight:650;}
+#app .public-renew .legend-dot--free {background:#ffffff;border-color:#b8c4cf;}
+#app .public-renew .public-slot--busy {background:#bbf7d0;color:#14532d;border-color:#16a34a;font-weight:650;}
+#app .public-renew .legend-dot--busy {background:#bbf7d0;border-color:#16a34a;}
+#app .public-renew .public-slot--pending {background:#fff0c2;color:#713f08;border-color:#d8951a;font-weight:650;}
+#app .public-renew .legend-dot--pending {background:#fff0c2;border-color:#d8951a;}
+#app .public-renew .public-slot--hold {background:#ebddfb;color:#552182;border-color:#a47cdb;font-weight:650;}
+#app .public-renew .legend-dot--hold {background:#ebddfb;border-color:#a47cdb;}
+#app .public-renew .public-slot--closed {background:#fecaca;color:#7f1d1d;border-color:#dc2626;font-weight:650;}
+#app .public-renew .legend-dot--closed {background:#fecaca;border-color:#dc2626;}
+#app .public-renew .public-slot--selected {background:#087f68;color:#ffffff;border-color:#087f68;font-weight:650;}
+#app .public-renew .legend-dot--selected {background:#087f68;border-color:#087f68;}
+.dark #app .public-renew .public-slot--free {background:#ffffff;color:#334155;border-color:#b8c4cf;font-weight:650;}
+.dark #app .public-renew .legend-dot--free {background:#ffffff;border-color:#b8c4cf;}
+.dark #app .public-renew .public-slot--busy {background:#166534;color:#f0fdf4;border-color:#4ade80;font-weight:650;}
+.dark #app .public-renew .legend-dot--busy {background:#166534;border-color:#4ade80;}
+.dark #app .public-renew .public-slot--pending {background:#70480a;color:#fff3cf;border-color:#fbc15d;font-weight:650;}
+.dark #app .public-renew .legend-dot--pending {background:#70480a;border-color:#fbc15d;}
+.dark #app .public-renew .public-slot--hold {background:#53337e;color:#f6eaff;border-color:#bb9af2;font-weight:650;}
+.dark #app .public-renew .legend-dot--hold {background:#53337e;border-color:#bb9af2;}
+.dark #app .public-renew .public-slot--closed {background:#991b1b;color:#fff1f2;border-color:#f87171;font-weight:650;}
+.dark #app .public-renew .legend-dot--closed {background:#991b1b;border-color:#f87171;}
+.dark #app .public-renew .public-slot--selected {background:#46c9a9;color:#0d3429;border-color:#46c9a9;font-weight:650;}
+.dark #app .public-renew .legend-dot--selected {background:#46c9a9;border-color:#46c9a9;}

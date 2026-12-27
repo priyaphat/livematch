@@ -1,6 +1,6 @@
 import { AssessmentView } from '../level2/AssessmentView';
 import { showTournamentMatchCode, tournamentMatchLabel, tournamentTeamLabel } from '../../utils/tournamentMatchDisplay';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -39,6 +39,9 @@ import {
   apiFetch,
   flushOfflineScoreQueue,
   getOfflineScoreQueue,
+  getOfflineScoreDeadLetters,
+  belongsToDirector,
+  acknowledgeOfflineScoreDeadLetters,
   pushOfflineScoreAction,
 } from '../../services/api';
 import { DirectorUmpire, MatchRecord } from '../../types/tournament';
@@ -224,7 +227,11 @@ export const DirectorPortal: React.FC = () => {
   );
   const [simOffline, setSimOffline] = useState(false);
   const [syncStatus, setSyncStatus] = useState<'online' | 'offline' | 'syncing'>('online');
-  const [pendingCount, setPendingCount] = useState<number>(() => getOfflineScoreQueue().length);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [deadLetterCount, setDeadLetterCount] = useState(0);
+  const [showScoreRecovery, setShowScoreRecovery] = useState(false);
+  const assignedIdsRef = useRef<string[]>([]);
+  const flushBusyRef = useRef(false);
   const lastTapRef = useRef<number>(0);
 
   // Bottom Sheet Drawer for Secondary Court Events & Timeline
@@ -265,6 +272,7 @@ export const DirectorPortal: React.FC = () => {
   } | null>(null);
 
   const effectiveOnline = isOnline && !simOffline;
+  assignedIdsRef.current = state.matches.filter(match => match.umpireId === authedUmpire?.id).map(match => match.id);
   const practice = useUmpirePractice(effectiveOnline, notify);
   const practiceMatch = practice.data?.match;
 
@@ -334,6 +342,12 @@ export const DirectorPortal: React.FC = () => {
         // Ignore malformed frames and continue receiving the stream.
       }
     });
+    let connectedOnce = false;
+    stream.addEventListener('connected', () => {
+      if (connectedOnce) void refreshState();
+      connectedOnce = true;
+    });
+    stream.addEventListener('resync_required', () => void refreshState());
     stream.addEventListener('draw_published', () => void refreshState());
     stream.addEventListener('tournament_update', () => void refreshState());
     return () => stream.close();
@@ -351,30 +365,62 @@ export const DirectorPortal: React.FC = () => {
     }
   };
 
-  // Auto-flush offline queue when back online
-  useEffect(() => {
-    if (!authedUmpire || showPracticePicker || practiceMatch) return;
-    if (!effectiveOnline) {
-      setSyncStatus('offline');
+  const updateQueueCounts = useCallback(() => {
+    const id = authedUmpire?.id;
+    if (!id) {
+      setPendingCount(0);
+      setDeadLetterCount(0);
       return;
     }
-    const queue = getOfflineScoreQueue();
-    if (queue.length > 0) {
-      setSyncStatus('syncing');
-      flushOfflineScoreQueue()
-        .then(async (flushed) => {
-          setPendingCount(getOfflineScoreQueue().length);
-          setSyncStatus('online');
-          if (flushed > 0) {
-            await refreshState();
-            notify('success', `ซิงค์คะแนนที่ค้างอยู่ในเครื่องสำเร็จ (${flushed} เหตุการณ์)`);
-          }
-        })
-        .catch(() => setSyncStatus('offline'));
-    } else {
+    const assigned = assignedIdsRef.current;
+    setPendingCount(getOfflineScoreQueue().filter(item => belongsToDirector(item, id, assigned)).length);
+    setDeadLetterCount(getOfflineScoreDeadLetters().filter(item => belongsToDirector(item, id, assigned)).length);
+  }, [authedUmpire?.id]);
+
+  const flushQueuedScores = useCallback(async () => {
+    const id = authedUmpire?.id;
+    if (!id || !effectiveOnline || showPracticePicker || practiceMatch || flushBusyRef.current) return;
+    if (!getOfflineScoreQueue().some(item => belongsToDirector(item, id, assignedIdsRef.current))) {
+      updateQueueCounts();
       setSyncStatus('online');
+      return;
     }
-  }, [authedUmpire, effectiveOnline, refreshState, notify, showPracticePicker, practiceMatch]);
+    flushBusyRef.current = true;
+    setSyncStatus('syncing');
+    try {
+      const result = await flushOfflineScoreQueue(id, assignedIdsRef.current, (match, rejected) => {
+        applyOptimisticMatch(match, { force: rejected });
+      });
+      updateQueueCounts();
+      setSyncStatus(result.transientFailure ? 'offline' : 'online');
+      if (result.rejected > 0) {
+        notify('warning', 'มีคะแนนที่ระบบไม่สามารถซิงค์ได้ กรุณาตรวจสอบรายการที่ต้องแก้ไข');
+        if (!result.transientFailure) void refreshState();
+      }
+    } catch {
+      setSyncStatus('offline');
+    } finally {
+      flushBusyRef.current = false;
+    }
+  }, [authedUmpire?.id, effectiveOnline, showPracticePicker, practiceMatch, applyOptimisticMatch, notify, refreshState, updateQueueCounts]);
+
+  // Retry retained actions after reconnect or a temporary HTTP failure. The
+  // interval performs no network work when the queue is empty.
+  useEffect(() => {
+    updateQueueCounts();
+    if (!authedUmpire || showPracticePicker || practiceMatch) return;
+    if (!effectiveOnline) { setSyncStatus('offline'); return; }
+    void flushQueuedScores();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void flushQueuedScores();
+    }, 2000);
+    const onStorage = () => updateQueueCounts();
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [authedUmpire?.id, effectiveOnline, showPracticePicker, practiceMatch, flushQueuedScores, updateQueueCounts]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -397,6 +443,7 @@ export const DirectorPortal: React.FC = () => {
   };
 
   const handleLogout = async () => {
+    if (flushBusyRef.current) { notify('info', 'กรุณารอการยืนยันคะแนนก่อนออกจากระบบ'); return; }
     try {
       await apiFetch('/api/auth/tournament/director/logout', { method: 'POST' });
     } catch {
@@ -641,60 +688,45 @@ export const DirectorPortal: React.FC = () => {
       }, optimistic);
     }
 
-    applyOptimisticMatch(optimistic);
-
-    if (!effectiveOnline) {
+    const directorId = authedUmpire?.id;
+    if (!directorId) return false;
+    const expectedVersion = match.version;
+    if (getOfflineScoreQueue().some(item => item.matchId === match.id && belongsToDirector(item, directorId, assignedIdsRef.current) && (item.expectedVersion ?? 0) >= (expectedVersion ?? 0))) {
+      notify('warning', 'กรุณารอซิงค์คะแนนจากหน้าก่อนหน้าให้เสร็จก่อนบันทึกเพิ่ม');
+      void flushQueuedScores();
+      return false;
+    }
+    // Persist before displaying or sending a point. Each following optimistic
+    // action expects the version after its predecessor; the queue sends them
+    // in that order, even if the connection disappears between the taps.
+    try {
       pushOfflineScoreAction({
-        matchId: match.id,
-        eventId,
-        type: apiType,
-        payload: apiPayload,
-        createdAt: new Date().toISOString(),
-        expectedVersion: match.version,
-        scoreEpoch: match.scoreEpoch,
+        matchId: match.id, eventId, type: apiType, payload: apiPayload,
+        directorId, createdAt: new Date().toISOString(),
+        expectedVersion, scoreEpoch: match.scoreEpoch,
       });
-      setPendingCount(getOfflineScoreQueue().length);
+    } catch {
+      notify('error', 'พื้นที่เก็บคะแนนในเครื่องไม่เพียงพอ กรุณาลองใหม่');
+      return false;
+    }
+    optimistic.version = (expectedVersion ?? 0) + 1;
+    applyOptimisticMatch(optimistic, { local: true });
+    updateQueueCounts();
+    if (!effectiveOnline) {
       setSyncStatus('offline');
       return true;
     }
-
-    try {
-      const res = await apiFetch<{ match: MatchRecord }>(`/api/director/matches/${match.id}/event`, {
-        method: 'POST',
-        body: JSON.stringify({ eventId, type: apiType, payload: apiPayload, expectedVersion: match.version, scoreEpoch: match.scoreEpoch }),
-      });
-      applyOptimisticMatch(res.match);
-      return true;
-    } catch (err) {
-      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
-        if (err.status === 409 && ['version_conflict', 'score_epoch_conflict'].includes(String(err.data.code)) && err.data.match) {
-          applyOptimisticMatch(err.data.match as MatchRecord);
-          notify('warning', 'คะแนนเปลี่ยนจากอุปกรณ์อื่น ระบบโหลดสถานะล่าสุดแล้ว กรุณาตรวจสอบก่อนบันทึกอีกครั้ง');
-          return false;
-        }
-        // Revert optimistic update cleanly on deterministic validation rejection (e.g. 409)
-        applyOptimisticMatch(match);
-        notify('warning', err.message);
-        return false;
-      }
-      pushOfflineScoreAction({
-        matchId: match.id,
-        eventId,
-        type: apiType,
-        payload: apiPayload,
-        createdAt: new Date().toISOString(),
-        expectedVersion: match.version,
-        scoreEpoch: match.scoreEpoch,
-      });
-      setPendingCount(getOfflineScoreQueue().length);
-      notify('warning', err instanceof Error ? err.message : 'บันทึกคิวออฟไลน์ชั่วคราว');
-      return true;
-    }
+    await flushQueuedScores();
+    return !getOfflineScoreDeadLetters().some(item => item.eventId === eventId);
   };
 
   async function confirmRestart() {
     if (!restart || restart.step !== 2 || !restartReason.trim() || restartPhrase.trim() !== 'เริ่มใหม่' ||
       restartInFlight.current || !effectiveOnline) return;
+    if (getOfflineScoreQueue().some(item => item.matchId === restart.match.id)) {
+      notify('warning', 'กรุณารอซิงค์คะแนนที่ค้างก่อนเริ่มแข่งใหม่');
+      return;
+    }
     restartInFlight.current = true;
     setRestarting(true);
     const { match } = restart;
@@ -957,6 +989,37 @@ export const DirectorPortal: React.FC = () => {
       </div>
     );
   }
+
+  const scoreRecoveryPanel = () => {
+    if (!authedUmpire || !deadLetterCount) return null;
+    const directorId = authedUmpire.id;
+    const dead = getOfflineScoreDeadLetters().filter(item => belongsToDirector(item, directorId, assignedIdsRef.current));
+    return <>
+      <button type="button" className="w-full px-3 py-2 text-sm font-bold text-red-900 bg-red-100 border border-red-300" onClick={() => setShowScoreRecovery(true)}>
+        ตรวจสอบคะแนนที่ยังซิงค์ไม่สำเร็จ ({deadLetterCount})
+      </button>
+      {showScoreRecovery && <div role="dialog" aria-modal="true" aria-label="คะแนนที่ต้องตรวจสอบ" className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-3">
+        <div className="w-full max-w-lg rounded-xl bg-white p-4 text-gray-900 shadow-lg dark:bg-[#142642] dark:text-white">
+          <h2 className="font-bold">คะแนนที่ต้องตรวจสอบ</h2>
+          <p className="text-xs mt-2">เปรียบเทียบคะแนนจริงบนเซิร์ฟเวอร์และแก้ไขตามข้อเท็จจริงก่อนยืนยันว่าตรวจสอบแล้ว</p>
+          <div className="max-h-[50dvh] overflow-auto mt-3 divide-y">
+            {dead.map(item => <div className="py-2 text-xs" key={item.eventId}>
+              <strong>{item.matchId} · {item.type}</strong><p>{item.createdAt}</p><p>{item.reason}</p>
+            </div>)}
+          </div>
+          <div className="flex flex-wrap justify-end gap-2 mt-3">
+            <button type="button" className="rounded border px-3 py-2 text-sm" onClick={() => setShowScoreRecovery(false)}>ปิด</button>
+            <button type="button" className="rounded bg-red-700 px-3 py-2 text-sm text-white" onClick={() => {
+              if (!window.confirm('ยืนยันว่าตรวจสอบและแก้ไขคะแนนจริงทั้งหมดเรียบร้อยแล้ว?')) return;
+              acknowledgeOfflineScoreDeadLetters(directorId, assignedIdsRef.current);
+              updateQueueCounts();
+              setShowScoreRecovery(false);
+            }}>ตรวจสอบแล้ว</button>
+          </div>
+        </div>
+      </div>}
+    </>;
+  };
 
   // =====================================================================
   // VIEW 2: FULLSCREEN MOBILE-APP LIVE SCORING VIEW (100dvh, Thumb-First)
@@ -1411,6 +1474,7 @@ export const DirectorPortal: React.FC = () => {
             </button>
           </div>
         </header>
+        {!inPractice && scoreRecoveryPanel()}
 
         {/* Sub-Strip: Previous Sets & Active BWF Rule Context */}
         <div className="px-3 py-1 bg-white dark:bg-[#131E2E] border-b border-[#E2DFD5] dark:border-[#25354C] flex items-center justify-between gap-2 text-[11px] shrink-0">
@@ -2283,6 +2347,7 @@ export const DirectorPortal: React.FC = () => {
         </div>
       </header>
 
+      {scoreRecoveryPanel()}
       {/* Main Scrollable Match Lobby */}
       <div className="mx-auto w-full max-w-[1600px] flex-1 space-y-4 px-4 py-4 xl:px-6">
         <button type="button" className="rounded-lg border border-[#263850] px-3 py-2 text-sm font-semibold" onClick={() => setShowAssessment(true)}>ประเมินมือ</button>

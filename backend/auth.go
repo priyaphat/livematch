@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
@@ -165,7 +166,7 @@ func (a *app) handleAuthRoutes(w http.ResponseWriter, r *http.Request) {
 	action := strings.TrimPrefix(r.URL.Path, "/api/auth/")
 	switch {
 	case r.Method == http.MethodPost && action == "register":
-		a.handleAdminRegister(w, r)
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "กรุณาติดต่อ Backoffice เพื่อสร้างบัญชีแอดมิน"})
 	case r.Method == http.MethodPost && action == "login":
 		a.handleAdminLogin(w, r)
 	case r.Method == http.MethodPost && action == "pos/login":
@@ -237,6 +238,9 @@ func (a *app) handleAdminRegister(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "email and password are required"})
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	hash, err := bcrypt.GenerateFromPassword([]byte(body.Password), bcrypt.DefaultCost)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -280,8 +284,9 @@ func (a *app) handleAdminRegister(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	if err = sendAppEmail(email, "ยืนยันอีเมล LiveMatch", verifyEmailText(r, token), verifyEmailHTML(r, token)); err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "send verification email failed"})
+	if err = sendAppEmail(ctx, email, "ยืนยันอีเมล LiveMatch", verifyEmailText(r, token), verifyEmailHTML(r, token)); err != nil {
+		log.Printf("registration verification email failed: %v", err)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "ส่งอีเมลยืนยันไม่สำเร็จ กรุณาลองสมัครใหม่ภายหลัง", "code": "verification_email_unavailable"})
 		return
 	}
 	if err = tx.Commit(); err != nil {
@@ -586,7 +591,7 @@ func (a *app) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	if err = sendAppEmail(user.Email, "รีเซ็ตรหัสผ่าน LiveMatch", resetPasswordText(r, token), resetPasswordHTML(r, token)); err != nil {
+	if err = sendAppEmail(r.Context(), user.Email, "รีเซ็ตรหัสผ่าน LiveMatch", resetPasswordText(r, token), resetPasswordHTML(r, token)); err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "send reset email failed"})
 		return
 	}
@@ -682,6 +687,8 @@ func (a *app) handleAdminSupervisorRoutes(w http.ResponseWriter, r *http.Request
 		a.writeAdminMe(w, r, user)
 	case r.Method == http.MethodPut && action == "default-settings":
 		a.handleAdminDefaultSettings(w, r, user)
+	case (r.Method == http.MethodGet || r.Method == http.MethodPut) && action == "profile":
+		a.handleOwnAdminProfile(w, r, user)
 	case r.Method == http.MethodPut && action == "profile-branding":
 		a.handleAdminProfileBranding(w, r, user)
 	case r.Method == http.MethodGet && action == "profile-branding/logo/"+user.ID:
@@ -1338,6 +1345,10 @@ func (a *app) handleBackofficeRoutes(w http.ResponseWriter, r *http.Request) {
 		a.handleBackofficeSummary(w, r)
 	case r.Method == http.MethodGet && action == "section":
 		a.handleBackofficeSection(w, r)
+	case r.Method == http.MethodPost && action == "admins":
+		a.handleBackofficeAdminAccount(w, r, backofficeUser, "")
+	case strings.HasPrefix(action, "admins/") && !strings.Contains(strings.TrimPrefix(action, "admins/"), "/") && (r.Method == http.MethodPatch || r.Method == http.MethodDelete):
+		a.handleBackofficeAdminAccount(w, r, backofficeUser, strings.TrimPrefix(action, "admins/"))
 	case r.Method == http.MethodGet && action == "admins":
 		a.handleBackofficeAdmins(w, r)
 	case r.Method == http.MethodGet && action == "admin-options":
@@ -1695,8 +1706,8 @@ func (a *app) handleBackofficeAdminSlipOKUsage(w http.ResponseWriter, r *http.Re
 		return
 	}
 	settings := a.bookingSlipOKSettings(r.Context(), adminID)
-	var used int
-	if err = a.db.QueryRowContext(r.Context(), `select coalesce((select used from slipok_monthly_usage where admin_id=$1 and source_system='booking' and month_start=$2),0)`, adminID, month.Format("2006-01-02")).Scan(&used); err != nil {
+	used, err := a.slipOKMonthlyUsed(r.Context(), adminID, "booking", month)
+	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
@@ -1960,7 +1971,7 @@ func (a *app) handleBackofficeAdmins(w http.ResponseWriter, r *http.Request) {
 	}
 	monthStart := slipOKMonthStart(time.Now())
 	rows, err := a.db.QueryContext(r.Context(), `
-		select u.id,u.email,u.name,u.pos_admin_number,u.verified_at is not null,u.coins,
+		select u.id,u.email,u.name,u.pos_admin_number,u.verified_at is not null,u.disabled_at is not null,u.profile_phone,u.coins,
 			coalesce(sc.sessions,0),to_char(u.created_at at time zone 'Asia/Bangkok','YYYY-MM-DD HH24:MI'),
 			coalesce(d.discount_percent,0),
 			coalesce(bs.slipok_limit_enabled,false),coalesce(bs.slipok_monthly_cap,0),coalesce(su.used,0),
@@ -1989,9 +2000,10 @@ func (a *app) handleBackofficeAdmins(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var id, email, name, createdAt, subID, subStart, subEnd string
 		var posAdminNumber int64
-		var verified, limitEnabled bool
+		var verified, disabled, limitEnabled bool
+		var phone string
 		var coins, sessions, discount, limit, used, subTotal, subUsed int
-		if err := rows.Scan(&id, &email, &name, &posAdminNumber, &verified, &coins, &sessions, &createdAt, &discount, &limitEnabled, &limit, &used, &subID, &subStart, &subEnd, &subTotal, &subUsed); err != nil {
+		if err := rows.Scan(&id, &email, &name, &posAdminNumber, &verified, &disabled, &phone, &coins, &sessions, &createdAt, &discount, &limitEnabled, &limit, &used, &subID, &subStart, &subEnd, &subTotal, &subUsed); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
@@ -2006,7 +2018,7 @@ func (a *app) handleBackofficeAdmins(w http.ResponseWriter, r *http.Request) {
 			remaining = max(0, limit-used)
 		}
 		users = append(users, map[string]any{
-			"id": id, "email": email, "name": name, "posAdminNumber": posAdminNumber, "verified": verified,
+			"id": id, "email": email, "name": name, "posAdminNumber": posAdminNumber, "verified": verified, "disabled": disabled, "phone": phone,
 			"coins": coins, "sessions": sessions, "createdAt": createdAt, "discountPercent": discount, "subscription": subscription,
 			"slipOKUsage": map[string]any{"month": monthStart.Format("2006-01"), "used": used, "limitEnabled": limitEnabled, "limit": limit, "remaining": remaining},
 		})
@@ -2488,7 +2500,7 @@ func (a *app) currentAdmin(ctx context.Context, r *http.Request) (adminUser, boo
 		from admin_sessions s
 		join admin_users u on u.id = s.admin_id
 		where (s.token_hash=$1 or (s.previous_token_hash=$1 and s.previous_valid_until>now()))
-			and s.revoked_at is null and s.idle_expires_at>now() and s.absolute_expires_at>now()
+			and u.disabled_at is null and s.revoked_at is null and s.idle_expires_at>now() and s.absolute_expires_at>now()
 	`, tokenDigest(token)).Scan(&user.ID, &user.Email, &user.Name, &user.POSAdminNumber, &user.Verified, &user.Coins, &user.CreatedAt)
 	return user, err == nil
 }
@@ -2500,7 +2512,7 @@ func (a *app) adminByEmail(ctx context.Context, email string) (adminUser, string
 		select id, email, name, pos_admin_number, password_hash, verified_at is not null, coins,
 			to_char(created_at at time zone 'Asia/Bangkok', 'YYYY-MM-DD HH24:MI')
 		from admin_users
-		where email = $1
+		where email = $1 and disabled_at is null
 	`, email).Scan(&user.ID, &user.Email, &user.Name, &user.POSAdminNumber, &passwordHash, &user.Verified, &user.Coins, &user.CreatedAt)
 	return user, passwordHash, err
 }
@@ -2540,32 +2552,12 @@ func (a *app) adminSessionsQuery(ctx context.Context, adminID string, limit, off
 	}
 	rows, err := a.db.QueryContext(ctx, `
 		select s.id, coalesce(s.name, s.id), coalesce(s.session_type, 'liveMatch'),
-			(select count(*) from players p where p.session_id = s.id and p.active) as players,
-			(select count(*) from players p where p.session_id = s.id and p.active and p.paid) as paid_players,
-			(select count(*) from players p where p.session_id = s.id and p.active and not p.paid) as unpaid_players,
-			(select count(*) from matches m where m.session_id = s.id and m.phase in ('live', 'history') and m.status <> 'cancelled') as matches,
-			(select count(*) from matches m where m.session_id = s.id and m.phase = 'queue') as queue_matches,
-			(select count(*) from matches m where m.session_id = s.id and m.phase = 'live') as live_matches,
-			(select count(*) from matches m where m.session_id = s.id and m.phase = 'history' and m.status <> 'cancelled') as history_matches,
-			case when coalesce(s.session_type, 'liveMatch') = 'liveShare' then
-				(select coalesce(sum(h.quantity), 0) from live_share_hours h where h.session_id = s.id and h.kind = 'shuttle')
-			else
-				(select coalesce(sum(m.shuttles), 0) from matches m where m.session_id = s.id and m.status <> 'cancelled')
-			end as shuttles,
-			case when coalesce(s.session_type, 'liveMatch') = 'liveShare' then
-				(
-					(select count(*) from live_share_hours h where h.session_id = s.id and h.kind = 'court') * coalesce((select ss.court_fee_per_hour from session_settings ss where ss.session_id = s.id), 0)
-				) + (
-					(select coalesce(sum(h.quantity), 0) from live_share_hours h where h.session_id = s.id and h.kind = 'shuttle') * coalesce((select ss.shuttle_fee from session_settings ss where ss.session_id = s.id), 0)
-				) + (
-					coalesce((select ss.session_fee from session_settings ss where ss.session_id = s.id), 0)
-				)
-			else (
-				select coalesce(sum(coalesce((ss.member_entry_fees->>p.member_type_id)::int,case when p.club_member then ss.club_entry_fee else ss.entry_fee end) + p.shuttles * ss.shuttle_fee + ceiling(ss.session_fee::numeric / nullif((select count(*) from players ap where ap.session_id = p.session_id and ap.active), 0))::int), 0)
-				from players p
-				join session_settings ss on ss.session_id = p.session_id
-				where p.session_id = s.id and p.active
-			) end as revenue,
+			coalesce(pstat.players,0),coalesce(pstat.paid_players,0),coalesce(pstat.unpaid_players,0),
+            coalesce(mstat.matches,0),coalesce(mstat.queue_matches,0),coalesce(mstat.live_matches,0),coalesce(mstat.history_matches,0),
+            case when coalesce(s.session_type,'liveMatch')='liveShare' then
+                coalesce((select sum(h.quantity) from live_share_hours h where h.session_id=s.id and h.kind='shuttle'),0)
+            else coalesce(mstat.shuttles,0) end as shuttles,
+            0 as revenue,
 			to_char(s.updated_at at time zone 'Asia/Bangkok', 'YYYY-MM-DD HH24:MI') as updated_at,
 			s.usage_started_at is null as deletable,
 			coalesce(sb.billing_method, ''), coalesce(sb.charged_coin_cost, 0), coalesce(sb.subscription_id, ''),
@@ -2576,6 +2568,16 @@ func (a *app) adminSessionsQuery(ctx context.Context, adminID string, limit, off
 				) else false end as refund_available
 		from sessions s
 		left join session_billing sb on sb.session_id = s.id
+        left join lateral (select count(*) filter(where p.active) players,
+            count(*) filter(where p.active and p.paid) paid_players,
+            count(*) filter(where p.active and not p.paid) unpaid_players
+            from players p where p.session_id=s.id) pstat on true
+        left join lateral (select count(*) filter(where m.phase in ('live','history') and m.status<>'cancelled') matches,
+            count(*) filter(where m.phase='queue') queue_matches,
+            count(*) filter(where m.phase='live') live_matches,
+            count(*) filter(where m.phase='history' and m.status<>'cancelled') history_matches,
+            coalesce(sum(m.shuttles) filter(where m.status<>'cancelled'),0) shuttles
+            from matches m where m.session_id=s.id) mstat on true
 		where s.admin_id = $1`+filterSQL+`
 		order by s.updated_at desc
 		`+paginationSQL, args...)
@@ -3050,7 +3052,7 @@ func clearAdminCookie(w http.ResponseWriter, r *http.Request) {
 	clearSessionCookies(w, r, adminSessionKind)
 }
 
-func sendAppEmail(to, subject, textBody, htmlBody string) error {
+func sendAppEmail(ctx context.Context, to, subject, textBody, htmlBody string) error {
 	host := os.Getenv("SMTP_HOST")
 	port := os.Getenv("SMTP_PORT")
 	from := os.Getenv("SMTP_FROM")
@@ -3087,7 +3089,65 @@ func sendAppEmail(to, subject, textBody, htmlBody string) error {
 		"",
 		"--" + boundary + "--",
 	}, "\r\n")
-	return smtp.SendMail(addr, auth, from, []string{to}, []byte(message))
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return sendSMTPMessage(ctx, addr, host, port == "465", auth, from, to, []byte(message))
+}
+
+func sendSMTPMessage(ctx context.Context, addr, host string, implicitTLS bool, auth smtp.Auth, from, to string, message []byte) error {
+	dialer := &net.Dialer{}
+	var conn net.Conn
+	var err error
+	if implicitTLS {
+		conn, err = (&tls.Dialer{NetDialer: dialer, Config: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}}).DialContext(ctx, "tcp", addr)
+	} else {
+		conn, err = dialer.DialContext(ctx, "tcp", addr)
+	}
+	if err != nil {
+		return fmt.Errorf("SMTP connect: %w", err)
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if deadline, ok := ctx.Deadline(); ok {
+		if err = conn.SetDeadline(deadline); err != nil {
+			return err
+		}
+	}
+	client, err := smtp.NewClient(conn, host)
+	if err != nil {
+		return fmt.Errorf("SMTP greeting: %w", err)
+	}
+	if !implicitTLS {
+		if ok, _ := client.Extension("STARTTLS"); ok {
+			if err = client.StartTLS(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}); err != nil {
+				return fmt.Errorf("SMTP STARTTLS: %w", err)
+			}
+		}
+	}
+	if auth != nil {
+		if err = client.Auth(auth); err != nil {
+			return fmt.Errorf("SMTP auth: %w", err)
+		}
+	}
+	if err = client.Mail(from); err != nil {
+		return fmt.Errorf("SMTP sender: %w", err)
+	}
+	if err = client.Rcpt(to); err != nil {
+		return fmt.Errorf("SMTP recipient: %w", err)
+	}
+	writer, err := client.Data()
+	if err != nil {
+		return fmt.Errorf("SMTP data: %w", err)
+	}
+	if _, err = writer.Write(message); err != nil {
+		return fmt.Errorf("SMTP write: %w", err)
+	}
+	// DATA's final 250 acknowledges delivery. A stalled QUIT must not undo registration.
+	if err = writer.Close(); err != nil {
+		return fmt.Errorf("SMTP delivery: %w", err)
+	}
+	return nil
 }
 
 func formatEmailFrom(name, address string) string {

@@ -131,6 +131,21 @@ func assessmentAverage(levels []assessmentOption, scores map[string]string) stri
 	return levels[(2*sum+count)/(2*count)-1].ID
 }
 
+func completeAssessmentAverage(config assessmentConfig, scores map[string]string) string {
+	activeScores := map[string]string{}
+	for _, evaluator := range config.Evaluators {
+		if evaluator.Inactive {
+			continue
+		}
+		level := scores[evaluator.ID]
+		if level == "" || !slices.ContainsFunc(config.Levels, func(option assessmentOption) bool { return option.ID == level }) {
+			return ""
+		}
+		activeScores[evaluator.ID] = level
+	}
+	return assessmentAverage(config.Levels, activeScores)
+}
+
 const assessmentEntryEligibility = ` e.withdrawn_at is null and e.document_status <> 'rejected'`
 
 const assessmentPublicEligibility = ` e.document_status in ('pending','approved')
@@ -276,6 +291,12 @@ func (a *app) assessmentRows(ctx context.Context, adminID, tid string, public bo
 		from tournament_entries e cross join lateral generate_series(1,case when e.format='doubles' then 2 else 1 end) as slots(slot)
 		left join tournament_divisions d on d.id=e.division_id and d.admin_id=e.admin_id and d.tournament_id=e.tournament_id
 		where e.admin_id=$1 and e.tournament_id=$2 and ` + assessmentEntryEligibility
+	// Approval is paginated. Hydrate full assessment rows only for that page;
+	// a separate narrow identity lookup is needed only when a visible athlete
+	// actually has a phone number that can match another division.
+	if entryIDs != nil {
+		query += ` and e.id=any($3)`
+	}
 	rows, err := a.db.QueryContext(ctx, query+` order by e.created_at,e.id,slot`, adminID, tid, entryIDs)
 	if err != nil {
 		return nil, err
@@ -305,14 +326,42 @@ func (a *app) assessmentRows(ctx context.Context, adminID, tid string, public bo
 			continue
 		}
 		_ = json.Unmarshal(raw, &item.Scores)
-		item.Average = assessmentAverage(config.Levels, item.Scores)
+		item.Average = completeAssessmentAverage(config, item.Scores)
 		items = append(items, item)
 		visiblePhones = append(visiblePhones, phone)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	if entryIDs != nil && len(firstDivisionByPhone) > 0 {
+		identities, queryErr := a.db.QueryContext(ctx, `select d.id,
+			coalesce(nullif(btrim(e.payload->'members'->(slot-1)->>'phone'),''),case when slot=1 then e.payload->>'phone' else e.payload->>'partnerPhone' end,'')
+			from tournament_entries e cross join lateral generate_series(1,case when e.format='doubles' then 2 else 1 end) as slots(slot)
+			join tournament_divisions d on d.id=e.division_id and d.admin_id=e.admin_id and d.tournament_id=e.tournament_id
+			where e.admin_id=$1 and e.tournament_id=$2 and `+assessmentEntryEligibility, adminID, tid)
+		if queryErr != nil {
+			return nil, queryErr
+		}
+		defer identities.Close()
+		for identities.Next() {
+			var divisionID, phone string
+			if err = identities.Scan(&divisionID, &phone); err != nil {
+				return nil, err
+			}
+			phone = assessmentMatchPhone(phone)
+			if first, exists := firstDivisionByPhone[phone]; exists && first != divisionID {
+				multipleDivisions[phone] = true
+			}
+		}
+		if err = identities.Err(); err != nil {
+			return nil, err
+		}
 	}
 	for i, phone := range visiblePhones {
 		items[i].MultipleDivisions = items[i].DivisionID != "" && multipleDivisions[phone]
 	}
-	return items, rows.Err()
+	return items, nil
 }
 
 func (a *app) approvalAssessment(ctx context.Context, adminID, tid string, items []map[string]any) map[string]any {
@@ -607,5 +656,5 @@ func (a *app) saveAssessmentScore(w http.ResponseWriter, r *http.Request, tx *sq
 	}
 	a.tournamentAuditWithIP(ctx, p, tid, "ASSESSMENT_SCORE", "entry", body.EntryID, "",
 		map[string]any{"slot": body.Slot, "evaluatorId": body.EvaluatorID, "levelId": body.LevelID}, clientIP(r))
-	writeJSON(w, 200, map[string]any{"status": "ok", "scores": scores, "average": assessmentAverage(config.Levels, scores)})
+	writeJSON(w, 200, map[string]any{"status": "ok", "scores": scores, "average": completeAssessmentAverage(config, scores)})
 }

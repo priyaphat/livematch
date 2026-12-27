@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
 import QRCode from "qrcode";
+import { bookingSlotPrice } from "../bookingPricing";
 import { compressBookingSlip } from "../imageCompression";
 import {
   CalendarDays,
@@ -109,7 +110,7 @@ const bookingClosedMessage = computed(() => {
 const total = computed(() =>
   selections.value.reduce((sum, item) => {
     const court = state.courts.find((entry) => entry.id === item.courtId);
-    return sum + Number(court?.pricePerInterval || 0);
+    return sum + bookingSlotPrice(court,state.settings,state.date,item.minute);
   }, 0),
 );
 const selectedDuration = computed(
@@ -125,7 +126,7 @@ const bookingItems = computed(() => {
       .sort((a, b) => a - b);
     for (const minute of minutes) {
       const last = result.at(-1);
-      if (last?.courtId === court.id && last.endMinute === minute) {
+      if (last?.courtId === court.id && last.endMinute === minute && bookingSlotPrice(court,state.settings,state.date,last.startMinute) === bookingSlotPrice(court,state.settings,state.date,minute)) {
         last.endMinute = minute + interval;
         last.endAt = localDateTime(minute + interval);
       } else {
@@ -295,7 +296,7 @@ function status(court, minute) {
     };
   if (state.settings.allowPastBooking === false && start < state.now - 60000)
     return { text: "เวลาผ่านแล้ว", tone: "closed" };
-  return { text: "ว่าง", tone: "free" };
+  return { text: state.settings.useSamePrice === false && court.slotPrices && Object.keys(court.slotPrices).length ? `ว่าง ฿${bookingSlotPrice(court,state.settings,state.date,minute)}` : "ว่าง", tone: "free" };
 }
 function isSelected(court, minute) {
   return selections.value.some(
@@ -607,6 +608,7 @@ async function holdBatch() {
       {
         method: "POST",
         body: JSON.stringify({
+          expectedTotal: total.value,
           items: bookingItems.value.map(({ courtId, startAt, endAt }) => ({
             courtId,
             startAt,
@@ -861,7 +863,7 @@ onUnmounted(() => {
                 <tr v-for="court in state.courts" :key="court.id" class="border-b">
                   <th class="public-court-sticky public-court-row-heading">
                     <span>{{ court.name }}</span>
-                    <small>฿{{ court.pricePerInterval }} / ช่วง</small>
+                    <small>{{ state.settings.useSamePrice === false && Object.keys(court.slotPrices || {}).length ? "ราคาตามช่วง" : `฿${court.pricePerInterval} / ช่วง` }}</small>
                   </th>
                   <td v-for="minute in slots" :key="minute" class="public-slot-cell" :data-time="label(minute)">
                     <button
@@ -1046,7 +1048,7 @@ onUnmounted(() => {
               <tr v-for="court in state.courts" :key="court.id" class="border-b">
                 <th class="public-court-sticky public-court-row-heading">
                   <span>{{ court.name }}</span>
-                  <small>฿{{ court.pricePerInterval }} / ช่วง</small>
+                  <small>{{ state.settings.useSamePrice === false && Object.keys(court.slotPrices || {}).length ? "ราคาตามช่วง" : `฿${court.pricePerInterval} / ช่วง` }}</small>
                 </th>
                 <td v-for="minute in slots" :key="minute" class="public-slot-cell" :data-time="label(minute)">
                   <button

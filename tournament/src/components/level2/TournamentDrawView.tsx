@@ -353,6 +353,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
   );
   const [serverPreviewId, setServerPreviewId] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const previewGeneration = useRef(0);
   const [groupFilter, setGroupFilter] = useState<string>('all');
   const [selectedTeam, setSelectedTeam] = useState<PlayerRecord | null>(null);
 
@@ -372,6 +373,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
     // A preview is scoped to one division/format. Keeping it while switching
     // division made Step 2 show teams from the previous division while Steps
     // 3-5 correctly showed the newly selected division.
+    previewGeneration.current++;
     setPreviewGroups(null);
     setServerPreviewId(null);
     setPreviewLoading(false);
@@ -726,7 +728,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
     return { total, finished, live, scheduled, assignedUmpires, missingUmpires };
   }, [groupMatches]);
 
-  const printTournamentDocument = (kind: 'score_sheets' | 'court_schedule' | 'bracket') => {
+  const printTournamentDocument = async (kind: 'score_sheets' | 'court_schedule' | 'bracket') => {
     const escapeHtml = (value: unknown) => String(value ?? '')
       .replaceAll('&', '&amp;')
       .replaceAll('<', '&lt;')
@@ -741,9 +743,23 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
 
     let title = '';
     let content = '';
+    let scoreSheetWindow: Window | null = null;
+    if (kind === 'score_sheets' && !activeDivision) return;
+    let scoreSheetMatches = divisionMatches;
     if (kind === 'score_sheets') {
+      scoreSheetWindow = window.open('', '_blank');
+      if (scoreSheetWindow) scoreSheetWindow.document.body.textContent = 'กำลังโหลดใบบันทึกคะแนน...';
+      try {
+        const params = new URLSearchParams({ tournamentId: tournament.id, view: 'tournament', scoreSheets: 'true', divisionId: activeDivision!.id, format: effectiveFormat });
+        scoreSheetMatches = await apiFetch<MatchRecord[]>(`/api/workspace?${params}`);
+      } catch (error) {
+        scoreSheetWindow?.close();
+        notify('error', error instanceof Error ? error.message : 'โหลดใบบันทึกคะแนนไม่สำเร็จ');
+        return;
+      }
+
       title = `ใบบันทึกคะแนน · ${divisionName}`;
-      content = divisionMatches.map((match) => {
+      content = scoreSheetMatches.map((match) => {
         const setByNumber = new Map(match.sets.map((set) => [set.setNumber, set]));
         const scoreRallies = buildScoreSheetRallies(match.timeline || [], match.format);
         const playerCode = (team: 'A' | 'B', playerIndex: 0 | 1) => `${team}${playerIndex + 1}`;
@@ -847,7 +863,8 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
       .score-sheet{break-after:page;page-break-after:always;min-height:190mm;padding:2mm}.score-sheet:last-child{break-after:auto;page-break-after:auto}.sheet-heading{display:flex;align-items:flex-start;justify-content:space-between;border-bottom:2px solid #111;padding-bottom:5px}.sheet-heading h1{font-size:18px}.eyebrow{font-size:10px;font-weight:700;letter-spacing:.08em}.sheet-code{display:flex;align-items:center;gap:8px;border:2px solid #111;padding:5px 10px}.sheet-code strong{font-size:15px}.score-meta{display:grid;grid-template-columns:1.5fr 1fr 1.35fr .8fr;border:1px solid #222;border-top:0}.score-meta>div{padding:5px 7px;border-right:1px solid #777}.score-meta>div:last-child{border-right:0}.score-meta span,.official-box span,.sign-box span{display:block;font-size:8px;color:#444;margin-bottom:2px}.score-meta b{font-size:10px}.match-summary{display:grid;grid-template-columns:1.25fr .8fr 1.25fr 1fr;gap:6px;margin-top:7px;align-items:stretch}.team-box,.official-box{border:1.5px solid #222;padding:6px;min-height:75px}.team-box{position:relative;text-align:center}.team-tag{position:absolute;top:0;left:0;background:#111;color:#fff;padding:3px 8px;font-weight:700}.team-box h2{font-size:14px;margin:0 0 4px;padding-left:35px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.player-list{font-size:9px;line-height:1.5;border-top:1px solid #aaa;padding-top:3px}.blank-line{border-bottom:1px dotted #999}.official-box{display:grid;grid-template-columns:1fr 1fr;gap:4px 8px}.official-box b{font-size:9px}.set-summary{margin:0;font-size:9px}.set-summary th,.set-summary td{padding:2px 4px;text-align:center;height:15px}.set-summary tfoot th,.set-summary tfoot td{font-size:8px}.score-legend{margin-top:6px;border:1px solid #999;background:#f6f6f6;padding:3px 6px;font-size:6.5px}.score-legend strong{color:#a33}.score-grids{margin-top:4px}.score-grid{table-layout:fixed;margin:0 0 5px;font-size:7px;break-inside:avoid}.score-grid th,.score-grid td{padding:0;text-align:center;border:1px solid #555}.score-grid .set-label{width:42px;font-size:8px;background:#e7eee9}.score-grid .player-col{width:78px}.score-grid .role-col{width:30px}.score-grid .final-col{width:25px;background:#e7eee9}.score-grid .point-title{height:13px;font-size:7px;letter-spacing:.03em}.score-grid .point-headings th{height:11px;font-size:5px;font-weight:400;background:#fafafa}.score-grid tbody th,.score-grid tbody td{height:19px}.score-grid .player-code{width:28px;font-size:9px;background:#fff}.score-grid .player-name{width:78px;padding:0 3px;text-align:left;font-size:6px;white-space:nowrap;overflow:hidden}.score-grid .role-box{background:#fff;font-size:7px;font-weight:800}.score-grid .rally-cell{background:#fff;overflow:hidden;line-height:1;position:relative}.score-grid .team-b-row .rally-cell,.score-grid .team-b-row .role-box,.score-grid .team-b-row .player-code,.score-grid .team-b-row .player-name{background:#dfe3e6}.score-grid .rally-cell b{font-size:7px}.score-grid .rally-cell small{position:absolute;right:1px;bottom:0;font-size:4px}.score-grid .rally-winner{box-shadow:inset 0 0 0 1px #111}.score-grid .final-score{font-size:11px;font-weight:700;background:#fff}.sheet-footer{display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:8px;margin-top:6px}.notes,.sign-box{border:1px solid #555;min-height:28px;padding:4px 6px}.notes b{font-size:8px}.notes span{display:block;border-bottom:1px dotted #777;margin-top:8px}.sign-box{text-align:center}.sign-box b{display:block;font-size:9px;margin-top:7px}@media print{button{display:none}.score-sheet{break-inside:avoid}}
     </style></head><body>${documentHeader}${content}<script>window.addEventListener('load',()=>window.print())<\/script></body></html>`;
     const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
-    const printWindow = window.open(url, '_blank');
+    const printWindow = scoreSheetWindow || (kind !== 'score_sheets' ? window.open(url, '_blank') : null);
+    if (scoreSheetWindow) scoreSheetWindow.location.href = url;
     if (!printWindow) {
 	  // Kiosk/PWA browsers commonly block new tabs. Keep printing usable by
 	  // navigating the current tab to the same generated document; Back returns
@@ -904,6 +921,7 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
   // Draw Preview / Random Generator (Before vs After)
   const buildRandomGroups = async () => {
     if (divisionPlayers.length === 0 || !activeDivision) return;
+    const generation = ++previewGeneration.current;
     setPreviewLoading(true);
     try {
       const preview = await apiFetch<{
@@ -924,13 +942,14 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
           manualFirstRound: isKnockoutOnly && pairingMode === 'manual' ? manualFirstRound : undefined,
         }),
       });
+      if (generation !== previewGeneration.current) return;
       setPreviewGroups(preview.groups);
       setServerPreviewId(preview.previewId);
       if (preview.warnings?.length) notify('warning', preview.warnings.join(' · '));
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'สร้างตัวอย่างสายไม่สำเร็จ');
+      if (generation === previewGeneration.current) notify('error', err instanceof Error ? err.message : 'สร้างตัวอย่างสายไม่สำเร็จ');
     } finally {
-      setPreviewLoading(false);
+      if (generation === previewGeneration.current) setPreviewLoading(false);
     }
   };
 
@@ -1009,6 +1028,8 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
       return;
     }
     let assigned = 0;
+    let conflicts = 0;
+    let unavailable = 0;
     for (let idx = 0; idx < eligibleMatches.length; idx++) {
       const m = eligibleMatches[idx];
       const candidates = tournamentUmpires.filter(
@@ -1026,11 +1047,13 @@ export const TournamentDrawView: React.FC<{ tournament: Tournament }> = ({ tourn
           applyOptimisticMatch(response.match);
           assigned += 1;
         } catch {
-          // skip conflict
+          conflicts++;
         }
+      } else {
+        unavailable++;
       }
     }
-    notify('success', `สุ่มมอบหมายกรรมการอัตโนมัติ ${assigned} คู่ (ข้ามคู่ที่สังกัดสโมสรเดียวกัน)`);
+    notify(conflicts || unavailable ? 'warning' : 'success', `มอบหมายกรรมการสำเร็จ ${assigned} คู่ · ไม่มีกรรมการที่เข้าเงื่อนไข ${unavailable} · บันทึกไม่สำเร็จ ${conflicts}`);
   };
 
   // Advance from Step 3 (Round Robin) -> Step 4 (Knockout Bracket)

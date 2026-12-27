@@ -1,4 +1,4 @@
-import { UserRole } from '../types/tournament';
+import { UserRole, type MatchRecord } from '../types/tournament';
 import { optimizeTournamentImage } from '../utils/imageUpload';
 
 // Kept for compatibility with older components. Identity and permissions are
@@ -58,9 +58,10 @@ export function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> 
     },
   });
 
-  const data = await res.json().catch(() => ({}));
+  const data = await res.json().catch(() => null);
+  if (res.ok && data === null) throw new ApiError('เซิร์ฟเวอร์ส่งข้อมูลไม่สมบูรณ์', 502);
   if (!res.ok) {
-    throw new ApiError(data.error || `HTTP ${res.status}`, res.status, data);
+    throw new ApiError(data?.error || `HTTP ${res.status}`, res.status, data ?? {});
   }
   return data as T;
   })();
@@ -133,6 +134,7 @@ export async function stageCoinSlip(file: Blob) {
 
 export interface QueuedScoreAction {
   scoreEpoch?: string;
+  directorId?: string;
   matchId: string;
   eventId: string;
   type: string;
@@ -142,67 +144,123 @@ export interface QueuedScoreAction {
 }
 
 const OFFLINE_QUEUE_KEY = 'lm_tournament_offline_score_queue';
+const OFFLINE_ITEM_PREFIX = OFFLINE_QUEUE_KEY + ':';
 const OFFLINE_DEAD_LETTER_KEY = 'lm_tournament_offline_score_dead_letter';
 
-export function getOfflineScoreQueue(): QueuedScoreAction[] {
+function readJsonArray<T>(key: string): T[] {
   try {
-    const raw = localStorage.getItem(OFFLINE_QUEUE_KEY);
-    return raw ? JSON.parse(raw) : [];
+    const parsed = JSON.parse(localStorage.getItem(key) || '[]');
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
+}
+
+export function getOfflineScoreQueue(): QueuedScoreAction[] {
+  const items = new Map<string, QueuedScoreAction>();
+  for (const item of readJsonArray<QueuedScoreAction>(OFFLINE_QUEUE_KEY)) {
+    if (item?.eventId) items.set(item.eventId, item);
+  }
+  // Each newly queued action has its own key. Completing a request never
+  // overwrites the array concurrently appended by another tab or scoring tap.
+  for (let index = 0; index < localStorage.length; index++) {
+    const key = localStorage.key(index);
+    if (!key?.startsWith(OFFLINE_ITEM_PREFIX)) continue;
+    try {
+      const item = JSON.parse(localStorage.getItem(key) || 'null') as QueuedScoreAction | null;
+      if (item?.eventId) items.set(item.eventId, item);
+    } catch { /* Preserve unreadable storage for manual recovery. */ }
+  }
+  return [...items.values()].sort((a,b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 export function pushOfflineScoreAction(action: QueuedScoreAction) {
-  const queue = getOfflineScoreQueue();
-  queue.push(action);
-  localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+  localStorage.setItem(OFFLINE_ITEM_PREFIX + action.eventId, JSON.stringify(action));
+}
+
+function removeOfflineAction(eventId: string) {
+  localStorage.removeItem(OFFLINE_ITEM_PREFIX + eventId);
+  const legacy = readJsonArray<QueuedScoreAction>(OFFLINE_QUEUE_KEY);
+  if (legacy.some(item => item.eventId === eventId)) {
+    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(legacy.filter(item => item.eventId !== eventId)));
+  }
 }
 
 export function clearOfflineScoreQueue() {
-  localStorage.removeItem(OFFLINE_QUEUE_KEY);
+  for (const item of getOfflineScoreQueue()) removeOfflineAction(item.eventId);
 }
 
-export function getOfflineScoreDeadLetters(): Array<QueuedScoreAction & { reason: string; status: number }> {
-  try {
-    return JSON.parse(localStorage.getItem(OFFLINE_DEAD_LETTER_KEY) || '[]');
-  } catch {
-    return [];
+type DeadScoreAction = QueuedScoreAction & { reason: string; status: number };
+
+export function getOfflineScoreDeadLetters(): DeadScoreAction[] {
+  return readJsonArray<DeadScoreAction>(OFFLINE_DEAD_LETTER_KEY);
+}
+
+export function acknowledgeOfflineScoreDeadLetters(directorId: string, assignedIds: readonly string[]) {
+  localStorage.setItem(OFFLINE_DEAD_LETTER_KEY, JSON.stringify(getOfflineScoreDeadLetters().filter(item =>
+    !belongsToDirector(item, directorId, assignedIds))));
+}
+
+export function belongsToDirector(item: QueuedScoreAction, directorId: string, assignedIds: readonly string[]) {
+  return item.directorId ? item.directorId === directorId : assignedIds.includes(item.matchId);
+}
+
+function storeDeadLetter(item: QueuedScoreAction, reason: string, status: number, directorId: string) {
+  const dead = getOfflineScoreDeadLetters();
+  if (!dead.some(previous => previous.eventId === item.eventId)) {
+    localStorage.setItem(OFFLINE_DEAD_LETTER_KEY, JSON.stringify([...dead, { ...item, directorId, reason, status }]));
   }
+  removeOfflineAction(item.eventId);
 }
 
-export async function flushOfflineScoreQueue(): Promise<number> {
-  const queue = getOfflineScoreQueue();
-  if (queue.length === 0) return 0;
+type FlushResult = { flushed: number; rejected: number; transientFailure: boolean };
+const activeFlushes = new Map<string, Promise<FlushResult>>();
 
-  const remaining: QueuedScoreAction[] = [];
-  let flushed = 0;
-
-  for (const item of queue) {
-    try {
-      await apiFetch(`/api/director/matches/${item.matchId}/event`, {
-        method: 'POST',
-        body: JSON.stringify({
-          eventId: item.eventId,
-          type: item.type,
-          payload: item.payload,
-          expectedVersion: item.expectedVersion,
-          scoreEpoch: item.scoreEpoch,
-        }),
-      });
-      flushed += 1;
-    } catch (err) {
-      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
-				const dead = getOfflineScoreDeadLetters();
-				dead.push({ ...item, reason: err.message, status: err.status });
-				localStorage.setItem(OFFLINE_DEAD_LETTER_KEY, JSON.stringify(dead.slice(-100)));
-				// Keep deterministic failures visible for explicit reconciliation.
-        continue;
+export function flushOfflineScoreQueue(
+  directorId: string, assignedIds: readonly string[],
+  onMatch?: (match: MatchRecord, rejected: boolean) => void,
+): Promise<FlushResult> {
+  const current = activeFlushes.get(directorId);
+  if (current) return current;
+  const run = async (): Promise<FlushResult> => {
+    const result: FlushResult = { flushed: 0, rejected: 0, transientFailure: false };
+    for (;;) {
+      const item = getOfflineScoreQueue().find(entry => belongsToDirector(entry, directorId, assignedIds));
+      if (!item) return result;
+      try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 12000);
+        const response = await apiFetch<{ match: MatchRecord }>(`/api/director/matches/${encodeURIComponent(item.matchId)}/event`, {
+          method: 'POST', signal: controller.signal,
+          body: JSON.stringify({
+            eventId: item.eventId, type: item.type, payload: item.payload,
+            expectedVersion: item.expectedVersion, scoreEpoch: item.scoreEpoch,
+          }),
+        }).finally(() => clearTimeout(timeout));
+        if (!response.match?.id) throw new ApiError('เซิร์ฟเวอร์ยังไม่ยืนยันคะแนน', 502);
+        removeOfflineAction(item.eventId);
+        result.flushed++;
+        if (response.match) onMatch?.(response.match, false);
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status >= 500 || [401, 408, 425, 429].includes(error.status)) {
+          // A timeout may have committed. Retain its event ID and stop at the
+          // predecessor so the following score cannot overtake it.
+          result.transientFailure = true;
+          return result;
+        }
+        const affected = getOfflineScoreQueue().filter(entry => entry.matchId === item.matchId && belongsToDirector(entry, directorId, assignedIds));
+        for (const entry of affected) {
+          storeDeadLetter(entry, entry.eventId === item.eventId ? error.message : 'รายการก่อนหน้าขัดแย้ง กรุณาตรวจสอบคะแนน', error.status, directorId);
+          result.rejected++;
+        }
+        if (error.data.match) onMatch?.(error.data.match as MatchRecord, true);
       }
-      remaining.push(item);
     }
-  }
-
-  localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(remaining));
-  return flushed;
+  };
+  const operation = typeof navigator !== 'undefined' && typeof navigator.locks?.request === 'function'
+    ? navigator.locks.request('lm-tournament-score-' + directorId, run)
+    : run();
+  activeFlushes.set(directorId, operation);
+  void operation.then(() => activeFlushes.delete(directorId), () => activeFlushes.delete(directorId));
+  return operation;
 }

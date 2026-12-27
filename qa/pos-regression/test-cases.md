@@ -83,6 +83,7 @@
 | POS-BILL-005 | P1 | เข้าหน้าจัดการบิล | เปิดแท็บพักบิลแล้วสลับไปแท็บประวัติ | แท็บพักบิลเรียกเฉพาะ receivables; แท็บประวัติเรียกเฉพาะ payment-history และหยุด polling ของอีกแท็บ | Playwright | Chromium/Network |
 | POS-BILL-006 | P1 | มีบิลพักยอดของสมาชิก | ดึงบิลกลับไปแก้ไขแล้วกดพักบิล | แสดงชื่อเจ้าของเดิม พักกลับชื่อเดิมทันที และไม่เปิด modal เลือกสมาชิก | Playwright | Chromium/API |
 | POS-BILL-007 | P2 | มีบิลพักยอดอย่างน้อย 2 บิล | เลือกหลายบิล | แถบคำสั่งมีเฉพาะชำระรวม ไม่มีรวมเข้าตะกร้าหรือลบหลายบิล | Playwright | Chromium |
+| POS-BILL-008 | P1 | มีบิลพักยอดหลายหน้าและจำลองการชำระบางบิลไม่สำเร็จ | เลือกข้ามหน้าและค้นหา ชำระรวม แล้วลองใหม่เฉพาะบิลที่ล้มเหลว | การเลือกยังอยู่เมื่อค้นหาหรือเปลี่ยนหน้า ชำระซ้ำเฉพาะบิลที่ไม่สำเร็จ | Playwright | Chromium |
 | POS-XMATCH-001 | P1 | Match-only linked member | เปิด receivables POS | เห็น Match charge แม้ POS = 0 | Playwright | API |
 | POS-XMATCH-002 | P1 | Multiple linked players | เปิด receivables | สมาชิกมีค่า Match ทุกคนขึ้น; guest ไม่รวม | Playwright | API |
 | POS-XMATCH-003 | P1 | Match + shuttle + POS | เปิดรายละเอียดสองระบบ | ค่าสนาม ลูกแบด session และชื่อสินค้าแสดงครบ | Vitest | Match |
@@ -124,3 +125,8 @@
 | POS-AUDIT-002 | P1 | Owner และ Staff | Login fail/success/logout, เปลี่ยนสิทธิ์, reset PIN และแก้ Setting | มี event/actor/reason ครบ โดยไม่เก็บ password, PIN, PromptPay ID เต็ม หรือ image data | Go | API/PostgreSQL |
 | POS-MON-001 | P1 | Backend ทำงาน | ยิง API ให้เกิด 409/429/500 และ slow request | ตอบ X-Request-ID, เก็บ status/latency percentile/route และค้น recent error ด้วย Request ID ได้ | Go | API |
 | POS-LOAD-001 | P1 | QA หรือ staging ผ่าน Reverse Proxy | จำลอง 20+ จอ polling แบบ jitter และ synchronized | p95 ≤2s, error ≤1%, ไม่มี polling 429/5xx และผลล้มเหลวมี Request ID | Node load | API/Reverse Proxy |
+| POS-APPEARANCE-001 | P1 | QA owner, legacy color support simulated | เลือกสี 6 แบบและโหมดการแสดงผล แล้วเปิดหน้าชำระเงิน | สีที่เลือกบันทึกในเครื่องและปุ่มชำระเงินแสดงสีถูกต้อง | Playwright | Chromium |
+| POS-APPEARANCE-002 | P1 | QA owner, Android print mocked | ตั้งค่าเครื่องพิมพ์และทดสอบผ่าน Android Print | สร้างเอกสารพิมพ์และเรียก window.print | Playwright | Chromium |
+| POS-APPEARANCE-003 | P0 | QA owner, legacy mode | เปิดเมนู POS ทุกเมนูทั้ง Light/Dark และตรวจ CSS ที่ compile | สี โครงหน้า และแต่ละเมนูแสดงผลได้โดยไม่มี cascade layer | Playwright | Chromium |
+| POS-STOCK-022 | P0 | QA product has documented unit cost | เปลี่ยนจำนวนรับเข้าเริ่มต้นจาก 10 เป็น 180 ชิ้นและทดลองแก้ยอดรวม | คำนวณยอดตั้งต้นใหม่ตามจำนวน และคงยอดรวมเมื่อผู้ใช้กรอกเอง | Playwright | Chromium |
+| POS-RPT-011 | P1 | QA owner มีรายการขาย | เปิด POS + LiveMatch และดาวน์โหลด Excel | ราคาขายและกำไรเป็นคอลัมน์ตัวเลขทศนิยมสองตำแหน่ง | Playwright | Chromium |

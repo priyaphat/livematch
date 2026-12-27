@@ -144,6 +144,7 @@ type slipOKMonthlyUsage struct {
 	LimitEnabled bool         `json:"limitEnabled"`
 	CapReached   bool         `json:"capReached"`
 	Provider     *slipOKQuota `json:"provider,omitempty"`
+	Error        string       `json:"error,omitempty"`
 }
 
 func slipOKMonthStart(now time.Time) time.Time {
@@ -151,10 +152,21 @@ func slipOKMonthStart(now time.Time) time.Time {
 	return time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, bangkokLocation)
 }
 
+func (a *app) slipOKMonthlyUsed(ctx context.Context, adminID, source string, month time.Time) (int, error) {
+	var used int
+	err := a.db.QueryRowContext(ctx, `select coalesce((select used from slipok_monthly_usage where admin_id=$1 and source_system=$2 and month_start=$3),0)`, adminID, source, month.Format("2006-01-02")).Scan(&used)
+	return used, err
+}
+
 func (a *app) slipOKUsage(ctx context.Context, adminID, source string, settings slipOKSettings, includeProvider bool) slipOKMonthlyUsage {
 	month := slipOKMonthStart(time.Now())
 	result := slipOKMonthlyUsage{Month: month.Format("2006-01"), Limit: max(0, settings.MonthlyCap), LimitEnabled: settings.LimitEnabled}
-	_ = a.db.QueryRowContext(ctx, `select coalesce((select used from slipok_monthly_usage where admin_id=$1 and source_system=$2 and month_start=$3),0)`, adminID, source, month.Format("2006-01-02")).Scan(&result.Used)
+	used, err := a.slipOKMonthlyUsed(ctx, adminID, source, month)
+	if err != nil {
+		result.Error = "โหลดจำนวนการตรวจสลิปไม่สำเร็จ"
+		return result
+	}
+	result.Used = used
 	if result.LimitEnabled {
 		remaining := max(0, result.Limit-result.Used)
 		result.Remaining = &remaining
@@ -201,8 +213,10 @@ func (a *app) reserveSlipOKUsage(ctx context.Context, adminID, source string, se
 	return true, usage, nil
 }
 
-func (a *app) releaseSlipOKUsage(ctx context.Context, adminID, source string) {
-	month := slipOKMonthStart(time.Now()).Format("2006-01-02")
+func (a *app) releaseSlipOKUsage(ctx context.Context, adminID, source, reservedMonth string) {
+	month := reservedMonth + "-01"
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
 	_, _ = a.db.ExecContext(ctx, `update slipok_monthly_usage set used=greatest(0,used-1),updated_at=now() where admin_id=$1 and source_system=$2 and month_start=$3`, adminID, source, month)
 }
 
@@ -326,7 +340,11 @@ func (a *app) checkSlipOK(ctx context.Context, settings slipOKSettings, slipData
 		meta = logMeta[0]
 	}
 	defer func() {
-		a.recordSlipOKLog(meta, http.MethodPost, endpoint, expectedAmount, requestPayload, httpStatus, responsePayload, result, startedAt)
+		method := http.MethodPost
+		if !result.Sent {
+			method = "PRECHECK"
+		}
+		a.recordSlipOKLog(meta, method, endpoint, expectedAmount, requestPayload, httpStatus, responsePayload, result, startedAt)
 	}()
 	raw, err := decodeDataURL(slipDataURL)
 	if err != nil {

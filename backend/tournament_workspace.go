@@ -58,6 +58,7 @@ const tournamentEntrySummaryFieldsSQL = `jsonb_build_object(
 	'registrationSource',case when source in ('online','public') then 'online' else source end,
 	'documentStatus',document_status, 'paymentStatus',payment_status, 'waitingList',waiting_list,
 	'waitingPosition',waiting_position, 'checkedIn',checked_in, 'withdrawn',withdrawn_at is not null,
+	'noShow',case when payload->>'noShow'='true' then true else false end,
 	'amountPaid',amount_paid_satang::numeric/100, 'amountDue',greatest(amount_due_satang-amount_paid_satang,0)::numeric/100,
 	'firstName',coalesce(payload->>'firstName',''), 'lastName',coalesce(payload->>'lastName',''),
 	'nickname',payload->>'nickname', 'partnerName',payload->>'partnerName', 'partnerNickname',payload->>'partnerNickname',
@@ -71,6 +72,19 @@ const tournamentEntrySummaryFieldsSQL = `jsonb_build_object(
 		'lastName',coalesce(m->>'lastName',''),'nickname',m->>'nickname') order by member_order)
 		from jsonb_array_elements(case when jsonb_typeof(payload->'members')='array' then payload->'members' else '[]'::jsonb end)
 		with ordinality as member(m,member_order)),'[]'::jsonb))||` + tournamentEntryImagesSQL
+
+// Dashboard and settings only need aggregate inputs, not names, image
+// references, slip metadata or expanded member records.
+const tournamentEntryDashboardSQL = `jsonb_build_object(
+	'tournamentId',tournament_id,'divisionId',coalesce(division_id,''),
+	'documentStatus',document_status,'paymentStatus',payment_status,
+	'checkedIn',checked_in,'withdrawn',withdrawn_at is not null,
+	'amountPaid',amount_paid_satang::numeric/100,
+	'amountDue',greatest(amount_due_satang-amount_paid_satang,0)::numeric/100,
+	'gender',payload->>'gender')`
+
+const tournamentEntrySettingsSQL = `jsonb_build_object(
+	'tournamentId',tournament_id,'divisionId',coalesce(division_id,''))`
 
 const tournamentEntrySummarySQL = tournamentEntrySummaryFieldsSQL + `||jsonb_build_object('hasSlip',` + tournamentSlipExistsSQL + `)`
 
@@ -271,9 +285,34 @@ func (a *app) tournamentWorkspace(w http.ResponseWriter, r *http.Request) {
 			'clubAffiliation',payload->>'clubAffiliation')
 			from tournament_officials where admin_id=$1 and tournament_id=$2 order by created_at,id`,
 	}
+	if view == "home" {
+		queries["players"] = `select id,` + tournamentEntryDashboardSQL + ` from tournament_entries where admin_id=$1 and tournament_id=$2 order by created_at,id`
+	}
+	if view == "setting" {
+		queries["players"] = `select id,` + tournamentEntrySettingsSQL + ` from tournament_entries where admin_id=$1 and tournament_id=$2 order by created_at,id`
+	}
 	if view == "home" || view == "tournament" || view == "report" {
-		queries["matches"] = `select id,payload||jsonb_build_object('version',version)
+		projection := `payload`
+		if r.URL.Query().Get("compact") == "true" {
+			projection = `(payload - 'timeline') || jsonb_build_object('timeline','[]'::jsonb)`
+		}
+		queries["matches"] = `select id,` + projection + `||jsonb_build_object('version',version)
 			from tournament_matches where admin_id=$1 and tournament_id=$2 order by created_at,id`
+	}
+	if view == "tournament" && r.URL.Query().Get("scoreSheets") == "true" {
+		divisionID, format := r.URL.Query().Get("divisionId"), r.URL.Query().Get("format")
+		if divisionID == "" || (format != "singles" && format != "doubles") {
+			writeJSON(w, 400, map[string]string{"error": "กรุณาระบุระดับมือและประเภทการแข่งขัน"})
+			return
+		}
+		items, queryErr := a.tournamentPayloadRows(ctx, `select id,payload||jsonb_build_object('version',version) from tournament_matches
+			where admin_id=$1 and tournament_id=$2 and division_id=$3 and payload->>'format'=$4 order by created_at,id`, p.AdminID, id, divisionID, format)
+		if queryErr != nil {
+			writeJSON(w, 500, map[string]string{"error": "โหลดใบบันทึกคะแนนไม่สำเร็จ"})
+			return
+		}
+		writeJSON(w, 200, items)
+		return
 	}
 	if view == "member" || view == "approval" || view == "assessment" {
 		delete(queries, "players")
@@ -296,6 +335,11 @@ func (a *app) tournamentWorkspace(w http.ResponseWriter, r *http.Request) {
 			from tournament_entries where admin_id=$1 and tournament_id=$2 order by created_at,id`
 		queries["drawRevisions"] = `select id::text,snapshot from tournament_draw_revisions
 			where admin_id=$1 and tournament_id=$2 order by created_at,id`
+		if r.URL.Query().Get("compact") == "true" {
+			queries["drawRevisions"] = `select id::text,jsonb_build_object('version',version,'summary',coalesce(snapshot->>'summary',''),
+				'createdBy',coalesce(snapshot->>'createdBy',created_by),'createdAt',coalesce(snapshot->>'createdAt',created_at::text))
+				from tournament_draw_revisions where admin_id=$1 and tournament_id=$2 order by created_at,id`
+		}
 	}
 	if view == "report" {
 		queries["incidents"] = `select id,jsonb_build_object('tournamentId',tournament_id,'type',incident_type,

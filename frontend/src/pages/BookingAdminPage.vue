@@ -1,6 +1,8 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
 import QRCode from "qrcode";
+import BookingPricingEditor from "../components/BookingPricingEditor.vue";
+import { bookingSlotPrice, bookingDateTimePrice } from "../bookingPricing";
 import {
   ArrowLeft,
   BarChart3,
@@ -43,6 +45,10 @@ const state = reactive({
 });
 const settings = reactive({});
 const savedScheduleSettings = reactive({});
+const settingsBaseline = ref({});
+const settingsFormError = ref("");
+const settingsUploadBusy = reactive(new Set());
+const slipQuotaLoading = ref(false);
 const courts = ref([]);
 const activeTab = ref("pending");
 const settingsTab = ref("booking");
@@ -65,6 +71,11 @@ const telegramCheckError = ref("");
 const lastUpdated = ref(null);
 const scheduleScroll = ref(null);
 const newCourt = reactive({ name: "", pricePerInterval: 100 });
+const courtEditor = ref(null);
+const courtDeleteTarget = ref(null);
+const sharedCourtPrice = computed(() => courts.value.find(court => !court.deleted)?.pricePerInterval ?? null);
+const courtEditorBusy = computed(() => courtEditor.value?.id ? courtBusy.has(courtEditor.value.id) : actionBusy.addCourt);
+const courtEditorUsesSharedPrice = computed(() => !!savedScheduleSettings.useSamePrice && sharedCourtPrice.value !== null);
 const historyItems = ref([]);
 const historyLoading = ref(false);
 const historyPage = ref(1);
@@ -141,15 +152,33 @@ function setCourtBusy(id, busy) {
   else courtBusy.delete(id);
 }
 const settingsTabs = [
-  { id: "booking", label: "ตารางและกติกา" },
-  { id: "payment", label: "การรับชำระ" },
-  { id: "slipok", label: "Auto Slip" },
-  { id: "security", label: "Blacklist และความปลอดภัย" },
-  { id: "display", label: "การแสดงผล" },
+  { id: "booking", label: "ตารางและกติกา", description: "ตั้งเวลาเปิดสนาม เวลารับจอง และเงื่อนไขการจองของลูกค้า", icon: CalendarDays },
+  { id: "payment", label: "การรับชำระ", description: "กำหนด QR รับเงินและการแจ้งเตือนผ่าน Telegram", icon: Coins },
+  { id: "slipok", label: "Auto Slip", description: "ตั้งค่าตรวจสลิปอัตโนมัติและโควตาการใช้งาน", icon: CheckCircle2 },
+  { id: "security", label: "Blacklist และความปลอดภัย", description: "กำหนดนโยบายบล็อกบัญชีที่ส่งสลิปผิดปกติ", icon: ShieldCheck },
+  { id: "display", label: "การแสดงผล", description: "ปรับโลโก้ ข้อความแจ้งเตือน และข้อมูลบนหน้าจองลูกค้า", icon: Eye },
   { id: "courts", label: "จัดการสนาม" },
 ];
+const selectedSettingsTab = computed(() => settingsTabs.find(item => item.id === settingsTab.value));
+const editableSettingsKeys = [
+  "openTime", "closeTime", "intervalMinutes", "allowOvernight", "bookingPaused",
+  "bookingAcceptanceEnabled", "bookingAcceptanceOpenTime", "bookingAcceptanceCloseTime",
+  "allowPastBooking", "singleSlotPurchaseEnabled", "paymentQrMode", "promptPayType",
+  "promptPayId", "paymentQrImage", "promptPayReceiverName", "telegramBotToken", "telegramChatId",
+  "slipOKEnabled", "slipOKBranchId", "slipOKApiKey", "slipOKLimitEnabled", "slipOKMonthlyCap",
+  "blockAccountEnabled", "blockDurationMinutes", "showBookerName", "logoData", "popupEnabled", "popupImage",
+];
+const changedSettingsKeys = computed(() => editableSettingsKeys.filter(key => settings[key] !== settingsBaseline.value[key]));
+const settingsDirty = computed(() => changedSettingsKeys.value.length > 0);
 function paymentSettingsDraft(value = {}) {
-  const draft = { ...value };
+  const draft = {
+    logoData: "",
+    popupImage: "",
+    paymentQrImage: "",
+    ...value,
+    telegramBotToken: "",
+    slipOKApiKey: "",
+  };
   if (!["mobile", "national_id", "ewallet"].includes(draft.promptPayType)) {
     draft.promptPayType = "mobile";
     draft.promptPayId = "";
@@ -160,8 +189,19 @@ function paymentSettingsDraft(value = {}) {
 function changePaymentQRType(event) {
   settings.promptPayType = event.target.value;
   settings.promptPayId = "";
+  clearPaymentTest();
+}
+
+function clearPaymentTest() {
   paymentTestQr.value = "";
   paymentTestError.value = "";
+}
+
+function resetSettingsDraft() {
+  Object.assign(settings, settingsBaseline.value);
+  settingsStatus.value = "";
+  settingsFormError.value = "";
+  clearPaymentTest();
 }
 
 function currentPaymentTarget() {
@@ -332,7 +372,7 @@ const repeatDayCount = computed(() => {
 const editorDailyTotal = computed(() =>
   editorSlots.value.reduce((sum, slot) => {
     const court = courts.value.find((item) => item.id === slot.courtId);
-    return sum + Number(court?.pricePerInterval || 0);
+    return sum + bookingSlotPrice(court,savedScheduleSettings,state.date,slot.minute);
   }, 0),
 );
 const repeatedEditorItems = computed(() => {
@@ -350,7 +390,7 @@ const repeatedEditorItems = computed(() => {
   }
   return result;
 });
-const editorTotal = computed(() => editorDailyTotal.value * repeatDayCount.value);
+const editorTotal = computed(() => repeatedEditorItems.value.reduce((sum,item)=>sum+bookingDateTimePrice(courts.value.find(c=>c.id===item.courtId),savedScheduleSettings,item.startAt),0));
 const publicLink = computed(() =>
   savedScheduleSettings.publicToken
     ? `${window.location.origin}/booking/${savedScheduleSettings.publicToken}`
@@ -489,7 +529,7 @@ function cell(court, minute) {
       item: closure,
       label: closure.note ? `ปิดสนาม\n${closure.note}` : "ปิดสนาม",
     };
-  return { kind: "free", label: `ว่าง ฿${court.pricePerInterval}` };
+  return { kind: "free", label: `ว่าง ฿${bookingSlotPrice(court,savedScheduleSettings,state.date,minute)}` };
 }
 
 function isEditorSlot(court, minute) {
@@ -525,8 +565,11 @@ function applyOverview(
   pendingPage.value = Math.min(pendingPage.value, pendingTotalPages.value);
   if (includeConfiguration || !settingsReady) {
     Object.assign(savedScheduleSettings, data.settings || {});
-    if (replaceSettingsDraft || !settingsReady)
-      Object.assign(settings, paymentSettingsDraft(data.settings));
+    if (replaceSettingsDraft || !settingsReady) {
+      const draft = paymentSettingsDraft(data.settings);
+      Object.assign(settings, draft);
+      settingsBaseline.value = { ...draft };
+    }
     courts.value = (data.courts || []).map((court) => ({ ...court }));
     settingsReady = true;
   }
@@ -949,9 +992,10 @@ async function submitReview() {
 }
 
 async function saveSettings() {
-  if (actionBusy.settings) return;
+  if (actionBusy.settings || settingsUploadBusy.size) return;
   actionBusy.settings = true;
   settingsStatus.value = "";
+  settingsFormError.value = "";
   try {
     const payload = { ...settings };
     // Automatic incidents are account-scoped. IP blocking remains an explicit
@@ -959,11 +1003,11 @@ async function saveSettings() {
     payload.blockIPEnabled = false;
     if (payload.paymentQrMode !== "uploaded" && payload.promptPayId)
       Object.assign(payload, currentPaymentTarget());
-    if (payload.logoData === savedScheduleSettings.logoData)
+    if (payload.logoData === settingsBaseline.value.logoData)
       delete payload.logoData;
-    if (payload.popupImage === savedScheduleSettings.popupImage)
+    if (payload.popupImage === settingsBaseline.value.popupImage)
       delete payload.popupImage;
-    if (payload.paymentQrImage === savedScheduleSettings.paymentQrImage)
+    if (payload.paymentQrImage === settingsBaseline.value.paymentQrImage)
       delete payload.paymentQrImage;
     await props.apiRequest("/api/admin/booking/settings", {
       method: "PUT",
@@ -974,16 +1018,26 @@ async function saveSettings() {
     await loadSlipOKQuota();
     showAdminToast("บันทึกการตั้งค่าแล้ว");
   } catch (error) {
-    state.error = error.message;
+    settingsFormError.value = error.message || "บันทึกการตั้งค่าไม่สำเร็จ";
     showAdminToast(error.message || "บันทึกการตั้งค่าไม่สำเร็จ", "error");
   } finally {
     actionBusy.settings = false;
   }
 }
 
+async function refreshAfterPricingSave() {
+  const unsaved = Object.fromEntries(changedSettingsKeys.value.map(key => [key, settings[key]]));
+  await loadOverview(false, true, true);
+  Object.assign(settings, unsaved);
+  showAdminToast("บันทึกราคาแล้ว");
+}
+
 async function loadSlipOKQuota() {
-  try { Object.assign(slipOKQuota, await props.apiRequest('/api/admin/booking/slipok-quota')); }
+  if (slipQuotaLoading.value) return;
+  slipQuotaLoading.value = true;
+  try { Object.assign(slipOKQuota, { error: "" }, await props.apiRequest('/api/admin/booking/slipok-quota')); }
   catch (error) { slipOKQuota.error = error.message || 'ตรวจสอบโควตาไม่สำเร็จ'; }
+  finally { slipQuotaLoading.value = false; }
 }
 
 async function checkTelegramConnection() {
@@ -1058,7 +1112,7 @@ async function revokeBlock(block) {
 }
 
 async function addCourt() {
-  if (actionBusy.addCourt) return;
+  if (actionBusy.addCourt) return false;
   actionBusy.addCourt = true;
   try {
     await props.apiRequest("/api/admin/booking/courts", {
@@ -1068,36 +1122,43 @@ async function addCourt() {
     newCourt.name = "";
     await loadOverview(false, true);
     showAdminToast("เพิ่มสนามแล้ว");
+    return true;
   } catch (error) {
     state.error = error.message;
     showAdminToast(error.message || "เพิ่มสนามไม่สำเร็จ", "error");
+    return false;
   } finally {
     actionBusy.addCourt = false;
   }
 }
 
 async function updateCourt(court) {
-  if (courtBusy.has(court.id)) return;
+  if (courtBusy.has(court.id)) return false;
   setCourtBusy(court.id, true);
   try {
     await props.apiRequest(`/api/admin/booking/courts/${court.id}`, {
       method: "PATCH",
-      body: JSON.stringify(court),
+      body: JSON.stringify({
+        name: court.name,
+        pricePerInterval: savedScheduleSettings.useSamePrice && sharedCourtPrice.value !== null ? sharedCourtPrice.value : court.pricePerInterval,
+        active: court.active,
+      }),
     });
     await loadOverview(false, true);
     showAdminToast(`บันทึก ${court.name} แล้ว`);
+    return true;
   } catch (error) {
     state.error = error.message;
     await loadOverview(false, true);
     showAdminToast(error.message || "บันทึกสนามไม่สำเร็จ", "error");
+    return false;
   } finally {
     setCourtBusy(court.id, false);
   }
 }
 
 async function deleteCourt(court) {
-  if (courtBusy.has(court.id)) return;
-  if (!window.confirm(`ลบ ${court.name}? หากสนามนี้มีประวัติใช้งาน ระบบจะปิดใช้งานแทน`)) return;
+  if (courtBusy.has(court.id)) return false;
   setCourtBusy(court.id, true);
   try {
     const result = await props.apiRequest(`/api/admin/booking/courts/${court.id}`, {
@@ -1108,28 +1169,62 @@ async function deleteCourt(court) {
       : `สนาม ${court.name} มีประวัติใช้งาน จึงปิดใช้งานแทน`;
     await loadOverview(false, true);
     showAdminToast(settingsStatus.value);
+    return true;
   } catch (error) {
     state.error = error.message;
     showAdminToast(error.message || "ลบสนามไม่สำเร็จ", "error");
+    return false;
   } finally {
     setCourtBusy(court.id, false);
   }
 }
 
-async function fileData(event, key, maxSize) {
-  const file = event.target.files?.[0];
-  if (!file || file.size > maxSize) {
-    state.error = "ไฟล์ใหญ่เกินกำหนด";
+function openCourtEditor(court = null) {
+  courtEditor.value = court
+    ? { id: court.id, name: court.name, pricePerInterval: court.pricePerInterval, active: court.active }
+    : { id: "", name: "", pricePerInterval: sharedCourtPrice.value ?? newCourt.pricePerInterval, active: true };
+}
+
+async function saveCourtEditor() {
+  const draft = courtEditor.value;
+  if (!draft || courtEditorBusy.value) return;
+  const price = courtEditorUsesSharedPrice.value ? sharedCourtPrice.value : Number(draft.pricePerInterval);
+  if (!draft.name.trim() || draft.pricePerInterval === "" || !Number.isInteger(price) || price < 0 || price > 1000000) {
+    showAdminToast("กรุณาระบุชื่อสนามและราคาจำนวนเต็ม 0–1,000,000 บาท", "error");
     return;
   }
+  let saved;
+  if (draft.id) saved = await updateCourt({ ...draft, pricePerInterval: price });
+  else {
+    Object.assign(newCourt, { name: draft.name.trim(), pricePerInterval: price });
+    saved = await addCourt();
+  }
+  if (saved) courtEditor.value = null;
+}
+
+async function confirmCourtDelete() {
+  if (courtDeleteTarget.value && await deleteCourt(courtDeleteTarget.value)) courtDeleteTarget.value = null;
+}
+
+async function fileData(event, key, maxSize) {
+  const file = event.target.files?.[0];
   event.target.value = "";
+  if (!file || settingsUploadBusy.has(key)) return;
+  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > maxSize) {
+    settingsFormError.value = "รองรับ PNG, JPEG และ WebP ขนาดไม่เกิน 2 MB";
+    return;
+  }
+  settingsUploadBusy.add(key);
+  settingsFormError.value = "";
   const body = new FormData();
   body.append("file", file);
   try {
     const uploaded = await props.apiRequest("/api/media/stage?kind=booking_branding", { method: "POST", body });
     settings[key] = uploaded.url;
   } catch (error) {
-    state.error = error.message || "บันทึกรูปไม่สำเร็จ";
+    settingsFormError.value = error.message || "บันทึกรูปไม่สำเร็จ";
+  } finally {
+    settingsUploadBusy.delete(key);
   }
 }
 
@@ -1892,7 +1987,7 @@ onUnmounted(() => {
 
     <div v-else-if="activeTab === 'settings'" class="grid gap-4">
       <nav
-        class="flex gap-2 overflow-x-auto rounded-xl border bg-white p-2 dark:border-stone-700 dark:bg-stone-900"
+        class="booking-settings-nav flex gap-2 overflow-x-auto rounded-xl border bg-white p-2 dark:border-stone-700 dark:bg-stone-900"
         aria-label="หมวดการตั้งค่าระบบจอง"
       >
         <button
@@ -1907,167 +2002,199 @@ onUnmounted(() => {
         </button>
       </nav>
 
-      <section
-        v-if="settingsTab !== 'courts'"
-        class="rounded-xl border bg-white p-4 dark:border-stone-700 dark:bg-stone-900"
-      >
-        <h2 class="flex items-center gap-2 text-lg font-black">
-          <Settings class="h-5 w-5" />{{ settingsTabs.find((item) => item.id === settingsTab)?.label }}
-        </h2>
+      <section v-if="settingsTab !== 'courts'" class="court-management booking-settings-renew" aria-labelledby="booking-settings-heading">
+        <header class="settings-hero court-pattern">
+          <div class="settings-hero-icon"><component :is="selectedSettingsTab?.icon" class="h-6 w-6" /></div>
+          <div class="min-w-0"><h2 id="booking-settings-heading">{{ selectedSettingsTab?.label }}</h2><p>{{ selectedSettingsTab?.description }}</p></div>
+          <span class="court-mode-indicator" :class="{'is-dirty': settingsDirty}">{{ settingsDirty ? 'ยังไม่ได้บันทึก' : 'บันทึกแล้ว' }}</span>
+        </header>
 
-        <div v-if="settingsTab === 'booking'" class="mt-4 grid gap-3 sm:grid-cols-2">
-          <label class="grid gap-1 text-sm font-bold">เวลาเริ่ม<input v-model="settings.openTime" type="time" class="h-10 rounded-lg border bg-transparent px-3" /></label>
-          <label class="grid gap-1 text-sm font-bold">เวลาสิ้นสุด<input v-model="settings.closeTime" type="time" class="h-10 rounded-lg border bg-transparent px-3" /></label>
-          <label class="grid gap-1 text-sm font-bold">ช่วงเวลา (นาที)<input v-model.number="settings.intervalMinutes" type="number" min="10" step="10" class="h-10 rounded-lg border bg-transparent px-3" /></label>
-          <label class="flex items-center gap-2 font-bold"><input v-model="settings.allowOvernight" type="checkbox" />จองข้ามวัน</label>
-          <label class="flex items-center gap-2 font-bold sm:col-span-2"><input v-model="settings.bookingPaused" type="checkbox" />ปิดรับจองออนไลน์ชั่วคราว</label>
-          <label class="flex items-center gap-2 font-bold sm:col-span-2"><input v-model="settings.bookingAcceptanceEnabled" type="checkbox" />จำกัดเวลาเปิดรับการจอง</label>
-          <label v-if="settings.bookingAcceptanceEnabled" class="grid gap-1 text-sm font-bold">เปิดรับเวลา<input v-model="settings.bookingAcceptanceOpenTime" type="time" required class="h-10 rounded-lg border bg-transparent px-3" /></label>
-          <label v-if="settings.bookingAcceptanceEnabled" class="grid gap-1 text-sm font-bold">ปิดรับเวลา<input v-model="settings.bookingAcceptanceCloseTime" type="time" required class="h-10 rounded-lg border bg-transparent px-3" /></label>
-          <label class="flex items-center gap-2 font-bold sm:col-span-2"><input v-model="settings.allowPastBooking" data-testid="allow-past-booking" type="checkbox" />อนุญาตให้ผู้ใช้จองช่วงเวลาที่ผ่านไปแล้วของวันนี้</label>
-          <label class="flex items-center gap-2 font-bold sm:col-span-2"><input v-model="settings.singleSlotPurchaseEnabled" type="checkbox" />ซื้อได้ครั้งละ 1 สนาม × 1 ช่วงเวลา</label>
+        <template v-if="settingsTab === 'booking'">
+          <div class="settings-panels">
+            <section class="court-panel">
+              <header class="court-panel-heading"><div class="court-heading-icon"><Clock3 class="h-5 w-5" /></div><div><h3>เวลาให้บริการสนาม</h3><p>กำหนดช่วงเวลาที่ลูกค้าสามารถเลือกจองได้</p></div></header>
+              <div class="settings-card-body">
+                <div class="settings-fields settings-hours-fields">
+                  <label class="court-field"><span>เวลาเริ่ม</span><input v-model="settings.openTime" type="time" /></label>
+                  <label class="court-field"><span>เวลาสิ้นสุด</span><input v-model="settings.closeTime" type="time" /></label>
+                  <label class="court-field"><span>ช่วงเวลา (นาที)</span><input v-model.number="settings.intervalMinutes" type="number" min="10" step="10" /><small>เพิ่มทีละ 10 นาที</small></label>
+                </div>
+                <label class="settings-toggle"><input v-model="settings.allowOvernight" type="checkbox" /><span><strong>จองข้ามวัน</strong><small>รองรับช่วงเวลาหลังเที่ยงคืนและการเลือกวันจองอื่น</small></span></label>
+              </div>
+            </section>
+            <section class="court-panel">
+              <header class="court-panel-heading"><div class="court-heading-icon"><CalendarDays class="h-5 w-5" /></div><div><h3>การเปิดรับจองออนไลน์</h3><p>ควบคุมเวลาที่ลูกค้าสามารถทำรายการจอง</p></div></header>
+              <div class="settings-card-body">
+                <label class="settings-toggle settings-toggle-feature" :class="{'settings-toggle-warning': settings.bookingPaused}"><input v-model="settings.bookingPaused" type="checkbox" /><span><strong>ปิดรับจองออนไลน์ชั่วคราว</strong><small>เปิดดูตารางได้ แต่สร้างรายการจองใหม่ไม่ได้</small></span><span class="settings-state" :class="{'is-warning':settings.bookingPaused}">{{ settings.bookingPaused ? 'ปิดรับ' : 'เปิดรับ' }}</span></label>
+                <label class="settings-toggle"><input v-model="settings.bookingAcceptanceEnabled" type="checkbox" /><span><strong>จำกัดเวลาเปิดรับการจอง</strong><small>ให้ลูกค้าดำเนินการจองได้เฉพาะเวลาที่กำหนด</small></span></label>
+                <div v-if="settings.bookingAcceptanceEnabled" class="settings-fields settings-inset">
+                  <label class="court-field"><span>เปิดรับเวลา</span><input v-model="settings.bookingAcceptanceOpenTime" type="time" required /></label>
+                  <label class="court-field"><span>ปิดรับเวลา</span><input v-model="settings.bookingAcceptanceCloseTime" type="time" required /></label>
+                </div>
+              </div>
+            </section>
+            <section class="court-panel settings-panel-wide">
+              <header class="court-panel-heading"><div class="court-heading-icon"><ClipboardList class="h-5 w-5" /></div><div><h3>กติกาการจอง</h3><p>กำหนดสิทธิ์และจำนวนช่วงที่ลูกค้าเลือกได้ในแต่ละครั้ง</p></div></header>
+              <div class="settings-card-body settings-fields">
+                <label class="settings-toggle"><input v-model="settings.allowPastBooking" data-testid="allow-past-booking" type="checkbox" /><span><strong>อนุญาตให้ผู้ใช้จองช่วงเวลาที่ผ่านไปแล้วของวันนี้</strong><small>ใช้ได้เฉพาะวันที่ปัจจุบัน</small></span></label>
+                <label class="settings-toggle"><input v-model="settings.singleSlotPurchaseEnabled" type="checkbox" /><span><strong>ซื้อได้ครั้งละ 1 สนาม × 1 ช่วงเวลา</strong><small>เมื่อปิด ลูกค้าสามารถเลือกหลายช่วงในรายการเดียว</small></span></label>
+              </div>
+            </section>
+          </div>
+        </template>
+
+        <template v-else-if="settingsTab === 'payment'">
+          <div class="settings-panels settings-payment-panels">
+            <section class="court-panel">
+              <header class="court-panel-heading"><div class="court-heading-icon"><QrCode class="h-5 w-5" /></div><div><h3>ช่องทางรับชำระเงิน</h3><p>เลือก QR ที่จะแสดงให้ลูกค้าเมื่อจองสนาม</p></div></header>
+              <div class="settings-card-body">
+                <label class="court-field"><span>QR ที่ใช้รับชำระ</span><select v-model="settings.paymentQrMode" data-testid="booking-payment-qr-mode" @change="clearPaymentTest"><option value="generated">ให้ระบบสร้าง QR ตามยอดจอง</option><option value="uploaded">ใช้รูป QR รับเงินที่อัปโหลด</option></select><small>{{ settings.paymentQrMode === 'uploaded' ? 'ลูกค้าต้องกรอกยอดโอนตามรายการจอง' : 'ยอดโอนใน QR จะตรงกับยอดจองโดยอัตโนมัติ' }}</small></label>
+                <div v-if="settings.paymentQrMode === 'generated'" class="settings-fields">
+                  <label class="court-field"><span>ประเภท QR รับชำระ</span><select :value="settings.promptPayType" data-testid="booking-payment-qr-type" @change="changePaymentQRType"><option value="mobile">เบอร์โทร</option><option value="national_id">บัตรประชาชน / เลขผู้เสียภาษีนิติบุคคล</option><option value="ewallet">e-Wallet</option></select></label>
+                  <label class="court-field"><span>เลข PromptPay</span><input v-model="settings.promptPayId" data-testid="booking-payment-qr-id" inputmode="numeric" autocomplete="off" :placeholder="settings.promptPayType === 'mobile' ? '08xxxxxxxx' : 'กรอกหมายเลขรับเงิน'" @input="clearPaymentTest" /></label>
+                </div>
+                <label class="court-field"><span>ชื่อผู้รับ</span><input v-model="settings.promptPayReceiverName" autocomplete="off" placeholder="ชื่อที่ลูกค้าจะใช้ตรวจสอบผู้รับเงิน" /></label>
+              </div>
+            </section>
+            <section class="court-panel">
+              <header class="court-panel-heading"><div class="court-heading-icon"><Eye class="h-5 w-5" /></div><div><h3>{{ settings.paymentQrMode === 'generated' ? 'ทดสอบ QR รับเงิน' : 'รูป QR รับเงิน' }}</h3><p>{{ settings.paymentQrMode === 'generated' ? 'ตรวจสอบ QR จากข้อมูลที่กรอกก่อนบันทึก' : 'ตัวอย่างรูปที่ลูกค้าจะเห็น' }}</p></div></header>
+              <div class="settings-card-body">
+                <template v-if="settings.paymentQrMode === 'generated'">
+                  <div class="settings-preview settings-qr-preview" data-testid="booking-payment-test-preview" v-if="paymentTestQr"><img :src="paymentTestQr" alt="QR ทดสอบการรับชำระ" /><span>QR ทดสอบยอด ฿1</span></div>
+                  <div v-else class="settings-preview settings-preview-empty"><QrCode class="h-10 w-10" /><span>ยังไม่ได้สร้าง QR ทดสอบ</span></div>
+                  <button type="button" data-testid="booking-payment-test-qr" class="court-primary" :disabled="paymentTestLoading" @click="testPaymentQR"><RefreshCw class="h-4 w-4" :class="paymentTestLoading && 'animate-spin'" />{{ paymentTestLoading ? 'กำลังสร้าง QR...' : 'ทดสอบสร้าง QR ยอด ฿1' }}</button>
+                  <p v-if="paymentTestError" data-testid="booking-payment-test-error" class="settings-inline-error" role="alert">{{ paymentTestError }}</p>
+                  <p class="settings-small">ตรวจสอบชื่อผู้รับและยอดด้วยแอปธนาคารก่อนใช้งานจริง</p>
+                </template>
+                <template v-else>
+                  <div v-if="settings.paymentQrImage" class="settings-preview settings-qr-preview"><img :src="settings.paymentQrImage" alt="ตัวอย่าง QR รับเงินที่อัปโหลด" /><span>เลือกใช้รูปนี้อยู่</span></div>
+                  <div v-else class="settings-preview settings-preview-empty"><QrCode class="h-10 w-10" /><span>ยังไม่มีรูป QR รับเงิน</span></div>
+                  <div class="settings-upload-actions"><label class="court-secondary settings-upload-button" :class="{'is-busy':settingsUploadBusy.has('paymentQrImage')}">{{ settingsUploadBusy.has('paymentQrImage') ? 'กำลังอัปโหลด...' : 'อัปโหลดรูป QR รับเงิน' }}<input data-testid="booking-payment-qr-upload" class="sr-only" type="file" accept="image/png,image/jpeg,image/webp" :disabled="settingsUploadBusy.has('paymentQrImage')" @change="fileData($event, 'paymentQrImage', 2 * 1024 * 1024)" /></label><button v-if="settings.paymentQrImage" type="button" class="court-secondary court-danger" :disabled="settingsUploadBusy.has('paymentQrImage')" @click="settings.paymentQrImage = ''">ลบรูป QR รับเงิน</button></div>
+                  <p class="settings-small">PNG, JPEG หรือ WebP ไม่เกิน 2 MB</p>
+                </template>
+              </div>
+            </section>
+            <section class="court-panel settings-panel-wide">
+              <header class="court-panel-heading"><div class="court-heading-icon"><History class="h-5 w-5" /></div><div><h3>Telegram แจ้งเตือน</h3><p>เชื่อมต่อบอตสำหรับแจ้งเตือนรายการจองและสลิป</p></div><span class="court-mode-indicator" :class="{'is-dirty': !settings.telegramConfigured}">{{ settings.telegramConfigured ? 'ตั้งค่าบอตแล้ว' : 'ยังไม่เชื่อมต่อ' }}</span></header>
+              <div class="settings-card-body">
+                <div class="settings-fields"><label class="court-field"><span>Telegram Bot token</span><input v-model="settings.telegramBotToken" type="password" autocomplete="new-password" placeholder="เว้นว่างเพื่อใช้ค่าเดิม" /></label><label class="court-field"><span>Telegram Chat ID</span><input v-model="settings.telegramChatId" autocomplete="off" placeholder="กรอก Chat ID" /></label></div>
+                <div class="settings-action-row"><p class="settings-small">ตรวจสอบ Bot Token และดูข้อมูล Chat ID จากผลการเชื่อมต่อ</p><button type="button" class="court-secondary" :disabled="telegramCheckLoading || (!settings.telegramBotToken && !settings.telegramConfigured)" @click="checkTelegramConnection"><RefreshCw class="h-4 w-4" :class="telegramCheckLoading && 'animate-spin'" />{{ telegramCheckLoading ? 'กำลังตรวจสอบ...' : 'ตรวจสอบ Telegram · getUpdates' }}</button></div>
+                <pre v-if="telegramCheckResult" class="settings-json">{{ JSON.stringify(telegramCheckResult, null, 2) }}</pre>
+                <p v-if="telegramCheckError" class="settings-inline-error" role="alert">{{ telegramCheckError }}</p>
+              </div>
+            </section>
+          </div>
+        </template>
+
+        <template v-else-if="settingsTab === 'slipok'">
+          <div class="settings-panels">
+            <section class="court-panel">
+              <header class="court-panel-heading"><div class="court-heading-icon"><CheckCircle2 class="h-5 w-5" /></div><div><h3>การตรวจสลิปอัตโนมัติ</h3><p>ตั้งค่าการเชื่อมต่อ SlipOK สำหรับการจองสนาม</p></div></header>
+              <div class="settings-card-body">
+                <label class="settings-toggle settings-toggle-feature"><input v-model="settings.slipOKEnabled" type="checkbox" /><span><strong>เปิดใช้ Auto Slip</strong><small>ตรวจสอบสลิปที่ลูกค้าอัปโหลดโดยอัตโนมัติ</small></span><span class="settings-state">{{ settings.slipOKEnabled ? 'เปิด' : 'ปิด' }}</span></label>
+                <label class="court-field"><span>Branch ID</span><input v-model="settings.slipOKBranchId" autocomplete="off" placeholder="กรอก Branch ID" /></label>
+                <label class="court-field"><span>API Key</span><input v-model="settings.slipOKApiKey" type="password" autocomplete="new-password" :placeholder="settings.slipOKApiKeyMasked || 'กรอก API Key'" /><small v-if="settings.slipOKApiKeyMasked">เว้นว่างเพื่อใช้ API Key ที่บันทึกไว้</small></label>
+                <p class="settings-help-note">หาก Auto Slip ใช้งานไม่ได้หรือโควตาหมด ระบบจะส่งให้ Admin ตรวจ Manual</p>
+              </div>
+            </section>
+            <section class="court-panel">
+              <header class="court-panel-heading"><div class="court-heading-icon"><BarChart3 class="h-5 w-5" /></div><div><h3>โควตาภายใน LiveMatch</h3><p>เดือน {{ slipOKQuota.month || '-' }}</p></div></header>
+              <div class="settings-card-body">
+                <div class="settings-quota-summary court-pattern"><div><span>ใช้แล้ว · จองสนามเดือนนี้</span><strong>{{ slipOKQuota.error || !slipOKQuota.month ? '–' : slipOKQuota.used }} <small>ครั้ง</small></strong></div><div><span>คงเหลือ</span><strong v-if="slipOKQuota.limitEnabled">{{ slipOKQuota.remaining ?? 0 }} <small>/ {{ slipOKQuota.limit }}</small></strong><strong v-else class="settings-unlimited">ไม่จำกัด</strong></div><div v-if="slipOKQuota.limitEnabled && Number(slipOKQuota.limit)>0" class="settings-quota-meter"><span :style="{width:Math.min(100, Number(slipOKQuota.used || 0)*100/Number(slipOKQuota.limit))+'%'}"></span></div></div>
+                <button type="button" class="court-secondary" :disabled="slipQuotaLoading" @click="loadSlipOKQuota"><RefreshCw class="h-4 w-4" :class="slipQuotaLoading && 'animate-spin'" />{{ slipQuotaLoading ? 'กำลังโหลด...' : 'รีเฟรชยอดใช้' }}</button>
+                <p v-if="slipOKQuota.error" class="settings-inline-error" role="alert">{{ slipOKQuota.error }}</p>
+                <label class="settings-toggle"><input v-model="settings.slipOKLimitEnabled" type="checkbox" /><span><strong>จำกัดการใช้งานต่อเดือน</strong><small>ควบคุมจำนวนตรวจสลิปในระบบจอง</small></span></label>
+                <label class="court-field"><span>จำนวนสูงสุดต่อเดือน</span><input v-model.number="settings.slipOKMonthlyCap" type="number" :min="Math.max(1, Number(slipOKQuota.used || 0))" :disabled="!settings.slipOKLimitEnabled" /><small>ห้ามต่ำกว่ายอดใช้แล้ว {{ slipOKQuota.used || 0 }} ครั้ง</small></label>
+              </div>
+            </section>
+          </div>
+        </template>
+
+        <template v-else-if="settingsTab === 'security'">
+          <div class="settings-panels">
+            <section class="court-panel">
+              <header class="court-panel-heading"><div class="court-heading-icon"><ShieldCheck class="h-5 w-5" /></div><div><h3>บล็อกบัญชีอัตโนมัติ</h3><p>ตั้งเวลาระงับบัญชีที่ตรวจพบสลิปผิดปกติ</p></div></header>
+              <div class="settings-card-body">
+                <label class="settings-toggle settings-toggle-feature"><input v-model="settings.blockAccountEnabled" type="checkbox" /><span><strong>บล็อกบัญชีอัตโนมัติ</strong><small>เมื่อพบสลิปซ้ำหรือตรวจยืนยันว่าไม่ผ่าน</small></span><span class="settings-state">{{ settings.blockAccountEnabled ? 'เปิด' : 'ปิด' }}</span></label>
+                <label class="court-field"><span>ระยะเวลาบล็อก (นาที)</span><input v-model.number="settings.blockDurationMinutes" type="number" min="1" max="43200" /><small>กำหนดได้ 1 นาที ถึง 30 วัน</small></label>
+              </div>
+            </section>
+            <section class="court-panel">
+              <header class="court-panel-heading"><div class="court-heading-icon"><Users class="h-5 w-5" /></div><div><h3>การจัดการเหตุการณ์</h3><p>ตรวจสอบและแก้ไขรายการที่ถูกบล็อก</p></div></header>
+              <div class="settings-card-body"><div class="settings-help-note"><strong>บล็อกเฉพาะบัญชีผู้ส่ง</strong><p>ระบบจะไม่กระทบผู้ใช้อื่นใน Wi-Fi หรือเครือข่ายเดียวกัน</p></div><p class="settings-small">การบล็อก IP ทำได้ด้วยตนเองจากรายละเอียดเหตุการณ์ในหน้า Blacklist</p><button type="button" class="court-secondary" @click="changeTab('blacklist')"><ShieldCheck class="h-4 w-4" />เปิดหน้า Blacklist</button></div>
+            </section>
+          </div>
+        </template>
+
+        <template v-else-if="settingsTab === 'display'">
+          <div class="settings-panels">
+            <section class="court-panel settings-panel-wide">
+              <header class="court-panel-heading"><div class="court-heading-icon"><Eye class="h-5 w-5" /></div><div><h3>ข้อมูลบนตารางจอง</h3><p>ตั้งค่าข้อมูลที่ลูกค้าจะมองเห็นในหน้าจองสาธารณะ</p></div></header>
+              <div class="settings-card-body"><label class="settings-toggle settings-toggle-feature"><input v-model="settings.showBookerName" type="checkbox" data-testid="show-booker-name" /><span><strong>แสดงชื่อผู้จองบนหน้าจองของผู้ใช้</strong><small>เมื่อปิด Backend จะไม่ส่งชื่อจริงในข้อมูลตารางจองสาธารณะ</small></span><span class="settings-state">{{ settings.showBookerName ? 'แสดงชื่อ' : 'ซ่อนชื่อ' }}</span></label></div>
+            </section>
+            <section class="court-panel">
+              <header class="court-panel-heading"><div class="court-heading-icon"><QrCode class="h-5 w-5" /></div><div><h3>โลโก้หน้าจอง</h3><p>แสดงในส่วนหัวของหน้าจองฝั่งลูกค้า</p></div></header>
+              <div class="settings-card-body">
+                <div v-if="settings.logoData" class="settings-preview settings-logo-preview"><img :src="settings.logoData" alt="ตัวอย่างโลโก้" /></div><div v-else class="settings-preview settings-preview-empty"><UserRound class="h-10 w-10" /><span>ยังไม่ได้เลือกโลโก้</span></div>
+                <div class="settings-upload-actions"><label class="court-secondary settings-upload-button" :class="{'is-busy':settingsUploadBusy.has('logoData')}">{{ settingsUploadBusy.has('logoData') ? 'กำลังอัปโหลด...' : 'เลือกโลโก้' }}<input class="sr-only" data-testid="booking-logo-upload" type="file" accept="image/png,image/jpeg,image/webp" :disabled="settingsUploadBusy.has('logoData')" @change="fileData($event, 'logoData', 2 * 1024 * 1024)" /></label><button v-if="settings.logoData" type="button" class="court-secondary court-danger" :disabled="settingsUploadBusy.has('logoData')" @click="settings.logoData = ''">ลบโลโก้</button></div>
+                <p class="settings-small">PNG, JPEG หรือ WebP ไม่เกิน 2 MB</p>
+              </div>
+            </section>
+            <section class="court-panel">
+              <header class="court-panel-heading"><div class="court-heading-icon"><ClipboardList class="h-5 w-5" /></div><div><h3>ภาพประกาศ Popup</h3><p>แสดงภาพแจ้งข่าวสารบนหน้าจองลูกค้า</p></div></header>
+              <div class="settings-card-body">
+                <label class="settings-toggle"><input v-model="settings.popupEnabled" type="checkbox" /><span><strong>เปิด Popup หน้า Booking User</strong><small>เลือกว่าจะให้ภาพประกาศปรากฏหรือไม่</small></span></label>
+                <div v-if="settings.popupImage" class="settings-preview settings-popup-preview"><img :src="settings.popupImage" alt="ตัวอย่าง Popup" /></div><div v-else class="settings-preview settings-preview-empty"><ClipboardList class="h-10 w-10" /><span>ยังไม่มีภาพประกาศ</span></div>
+                <div class="settings-upload-actions"><label class="court-secondary settings-upload-button" :class="{'is-busy':settingsUploadBusy.has('popupImage')}">{{ settingsUploadBusy.has('popupImage') ? 'กำลังอัปโหลด...' : 'อัปโหลดภาพ Popup' }}<input class="sr-only" data-testid="booking-popup-upload" type="file" accept="image/png,image/jpeg,image/webp" :disabled="settingsUploadBusy.has('popupImage')" @change="fileData($event, 'popupImage', 2 * 1024 * 1024)" /></label><button v-if="settings.popupImage" type="button" class="court-secondary court-danger" :disabled="settingsUploadBusy.has('popupImage')" @click="settings.popupImage = ''">ลบภาพ Popup</button></div>
+                <p class="settings-small">PNG, JPEG หรือ WebP ไม่เกิน 2 MB</p>
+              </div>
+            </section>
+          </div>
+        </template>
+
+        <div class="settings-save-panel" :class="{'is-dirty':settingsDirty}">
+          <p v-if="settingsFormError" class="settings-inline-error" role="alert">{{ settingsFormError }}</p>
+          <p v-if="settingsStatus && !settingsDirty" class="settings-success" role="status"><CheckCircle2 class="h-4 w-4" />{{ settingsStatus }}</p>
+          <footer class="settings-save-footer"><div><strong>{{ settingsDirty ? 'มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก' : 'การตั้งค่าระบบจองสนาม' }}</strong><p>บันทึกการเปลี่ยนแปลงทุกหมวดพร้อมกัน</p></div><div class="settings-save-actions"><button type="button" class="court-secondary" :disabled="!settingsDirty || actionBusy.settings || settingsUploadBusy.size > 0" @click="resetSettingsDraft">ยกเลิก</button><button type="button" class="court-primary" :disabled="actionBusy.settings || settingsUploadBusy.size > 0" @click="saveSettings"><RefreshCw v-if="actionBusy.settings" class="h-4 w-4 animate-spin" /><Save v-else class="h-4 w-4" />{{ actionBusy.settings ? 'กำลังบันทึก...' : 'บันทึกตั้งค่า' }}</button></div></footer>
         </div>
-
-        <div v-else-if="settingsTab === 'payment'" class="mt-4 grid gap-3 sm:grid-cols-2">
-          <label class="flex items-center gap-2 font-bold sm:col-span-2"><input v-model="settings.useSamePrice" type="checkbox" />ใช้ราคาเดียวกันทุกสนาม</label>
-          <label class="grid gap-1 text-sm font-bold sm:col-span-2">QR ที่ใช้รับชำระ<select v-model="settings.paymentQrMode" data-testid="booking-payment-qr-mode" class="h-10 rounded-lg border bg-transparent px-3"><option value="generated">ให้ระบบสร้าง QR ตามยอดจอง</option><option value="uploaded">ใช้รูป QR รับเงินที่อัปโหลด</option></select></label>
-          <label v-if="settings.paymentQrMode === 'generated'" class="grid gap-1 text-sm font-bold">ประเภท QR รับชำระ<select :value="settings.promptPayType" data-testid="booking-payment-qr-type" class="h-10 rounded-lg border bg-transparent px-3" @change="changePaymentQRType"><option value="mobile">เบอร์โทร</option><option value="national_id">บัตรประชาชน / เลขผู้เสียภาษีนิติบุคคล</option><option value="ewallet">e-Wallet</option></select></label>
-          <label v-if="settings.paymentQrMode === 'generated'" class="grid gap-1 text-sm font-bold">เลข PromptPay<input v-model="settings.promptPayId" data-testid="booking-payment-qr-id" inputmode="numeric" autocomplete="off" class="h-10 rounded-lg border bg-transparent px-3" /></label>
-          <div v-if="settings.paymentQrMode === 'generated'" class="grid gap-3 rounded-xl border border-purple-200 bg-purple-50 p-3 sm:col-span-2 dark:border-purple-900 dark:bg-purple-950/20">
-            <button type="button" data-testid="booking-payment-test-qr" class="booking-secondary-button h-10 justify-center" :disabled="paymentTestLoading" @click="testPaymentQR"><RefreshCw class="h-4 w-4" :class="paymentTestLoading && 'animate-spin'" />{{ paymentTestLoading ? 'กำลังสร้าง QR...' : 'ทดสอบสร้าง QR ยอด ฿1' }}</button>
-            <p v-if="paymentTestError" data-testid="booking-payment-test-error" class="rounded-lg bg-red-50 p-3 text-sm font-bold text-red-700 dark:bg-red-950/30 dark:text-red-200">{{ paymentTestError }}</p>
-            <div v-if="paymentTestQr" data-testid="booking-payment-test-preview" class="grid justify-items-center gap-2">
-              <img :src="paymentTestQr" alt="QR ทดสอบการรับชำระ" class="h-56 w-56 rounded-xl border bg-white p-2" />
-              <p class="text-center text-xs font-bold text-stone-600 dark:text-stone-300">QR ทดสอบยอด ฿1 · กรุณาสแกนด้วยแอปธนาคารก่อนบันทึกใช้งานจริง</p>
-            </div>
-          </div>
-          <div v-else class="grid gap-3 rounded-xl border border-court-200 bg-court-50 p-3 sm:col-span-2 dark:border-court-900 dark:bg-court-950/20">
-            <p class="text-sm font-bold">อัปโหลด QR รับเงินที่สร้างจากแอปธนาคาร ลูกค้าจะเห็นรูปนี้ทุกยอดและต้องกรอกยอดโอนตามหน้าจอ</p>
-            <div v-if="settings.paymentQrImage" class="grid justify-items-center gap-2"><img :src="settings.paymentQrImage" alt="ตัวอย่าง QR รับเงินที่อัปโหลด" class="h-56 w-56 rounded-xl border bg-white p-2 object-contain" /><span class="text-xs font-bold text-court-700">เลือกใช้รูปนี้อยู่</span></div>
-            <label class="inline-flex h-11 cursor-pointer items-center justify-center rounded-lg border border-dashed font-black">อัปโหลดรูป QR รับเงิน<input data-testid="booking-payment-qr-upload" class="sr-only" type="file" accept="image/png,image/jpeg,image/webp" @change="fileData($event, 'paymentQrImage', 2 * 1024 * 1024)" /></label>
-            <button v-if="settings.paymentQrImage" type="button" class="h-10 rounded-lg border border-red-200 font-bold text-red-700" @click="settings.paymentQrImage = ''">ลบรูป QR รับเงิน</button>
-          </div>
-          <label class="grid gap-1 text-sm font-bold sm:col-span-2">ชื่อผู้รับ<input v-model="settings.promptPayReceiverName" class="h-10 rounded-lg border bg-transparent px-3" /></label>
-          <div class="grid gap-3 rounded-lg border p-3 dark:border-stone-700 sm:col-span-2 sm:grid-cols-2">
-            <label class="grid gap-1 text-sm font-bold">Telegram Bot token<input v-model="settings.telegramBotToken" type="password" placeholder="เว้นว่างเพื่อใช้ค่าเดิม" class="h-10 rounded-lg border bg-transparent px-3" /></label>
-            <label class="grid gap-1 text-sm font-bold">Telegram Chat ID<input v-model="settings.telegramChatId" class="h-10 rounded-lg border bg-transparent px-3" /></label>
-            <div class="grid gap-2 sm:col-span-2">
-              <button type="button" class="booking-secondary-button h-10 justify-center" :disabled="telegramCheckLoading || (!settings.telegramBotToken && !settings.telegramConfigured)" @click="checkTelegramConnection">
-                <RefreshCw class="h-4 w-4" :class="telegramCheckLoading && 'animate-spin'" />{{ telegramCheckLoading ? 'กำลังยิง getUpdates...' : 'ตรวจสอบ Telegram · getUpdates' }}
-              </button>
-              <p class="text-xs font-semibold text-stone-500">กรอก Bot Token แล้วกดตรวจสอบ ระบบจะแสดง JSON จาก Telegram ด้านล่าง หากเว้นว่างจะใช้ Token ที่บันทึกไว้</p>
-              <pre v-if="telegramCheckResult" class="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-stone-950 p-3 text-xs leading-5 text-green-300">{{ JSON.stringify(telegramCheckResult, null, 2) }}</pre>
-              <p v-if="telegramCheckError" class="rounded-lg bg-red-50 p-3 text-sm font-bold text-red-700 dark:bg-red-950/30 dark:text-red-200">{{ telegramCheckError }}</p>
-            </div>
-          </div>
-        </div>
-
-		<div v-else-if="settingsTab === 'slipok'" class="mt-4 grid gap-3">
-          <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 dark:border-stone-700">
-            <label class="flex items-center gap-2 font-black"><input v-model="settings.slipOKEnabled" type="checkbox" />เปิดใช้ Auto Slip</label>
-            <button type="button" class="rounded-lg border px-3 py-2 text-xs font-black" @click="loadSlipOKQuota">รีเฟรชยอดใช้</button>
-          </div>
-          <div class="grid gap-3 sm:grid-cols-2">
-            <label class="grid gap-1 text-sm font-bold">Branch ID<input v-model="settings.slipOKBranchId" class="h-10 rounded-lg border bg-transparent px-3" /></label>
-            <label class="grid gap-1 text-sm font-bold">API Key<input v-model="settings.slipOKApiKey" type="password" class="h-10 rounded-lg border bg-transparent px-3" :placeholder="settings.slipOKApiKeyMasked || 'กรอก API Key'" /></label>
-			<label class="flex items-center gap-2 rounded-lg border p-3 text-sm font-black dark:border-stone-700"><input v-model="settings.slipOKLimitEnabled" type="checkbox" />จำกัดการใช้งานต่อเดือน</label>
-			<label class="grid gap-1 text-sm font-bold">จำนวนสูงสุดต่อเดือน<input v-model.number="settings.slipOKMonthlyCap" type="number" :min="Math.max(1, Number(slipOKQuota.used || 0))" :disabled="!settings.slipOKLimitEnabled" class="h-10 rounded-lg border bg-transparent px-3 disabled:opacity-50" /><span class="text-xs text-stone-500">ห้ามต่ำกว่ายอดใช้แล้ว {{ slipOKQuota.used || 0 }} ครั้ง</span></label>
-			<div class="rounded-lg bg-paper-100 p-3 text-sm font-bold dark:bg-stone-800">
-			  <p>โควตาภายใน LiveMatch · เดือน {{ slipOKQuota.month || '-' }}</p>
-			  <p class="mt-1 text-xs text-stone-500">ใช้แล้ว {{ slipOKQuota.used || 0 }} ครั้ง<span v-if="slipOKQuota.limitEnabled"> · คงเหลือ {{ slipOKQuota.remaining ?? 0 }} / {{ slipOKQuota.limit }}</span><span v-else> · ไม่จำกัดภายในระบบ</span></p>
-			  <p v-if="slipOKQuota.error" class="mt-1 text-xs text-amber-700">{{ slipOKQuota.error }}</p>
-			</div>
-          </div>
-          <p class="rounded-lg bg-amber-50 p-3 text-xs font-semibold text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">หาก Auto Slip ใช้งานไม่ได้หรือโควตาหมด ระบบจะส่งให้ Admin ตรวจ Manual</p>
-		</div>
-
-		<div v-else-if="settingsTab === 'security'" class="mt-4 grid gap-3 sm:grid-cols-2">
-		  <label class="flex items-center gap-2 rounded-lg border p-3 font-black dark:border-stone-700"><input v-model="settings.blockAccountEnabled" type="checkbox" />บล็อกบัญชีอัตโนมัติ</label>
-		  <label class="grid gap-1 text-sm font-bold sm:col-span-2">ระยะเวลาบล็อก (นาที)<input v-model.number="settings.blockDurationMinutes" type="number" min="1" max="43200" class="h-10 rounded-lg border bg-transparent px-3" /></label>
-		  <p class="rounded-lg bg-emerald-50 p-3 text-xs font-semibold text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200 sm:col-span-2">เมื่อพบสลิปซ้ำหรือ Auto Slip ยืนยันว่าไม่ผ่าน ระบบจะบล็อกเฉพาะบัญชีผู้ส่ง ไม่กระทบผู้ใช้อื่นใน Wi-Fi หรือเครือข่ายเดียวกัน ส่วนการบล็อก IP ทำได้ด้วยตนเองจากรายละเอียดเหตุการณ์ในหน้า Blacklist</p>
-		</div>
-
-		<div v-else-if="settingsTab === 'display'" class="mt-4 grid gap-4 sm:grid-cols-2">
-		  <label class="flex items-start gap-3 rounded-lg border p-4 font-black dark:border-stone-700 sm:col-span-2">
-			<input v-model="settings.showBookerName" type="checkbox" class="mt-1" data-testid="show-booker-name" />
-			<span>แสดงชื่อผู้จองบนหน้าจองของผู้ใช้<small class="mt-1 block font-semibold text-stone-500">ค่าเริ่มต้นเปิด หากปิด Backend จะไม่ส่งชื่อจริงในข้อมูลตารางจองสาธารณะ</small></span>
-		  </label>
-          <div class="grid gap-3 rounded-lg border p-3 dark:border-stone-700">
-            <h3 class="font-black">โลโก้หน้าจอง</h3>
-            <div v-if="settings.logoData" class="grid place-items-center rounded-lg bg-paper-100 p-2 dark:bg-stone-800"><img :src="settings.logoData" alt="ตัวอย่างโลโก้" class="h-20 w-20 rounded-xl object-cover" /></div>
-            <label class="inline-flex h-11 cursor-pointer items-center justify-center rounded-lg border border-dashed font-black">เลือกโลโก้<input class="sr-only" type="file" accept="image/png,image/jpeg,image/webp" @change="fileData($event, 'logoData', 2 * 1024 * 1024)" /></label>
-            <button v-if="settings.logoData" type="button" class="h-10 rounded-lg border border-red-200 font-bold text-red-700" @click="settings.logoData = ''">ลบโลโก้</button>
-          </div>
-          <div class="grid gap-3 rounded-lg border p-3 dark:border-stone-700">
-            <label class="flex items-center gap-2 font-black"><input v-model="settings.popupEnabled" type="checkbox" />เปิด Popup หน้า Booking User</label>
-            <div v-if="settings.popupImage" class="grid place-items-center rounded-lg bg-paper-100 p-2 dark:bg-stone-800"><img :src="settings.popupImage" alt="ตัวอย่าง Popup" class="max-h-52 rounded-lg object-contain" /></div>
-            <label class="inline-flex h-11 cursor-pointer items-center justify-center rounded-lg border border-dashed font-black">อัปโหลดภาพ Popup<input class="sr-only" type="file" accept="image/png,image/jpeg,image/webp" @change="fileData($event, 'popupImage', 2 * 1024 * 1024)" /></label>
-            <button v-if="settings.popupImage" type="button" class="h-10 rounded-lg border border-red-200 font-bold text-red-700" @click="settings.popupImage = ''">ลบภาพ Popup</button>
-          </div>
-        </div>
-
-        <p v-if="settingsStatus" class="mt-4 rounded-lg bg-green-50 p-3 font-bold text-green-700">{{ settingsStatus }}</p>
-        <button class="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-court-500 font-black text-white disabled:opacity-60" :disabled="actionBusy.settings" @click="saveSettings">
-          <RefreshCw v-if="actionBusy.settings" class="h-4 w-4 animate-spin" /><Save v-else class="h-4 w-4" />{{ actionBusy.settings ? "กำลังบันทึก..." : "บันทึกตั้งค่า" }}
-        </button>
       </section>
-
-      <section
-        v-else
-        class="rounded-xl border bg-white p-4 dark:border-stone-700 dark:bg-stone-900"
-      >
-        <h2 class="text-lg font-black">จัดการสนาม</h2>
-        <p class="mt-1 text-sm font-semibold text-stone-500">เพิ่ม แก้ไขราคา เปิดใช้งาน หรือลบสนาม</p>
-        <div class="mt-4 grid gap-2">
-          <div
-            v-for="court in courts"
-            :key="court.id"
-            class="grid gap-2 rounded-lg border border-stone-200 p-2 dark:border-stone-700 sm:grid-cols-[1fr_7rem_auto_auto_auto] sm:items-center"
-            :class="!court.active && 'opacity-60'"
-          >
-            <input
-              v-model="court.name"
-              class="h-10 rounded-lg border bg-transparent px-3"
-            /><input
-              v-model.number="court.pricePerInterval"
-              type="number"
-              min="0"
-              class="h-10 rounded-lg border bg-transparent px-3"
-            /><label class="inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg border px-3 font-bold">
-              <input v-model="court.active" type="checkbox" :disabled="courtBusy.has(court.id)" @change="updateCourt(court)" />
-              เปิดใช้งาน
-            </label><button
-              class="h-10 rounded-lg border px-3 font-bold"
-              :disabled="courtBusy.has(court.id)"
-              @click="updateCourt(court)"
-            >
-              <RefreshCw v-if="courtBusy.has(court.id)" class="inline h-4 w-4 animate-spin" /> {{ courtBusy.has(court.id) ? "กำลังบันทึก" : "บันทึก" }}</button
-            ><button
-              class="h-10 rounded-lg border border-red-200 px-3 text-red-700"
-              :disabled="courtBusy.has(court.id)"
-              @click="deleteCourt(court)"
-            >
-              {{ courtBusy.has(court.id) ? "รอสักครู่" : "ลบ" }}
-            </button>
+      <section v-else class="court-management" aria-labelledby="court-management-title">
+        <div class="court-management-hero court-pattern">
+          <div><h2 id="court-management-title">จัดการสนาม</h2><p>ดูแลรายชื่อสนาม สถานะเปิดใช้งาน และราคาจอง</p></div>
+          <div class="court-management-metrics">
+            <div><span>เปิดใช้งาน</span><strong>{{ activeCourts.length }}<small> สนาม</small></strong></div>
+            <div><span>รูปแบบราคาที่ใช้อยู่</span><strong class="court-mode-value">{{ savedScheduleSettings.useSamePrice ? 'ราคาเดียว' : 'ราคาแยก' }}</strong></div>
           </div>
-          <div class="grid gap-2 sm:grid-cols-[1fr_7rem_auto]">
-            <input
-              v-model="newCourt.name"
-              placeholder="ชื่อสนามใหม่"
-              class="h-10 rounded-lg border bg-transparent px-3"
-            /><input
-              v-model.number="newCourt.pricePerInterval"
-              type="number"
-              min="0"
-              class="h-10 rounded-lg border bg-transparent px-3"
-            /><button
-              class="h-10 rounded-lg bg-stone-900 px-3 font-bold text-white dark:bg-white dark:text-stone-900"
-              :disabled="actionBusy.addCourt"
-              @click="addCourt"
-            >
-              <RefreshCw v-if="actionBusy.addCourt" class="inline h-4 w-4 animate-spin" /><Plus v-else class="inline h-4 w-4" /> {{ actionBusy.addCourt ? "กำลังเพิ่ม..." : "เพิ่ม" }}
-            </button>
+          <button type="button" class="court-primary court-add-button" @click="openCourtEditor()"><Plus class="h-4 w-4" />เพิ่มสนาม</button>
+        </div>
+        <section class="court-panel" aria-labelledby="court-list-heading">
+          <header class="court-panel-heading"><div class="court-heading-icon"><CalendarDays class="h-5 w-5" /></div><div class="min-w-0"><h3 id="court-list-heading">สนามทั้งหมด</h3><p>แก้ไขชื่อ ราคาพื้นฐาน และสถานะของแต่ละสนาม</p></div><span class="court-list-count">{{ courts.length }} สนาม</span></header>
+          <div v-if="courts.length" class="court-list">
+            <div class="court-list-header"><span>ชื่อสนาม</span><span>{{ savedScheduleSettings.useSamePrice ? 'ราคากลาง / ช่วง' : 'ราคาพื้นฐาน / ช่วง' }}</span><span>สถานะ</span><span>จัดการ</span></div>
+            <article v-for="court in courts" :key="court.id" class="court-list-row">
+              <div class="court-list-identity"><span class="court-list-icon"><CalendarDays class="h-4 w-4" /></span><div class="min-w-0"><strong>{{ court.name }}</strong><small v-if="court.deleted">เก็บประวัติไว้</small></div></div>
+              <div class="court-list-price"><small>{{ savedScheduleSettings.useSamePrice ? 'ราคากลาง / ช่วง' : 'ราคาพื้นฐาน / ช่วง' }}</small><strong>฿{{ Number(savedScheduleSettings.useSamePrice ? (sharedCourtPrice ?? court.pricePerInterval) : court.pricePerInterval).toLocaleString('th-TH') }}</strong></div>
+              <div class="court-list-status"><label class="court-status-toggle" :class="court.active && 'is-active'"><input type="checkbox" :checked="court.active" :disabled="courtBusy.has(court.id)" :aria-label="`เปิดใช้งาน ${court.name}`" @change="updateCourt({...court, active: $event.target.checked})" /><span>{{ court.active ? 'เปิดใช้งาน' : 'ปิดใช้งาน' }}</span></label></div>
+              <div class="court-list-actions"><button type="button" class="court-secondary" :disabled="courtBusy.has(court.id)" @click="openCourtEditor(court)">แก้ไข</button><button type="button" class="court-secondary court-danger" :disabled="courtBusy.has(court.id) || court.deleted" @click="courtDeleteTarget = court">ลบ</button></div>
+            </article>
           </div>
+          <div v-else class="court-empty"><CalendarDays class="h-7 w-7" /><p>ยังไม่มีสนาม</p><button type="button" class="court-primary" @click="openCourtEditor()"><Plus class="h-4 w-4" />เพิ่มสนาม</button></div>
+          <div class="court-list-footer"><small>{{ savedScheduleSettings.useSamePrice ? 'แก้ราคากลางที่ส่วนราคาค่าสนามด้านล่าง' : 'ราคาพื้นฐานจะใช้กับช่วงเวลาที่ไม่ได้กำหนดราคาแยก' }}</small></div>
+        </section>
+        <BookingPricingEditor :courts="courts" :settings="savedScheduleSettings" :slots="slots" :api-request="apiRequest" @saved="refreshAfterPricingSave" />
+        <div v-if="courtEditor" class="court-modal-backdrop" role="dialog" aria-modal="true" :aria-label="courtEditor.id ? 'แก้ไขสนาม' : 'เพิ่มสนาม'" @click.self="!courtEditorBusy && (courtEditor=null)">
+          <form class="court-modal" @submit.prevent="saveCourtEditor">
+            <header class="court-modal-header"><div><h3>{{ courtEditor.id ? 'แก้ไขสนาม' : 'เพิ่มสนาม' }}</h3><p>{{ courtEditor.id ? 'ปรับข้อมูลสนามที่เลือก' : 'กรอกชื่อและราคาเพื่อเพิ่มสนามใหม่' }}</p></div><button type="button" class="court-icon-control" aria-label="ปิด" :disabled="courtEditorBusy" @click="courtEditor=null"><X class="h-5 w-5" /></button></header>
+            <div class="court-modal-fields">
+              <label class="court-field"><span>ชื่อสนาม</span><input v-model="courtEditor.name" placeholder="เช่น สนาม 1" required maxlength="100" /></label>
+              <label class="court-field"><span>{{ courtEditorUsesSharedPrice ? 'ราคากลางต่อช่วง (บาท)' : 'ราคาพื้นฐานต่อช่วง (บาท)' }}</span><div class="court-price-input"><span>฿</span><input v-if="courtEditorUsesSharedPrice" :value="sharedCourtPrice" type="number" disabled /><input v-else v-model.number="courtEditor.pricePerInterval" type="number" min="0" max="1000000" step="1" required /></div><small>{{ courtEditorUsesSharedPrice ? 'ตั้งราคาได้ที่ส่วนราคาค่าสนาม' : 'ใช้เมื่อไม่ได้กำหนดราคาตามช่วงเวลา' }}</small></label>
+              <label v-if="courtEditor.id" class="court-choice"><input v-model="courtEditor.active" type="checkbox" />เปิดใช้งานสนาม</label>
+            </div>
+            <footer class="court-modal-footer"><button type="button" class="court-secondary" :disabled="courtEditorBusy" @click="courtEditor=null">ยกเลิก</button><button type="submit" class="court-primary" :disabled="courtEditorBusy"><RefreshCw v-if="courtEditorBusy" class="h-4 w-4 animate-spin" /><Save v-else class="h-4 w-4" />{{ courtEditorBusy ? 'กำลังบันทึก...' : courtEditor.id ? 'บันทึกสนาม' : 'เพิ่มสนาม' }}</button></footer>
+          </form>
+        </div>
+        <div v-if="courtDeleteTarget" class="court-modal-backdrop" role="dialog" aria-modal="true" aria-label="ยืนยันลบสนาม" @click.self="!courtBusy.has(courtDeleteTarget.id) && (courtDeleteTarget=null)">
+          <section class="court-modal"><header class="court-modal-header"><div><h3>ลบ {{ courtDeleteTarget.name }}?</h3><p>หากสนามมีประวัติการจอง ระบบจะปิดใช้งานและเก็บประวัติไว้</p></div><button type="button" class="court-icon-control" aria-label="ปิด" :disabled="courtBusy.has(courtDeleteTarget.id)" @click="courtDeleteTarget=null"><X class="h-5 w-5" /></button></header><footer class="court-modal-footer"><button type="button" class="court-secondary" :disabled="courtBusy.has(courtDeleteTarget.id)" @click="courtDeleteTarget=null">ยกเลิก</button><button type="button" class="court-primary court-delete-button" :disabled="courtBusy.has(courtDeleteTarget.id)" @click="confirmCourtDelete">ยืนยันลบสนาม</button></footer></section>
         </div>
       </section>
     </div>

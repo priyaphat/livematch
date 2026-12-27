@@ -264,7 +264,7 @@ function tvContentStyle() {
 </script>
 
 <template>
-  <section :class="['shared-queue-page min-h-screen bg-paper-50 px-3 py-4 dark:bg-paper-900 sm:px-4', tvDensityClass]">
+  <section class="match-page match-page-shared-queue" :class="['shared-queue-page min-h-screen bg-paper-50 px-3 py-4 dark:bg-paper-900 sm:px-4', tvDensityClass]">
     <div class="shared-flight-board relative mx-auto hidden min-h-[calc(100dvh-2rem)] w-full max-w-[1600px] flex-col overflow-hidden rounded-xl border border-stone-700 bg-[#171a18] text-white shadow-2xl md:flex">
       <header class="shared-flight-header grid min-h-[4.25rem] shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-5 border-b border-white/10 bg-[#222725] px-4 py-2.5">
         <div class="flex min-w-0 items-center gap-3">
@@ -300,7 +300,7 @@ function tvContentStyle() {
         </div>
       </header>
 
-      <div v-if="share.loading" class="grid flex-1 place-items-center p-8 text-lg font-bold text-white/60">กำลังโหลดข้อมูล</div>
+      <div v-if="share.loading" class="shared-board-loading grid flex-1 place-items-center p-8 text-lg font-bold">กำลังโหลดข้อมูล</div>
       <div v-else-if="share.error" class="m-5 rounded-lg border border-red-400/40 bg-red-500/10 p-4 font-bold text-red-200">{{ share.error }}</div>
       <Transition v-else name="queue-fade" mode="out-in">
       <div v-if="showWaitingSlide" key="waiting-players" class="shared-waiting-people min-h-0 flex-1 overflow-hidden bg-[#fbfaf4] text-stone-900">
@@ -354,7 +354,7 @@ function tvContentStyle() {
           </TransitionGroup>
         </section>
 
-        <div v-if="!liveMatches.length && !waitingMatches.length" class="grid min-h-72 place-content-center text-center">
+        <div v-if="!liveMatches.length && !waitingMatches.length" class="shared-board-empty grid min-h-72 place-content-center text-center">
           <Medal class="mx-auto h-12 w-12 text-white/20" />
           <p class="mt-3 text-xl font-black">ยังไม่มีคิวรอลงสนาม</p>
           <p class="mt-1 font-semibold text-white/45">รายการจะแสดงอัตโนมัติเมื่อผู้ดูแลจัดคู่</p>
@@ -1605,5 +1605,31 @@ function tvContentStyle() {
   .mobile-coupon-row > .coupon-player-name { font-size: 1.45rem !important; font-weight: 700 !important; line-height: 1.15; }
   .mobile-coupon-level { font-size: 1rem !important; }
   .coupon-pending-badge { font-size: 0.72rem; }
+}
+
+/* Queue and television surfaces follow the same palette in both modes. */
+.shared-queue-page { background: var(--lm-bg, #f4f6f3) !important; color: var(--lm-ink, #1c3832); color-scheme: inherit; }
+.shared-flight-board { background: var(--lm-bg, #f4f6f3) !important; color: var(--lm-ink, #1c3832) !important; border-color: var(--lm-border-strong, #cbd8d0) !important; box-shadow: none !important; }
+.shared-flight-header { background: var(--lm-card, #fff) !important; color: var(--lm-ink, #1c3832) !important; border-color: var(--lm-border-strong, #cbd8d0) !important; }
+.shared-flight-header p, .shared-flight-row > p:not(.shared-flight-team) { color: var(--lm-muted, #68766f) !important; }
+.shared-navbar-clock-segments { color: var(--lm-court-soft, #dceee5); }
+.shared-navbar-clock-time { color: var(--match-deep, #205c50); text-shadow: none; }
+.shared-flight-stats, .shared-flight-columns, .shared-flight-section > .shared-flight-section-label { background: var(--lm-bg-soft, #f0f4ee) !important; border-color: var(--lm-border, #e3e9e3) !important; color: var(--lm-muted, #68766f) !important; }
+.shared-flight-stats p:last-child { color: var(--lm-ink, #1c3832) !important; }
+.shared-flight-row, .shared-coupon-list, .shared-coupon-list > article { background: var(--lm-card, #fff) !important; border-color: var(--lm-border, #e3e9e3) !important; color: var(--lm-ink, #1c3832) !important; }
+.shared-flight-row:nth-of-type(even), .shared-coupon-list > article:nth-child(odd) { background: var(--lm-bg-soft, #f0f4ee) !important; }
+.shared-flight-team, .coupon-player-name, .shared-coupon-list > article p:first-of-type, .shared-flight-waiting-summary h2 { color: var(--lm-ink, #1c3832) !important; }
+.shared-coupon-list > article p:last-of-type, .coupon-wait-time, .shared-board-empty p:last-child, .shared-board-empty svg, .shared-board-loading { color: var(--lm-muted, #68766f) !important; }
+.shared-coupon-list > article span, .shared-flight-waiting-summary p { color: var(--match-deep, #205c50) !important; }
+.shared-waiting-people { background: var(--lm-bg, #f4f6f3) !important; color: var(--lm-ink, #1c3832) !important; }
+.shared-queue-shell { color: var(--lm-ink, #1c3832) !important; }
+.shared-queue-shell :is(.shared-queue-summary,.shared-match-card,.shared-match-header,.shared-empty-queue,.mobile-coupon-board,.mobile-coupon-row) { background: var(--lm-card, #fff) !important; border-color: var(--lm-border, #e3e9e3) !important; }
+.shared-queue-shell .shared-team-box, .shared-queue-shell .mobile-coupon-row:nth-child(even), .mobile-coupon-columns { background: var(--lm-bg-soft, #f0f4ee) !important; border-color: var(--lm-border, #e3e9e3) !important; }
+.shared-queue-shell .shared-team-name, .shared-queue-shell .mobile-coupon-name, .mobile-waiting-summary h2 { color: var(--lm-ink, #1c3832) !important; }
+.mobile-coupon-board, .mobile-coupon-board > div:first-child, .mobile-coupon-level { color: var(--lm-muted, #68766f) !important; }
+.shared-elapsed, .mobile-waiting-summary { background: var(--lm-court-soft, #dceee5) !important; color: var(--match-deep, #205c50) !important; }
+.mobile-waiting-summary :is(p,svg), .mobile-coupon-row > span { color: var(--match-deep, #205c50) !important; }
+@media (max-width: 767px) {
+  .shared-queue-hero h1 { min-width:0; flex-shrink:1; overflow-wrap:anywhere; }
 }
 </style>

@@ -110,24 +110,26 @@ watch(settingsTabs, (tabs) => {
 </script>
 
 <template>
-  <section class="grid gap-4">
-    <div class="overflow-x-auto rounded-lg border border-stone-200 bg-white p-2 shadow-soft dark:border-stone-700 dark:bg-stone-900">
-      <div class="flex min-w-max gap-2">
+  <section class="match-page match-page-settings grid gap-4">
+    <header class="match-page-heading"><div><p class="match-section-kicker">{{ state.session?.name || 'Session' }}</p><h1>ตั้งค่า Session</h1><p class="match-heading-detail">ค่าใช้จ่าย สนาม และกติกาสำหรับ Session นี้ · บันทึกเมื่อแก้ไข</p></div></header>
+    <nav class="match-session-settings-nav" aria-label="หมวดตั้งค่า Session">
+      <div class="match-session-settings-tabs">
         <button
           v-for="tab in settingsTabs"
           :key="tab.id"
           type="button"
-          class="min-w-32 rounded-md px-4 py-3 text-left transition"
-          :class="activeSettingsTab === tab.id ? 'bg-court-500 text-white shadow-soft' : 'bg-paper-100 text-stone-700 hover:bg-paper-50 dark:bg-stone-800 dark:text-stone-200 dark:hover:bg-stone-700'"
+          class="transition"
+          :aria-pressed="activeSettingsTab === tab.id"
+          :class="activeSettingsTab === tab.id ? '' : 'text-stone-700 hover:bg-paper-50 dark:text-stone-200'"
           @click="activeSettingsTab = tab.id"
         >
           <span class="block text-sm font-black">{{ tab.label }}</span>
           <span class="mt-0.5 block text-xs font-semibold opacity-75">{{ tab.hint }}</span>
         </button>
       </div>
-    </div>
+    </nav>
 
-    <fieldset class="grid gap-4 disabled:opacity-75" :disabled="isSessionReadOnly">
+    <fieldset class="match-session-settings-content grid gap-4 disabled:opacity-75" :disabled="isSessionReadOnly">
       <div v-if="activeSettingsTab === 'general'" class="grid gap-4 lg:grid-cols-2">
         <label class="grid gap-2 rounded-lg border border-court-200 bg-white p-4 dark:border-court-900 dark:bg-stone-900">
           <span class="font-bold">ชื่อ Session</span>

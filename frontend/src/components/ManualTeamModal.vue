@@ -76,7 +76,7 @@ async function submit() {
 </script>
 
 <template>
-  <div class="fixed inset-0 z-50 grid place-items-end bg-black/45 p-3 sm:place-items-center" @click.self="emit('close')">
+  <div class="match-dialog-backdrop fixed inset-0 z-50 grid place-items-end bg-black/45 p-3 sm:place-items-center" @click.self="emit('close')">
     <section class="w-full max-w-2xl overflow-hidden rounded-xl border border-stone-200 bg-white shadow-xl dark:border-stone-700 dark:bg-stone-900">
       <header class="flex items-start justify-between gap-3 border-b border-stone-200 px-4 py-4 dark:border-stone-700 sm:px-5">
         <div>

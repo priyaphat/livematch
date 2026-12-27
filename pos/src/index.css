@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@import "./posPalette.css";
+@import "./posThemeAccent.css";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -238,4 +240,40 @@ input[type='number']::-webkit-inner-spin-button {
 
 #printer-test-document {
   display: none;
+}
+/* Keep semantic status colors independent of the device's accent. */
+:root { --pos-accent: #dc2626; --pos-accent-text: #dc2626; --pos-accent-hover: #b91c1c; }
+:root.dark { --pos-accent-text: #facc15; }
+:root[data-pos-palette="orange"] { --pos-accent: #c2410c; --pos-accent-hover: #9a3412; --pos-accent-text: #c2410c; }
+:root[data-pos-palette="blue"] { --pos-accent: #1d4ed8; --pos-accent-hover: #1e40af; --pos-accent-text: #1d4ed8; }
+:root[data-pos-palette="green"] { --pos-accent: #047857; --pos-accent-hover: #065f46; --pos-accent-text: #047857; }
+:root[data-pos-palette="purple"] { --pos-accent: #7e22ce; --pos-accent-hover: #6b21a8; --pos-accent-text: #7e22ce; }
+:root[data-pos-palette="monochrome"] { --pos-accent: #475569; --pos-accent-hover: #334155; --pos-accent-text: #475569; }
+:root.dark[data-pos-palette="orange"] { --pos-accent-text: #fdba74; }
+:root.dark[data-pos-palette="blue"] { --pos-accent-text: #93c5fd; }
+:root.dark[data-pos-palette="green"] { --pos-accent-text: #6ee7b7; }
+:root.dark[data-pos-palette="purple"] { --pos-accent-text: #d8b4fe; }
+:root.dark[data-pos-palette="monochrome"] { --pos-accent-text: #cbd5e1; }
+:root[data-pos-palette]:not([data-pos-palette="original"]) .pos-accent-fill {
+  background: var(--pos-accent);
+  border-color: var(--pos-accent);
+  color: #fff;
+  box-shadow: none;
+}
+:root[data-pos-palette]:not([data-pos-palette="original"]) .pos-accent-fill:hover:not(:disabled) { background: var(--pos-accent-hover); }
+:root[data-pos-palette]:not([data-pos-palette="original"]) .pos-accent-fill svg { color: #fff; }
+.pos-accent-text { color: var(--pos-accent-text); }
+.pos-palette-option[aria-pressed="true"] { border: 2px solid var(--pos-accent-text); }
+.pos-legacy .bg-gradient-to-r { --tw-gradient-position: to right; }
+.pos-legacy .bg-gradient-to-tr { --tw-gradient-position: to top right; }
+.pos-legacy .bg-gradient-to-br { --tw-gradient-position: to bottom right; }
+.pos-legacy .bg-gradient-to-t { --tw-gradient-position: to top; }
+.pos-legacy [class*="backdrop-blur"] { backdrop-filter: none; }
+
+/* Explicit standard mode still retains readable colors in an older engine. */
+@supports not (background-image: linear-gradient(to right in oklab, red, blue)) {
+  .bg-gradient-to-r { --tw-gradient-position: to right; }
+  .bg-gradient-to-tr { --tw-gradient-position: to top right; }
+  .bg-gradient-to-br { --tw-gradient-position: to bottom right; }
+  .bg-gradient-to-t { --tw-gradient-position: to top; }
 }

@@ -27,6 +27,7 @@ type tournamentRealtimeSubscription struct {
 	registrationOnly                  bool
 	public                            bool
 	publicQueueOnly                   bool
+	compactPublic                     bool
 	showUmpire                        bool
 	channel                           chan tournamentRealtimeEvent
 }
@@ -45,14 +46,22 @@ func newTournamentRealtimeHub(db *sql.DB) *tournamentRealtimeHub {
 }
 
 func (h *tournamentRealtimeHub) run(ctx context.Context) {
-	ticker := time.NewTicker(250 * time.Millisecond)
-	defer ticker.Stop()
+	timer := time.NewTimer(250 * time.Millisecond)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
 			h.poll(ctx)
+			h.mu.RLock()
+			active := len(h.subscribers) > 0
+			h.mu.RUnlock()
+			interval := 250 * time.Millisecond
+			if !active {
+				interval = time.Second
+			}
+			timer.Reset(interval)
 		}
 	}
 }
@@ -78,6 +87,7 @@ func (h *tournamentRealtimeHub) poll(ctx context.Context) {
 func (h *tournamentRealtimeHub) broadcast(event tournamentRealtimeEvent) {
 	h.mu.RLock()
 	slow := []*tournamentRealtimeSubscription{}
+	var decoded map[string]any
 	for sub := range h.subscribers {
 		if sub.adminID != event.AdminID || (sub.tournamentID != "" && sub.tournamentID != event.TournamentID) {
 			continue
@@ -89,10 +99,11 @@ func (h *tournamentRealtimeHub) broadcast(event tournamentRealtimeEvent) {
 			continue
 		}
 		if sub.directorID != "" && event.Type != "draw_published" && event.Type != "tournament_update" {
-			var payload map[string]any
-			_ = json.Unmarshal(event.Payload, &payload)
-			match, _ := payload["match"].(map[string]any)
-			if stringValue(match["umpireId"], "") != sub.directorID {
+			if decoded == nil {
+				decoded = map[string]any{}
+				_ = json.Unmarshal(event.Payload, &decoded)
+			}
+			if !tournamentDirectorEventMatches(decoded, sub.directorID) {
 				continue
 			}
 		}
@@ -116,6 +127,12 @@ func (h *tournamentRealtimeHub) broadcast(event tournamentRealtimeEvent) {
 		}
 	}
 	h.mu.Unlock()
+}
+
+func tournamentDirectorEventMatches(payload map[string]any, directorID string) bool {
+	match, _ := payload["match"].(map[string]any)
+	return stringValue(match["umpireId"], "") == directorID ||
+		stringValue(payload["previousUmpireId"], "") == directorID
 }
 
 func tournamentRegistrationEventType(eventType string) bool {
@@ -181,6 +198,15 @@ func writeTournamentSSEEvent(w http.ResponseWriter, flusher http.Flusher, event 
 }
 
 func tournamentEventForSubscription(event tournamentRealtimeEvent, sub *tournamentRealtimeSubscription) tournamentRealtimeEvent {
+	if sub.directorID != "" && event.Type == "match_update" {
+		var payload map[string]any
+		_ = json.Unmarshal(event.Payload, &payload)
+		match, _ := payload["match"].(map[string]any)
+		if stringValue(match["umpireId"], "") != sub.directorID {
+			event.Type, event.Payload = "resync_required", json.RawMessage(`{}`)
+			return event
+		}
+	}
 	if (event.Type == "draw_published" || event.Type == "tournament_update") && (sub.public || sub.directorID != "") {
 		event.Payload = json.RawMessage(`{}`)
 		return event
@@ -206,6 +232,12 @@ func tournamentEventForSubscription(event tournamentRealtimeEvent, sub *tourname
 	delete(match, "umpireId")
 	delete(match, "version")
 	delete(match, "scoreEpoch")
+	delete(payload, "previousUmpireId")
+	if sub.compactPublic {
+		if timeline, ok := match["timeline"].([]any); ok && len(timeline) > 10 {
+			match["timeline"] = timeline[:10]
+		}
+	}
 	if !sub.showUmpire {
 		delete(match, "umpireName")
 		if timeline, ok := match["timeline"].([]any); ok {
@@ -264,39 +296,62 @@ func (a *app) serveTournamentRealtime(w http.ResponseWriter, r *http.Request, su
 	w.Header().Set("Cache-Control", "no-cache, no-transform")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
+	// Subscribe before reading the durable cursor. Events that arrive while the
+	// catch-up query is running remain buffered; IDs deduplicate the overlap.
+	unsub := a.tournamentHub.subscribe(sub)
+	defer unsub()
 	fmt.Fprint(w, "retry: 3000\nevent: connected\ndata: {}\n\n")
 	flusher.Flush()
 
 	cursor := tournamentLastEventID(r)
-	if cursor > 0 {
+	explicitCursor := r.Header.Get("Last-Event-ID") != "" || r.URL.Query().Has("cursor")
+	if explicitCursor {
 		rows, err := a.db.QueryContext(r.Context(), `select id,admin_id,tournament_id,match_id,event_type,payload
 			from tournament_realtime_events where admin_id=$1 and ($2='' or tournament_id=$2) and id>$3
 			and (not $4 or event_type='summary_update')
 			and (not $5 or event_type in ('entry_update','payment_update','official_update','tournament_update','summary_update','assessment_update'))
-			order by id limit 1000`, sub.adminID, sub.tournamentID, cursor, sub.summaryOnly, sub.registrationOnly)
-		if err == nil {
-			for rows.Next() {
-				var event tournamentRealtimeEvent
-				if rows.Scan(&event.ID, &event.AdminID, &event.TournamentID, &event.MatchID, &event.Type, &event.Payload) == nil {
-					if sub.directorID != "" && event.Type != "draw_published" && event.Type != "tournament_update" {
-						var payload map[string]any
-						_ = json.Unmarshal(event.Payload, &payload)
-						match, _ := payload["match"].(map[string]any)
-						if stringValue(match["umpireId"], "") != sub.directorID {
-							continue
-						}
-					}
-					if !sub.public || tournamentPublicRealtimeEvent(event.Type, sub.publicQueueOnly) {
-						writeTournamentSSEEvent(w, flusher, tournamentEventForSubscription(event, sub))
+			order by id limit 1001`, sub.adminID, sub.tournamentID, cursor, sub.summaryOnly, sub.registrationOnly)
+		if err != nil {
+			return
+		}
+		events := make([]tournamentRealtimeEvent, 0)
+		for rows.Next() {
+			var event tournamentRealtimeEvent
+			if err = rows.Scan(&event.ID, &event.AdminID, &event.TournamentID, &event.MatchID, &event.Type, &event.Payload); err != nil {
+				rows.Close()
+				return
+			}
+			events = append(events, event)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return
+		}
+		if len(events) > 1000 {
+			// A bounded replay avoids sending thousands of stale scoreboards.
+			// Clients explicitly reload the authoritative scoped snapshot.
+			if err = a.db.QueryRowContext(r.Context(), `select coalesce(max(id),0) from tournament_realtime_events where admin_id=$1 and ($2='' or tournament_id=$2)`, sub.adminID, sub.tournamentID).Scan(&cursor); err != nil {
+				return
+			}
+			writeTournamentSSEEvent(w, flusher, tournamentRealtimeEvent{ID: cursor, Type: "resync_required", Payload: json.RawMessage(`{}`)})
+		} else {
+			for _, event := range events {
+				cursor = event.ID
+				if sub.directorID != "" && event.Type != "draw_published" && event.Type != "tournament_update" {
+					var payload map[string]any
+					_ = json.Unmarshal(event.Payload, &payload)
+					if !tournamentDirectorEventMatches(payload, sub.directorID) {
+						continue
 					}
 				}
+				if !sub.public || tournamentPublicRealtimeEvent(event.Type, sub.publicQueueOnly) {
+					writeTournamentSSEEvent(w, flusher, tournamentEventForSubscription(event, sub))
+				}
 			}
-			rows.Close()
 		}
 	}
 
-	unsub := a.tournamentHub.subscribe(sub)
-	defer unsub()
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
 	for {
@@ -304,12 +359,19 @@ func (a *app) serveTournamentRealtime(w http.ResponseWriter, r *http.Request, su
 		case <-r.Context().Done():
 			return
 		case <-heartbeat.C:
+			if !a.features(r.Context(), sub.adminID).TournamentEnabled {
+				return
+			}
 			fmt.Fprint(w, ": heartbeat\n\n")
 			flusher.Flush()
 		case event, ok := <-sub.channel:
 			if !ok {
 				return
 			}
+			if event.ID <= cursor {
+				continue
+			}
+			cursor = event.ID
 			if !sub.public || tournamentPublicRealtimeEvent(event.Type, sub.publicQueueOnly) {
 				writeTournamentSSEEvent(w, flusher, tournamentEventForSubscription(event, sub))
 			}

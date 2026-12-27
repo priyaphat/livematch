@@ -209,7 +209,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
   // Handlers
   const handleReviewPlayer = async (
     player: PlayerRecord,
-    decision: 'approved' | 'rejected',
+    decision: 'approved' | 'rejected' | 'pending',
     reason?: string,
     divisionId?: string
   ) => {
@@ -227,7 +227,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
           ? result.waitingList
             ? `อนุมัติ ${player.teamName} แล้ว และย้ายเข้า Waiting List เพราะโควต้าเต็ม`
             : `อนุมัติผู้เล่น ${player.teamName} (${player.registrationCode}) แล้ว`
-          : `ปฏิเสธใบสมัคร ${player.registrationCode} แล้ว`
+          : decision === 'pending' ? `คืนสถานะ ${player.registrationCode} เป็นรออนุมัติแล้ว` : `ปฏิเสธใบสมัคร ${player.registrationCode} แล้ว`
       );
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'ดำเนินการไม่สำเร็จ');
@@ -866,6 +866,9 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                         </button>
                       )}
 
+                      {!p.withdrawn && hasPermission('approveRegistration') && p.documentStatus === 'approved' && p.paymentStatus === 'unpaid' && p.amountPaid === 0 && (
+                        <button type="button" disabled={submitting} onClick={() => handleReviewPlayer(p, 'pending')} className="min-h-[38px] px-3 rounded-lg border border-amber-500 text-amber-700 dark:text-amber-300 text-xs font-semibold">กลับไปรออนุมัติ</button>
+                      )}
                       {!p.withdrawn && hasPermission('approveRegistration') && p.documentStatus !== 'approved' && (
                         <button
                           type="button"

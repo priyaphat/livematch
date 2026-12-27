@@ -1,6 +1,5 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import HeroBackground from '../components/HeroBackground.vue'
 import ProductStockCombobox from '../components/ProductStockCombobox.vue'
 import {
   Activity,
@@ -13,6 +12,9 @@ import {
   CreditCard,
   Database,
   Eye,
+  Lock,
+  ImagePlus,
+  UserRound,
   Play,
   Volume2,
   Plus,
@@ -59,6 +61,78 @@ if (!props.auth.branding) props.auth.branding = { systemName: '', logoData: '' }
 if (!props.auth.matchPolicy) props.auth.matchPolicy = { allowMatchGuestEntry: true }
 if (!Array.isArray(props.auth.memberTypes)) props.auth.memberTypes = []
 
+const profile = ref(null)
+const profileError = ref('')
+const profileBusy = ref(false)
+const profileLoaded = ref(false)
+const profileImageLoading = ref(false)
+let profileRequest = 0
+async function openProfile() {
+  const request = ++profileRequest
+  profileError.value = ''
+  profileLoaded.value = false
+  profileImageLoading.value = false
+  profile.value = { name: props.auth.user?.name || '', email: props.auth.user?.email || '', phone: '', image: '', password: '', currentPassword: '' }
+  try {
+    const data = await props.apiRequest('/api/admin/profile')
+    if (profile.value && request === profileRequest) {
+      Object.assign(profile.value, data)
+      profileLoaded.value = true
+    }
+  } catch (error) {
+    if (request === profileRequest) profileError.value = error.message || 'โหลดโปรไฟล์ไม่สำเร็จ'
+  }
+}
+function closeProfile() {
+  if (profileBusy.value) return
+  profileRequest++
+  profileImageLoading.value = false
+  profile.value = null
+}
+function profileImage(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file || !profile.value) return
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 1400000) {
+    profileError.value = 'เลือกรูป PNG, JPG หรือ WebP ขนาดไม่เกิน 1.4 MB'
+    return
+  }
+  const request = profileRequest
+  profileError.value = ''
+  profileImageLoading.value = true
+  const reader = new FileReader()
+  reader.onload = () => {
+    if (profile.value && request === profileRequest) {
+      profile.value.image = String(reader.result)
+      profileImageLoading.value = false
+    }
+  }
+  reader.onerror = () => {
+    if (request === profileRequest) {
+      profileError.value = 'อ่านไฟล์รูปโปรไฟล์ไม่สำเร็จ'
+      profileImageLoading.value = false
+    }
+  }
+  reader.readAsDataURL(file)
+}
+async function saveProfile() {
+  if (!profileLoaded.value || profileBusy.value || profileImageLoading.value || !profile.value) return
+  const { name, phone, image, password, currentPassword } = profile.value
+  profileBusy.value = true
+  profileError.value = ''
+  try {
+    const result = await props.apiRequest('/api/admin/profile', {
+      method: 'PUT', body: JSON.stringify({ name, phone, image, password, currentPassword })
+    })
+    profile.value = null
+    if (result.reauthenticate) window.location.reload()
+    else await props.refreshAdminSupervisor()
+  } catch (error) {
+    profileError.value = error.message || 'บันทึกโปรไฟล์ไม่สำเร็จ'
+  } finally {
+    profileBusy.value = false
+  }
+}
 const sessionPage = ref(1)
 const adminDefaultSettingsTab = ref('costs')
 const adminDefaultSettingsSaving = ref(false)
@@ -372,18 +446,19 @@ function updateDashboardAnnouncement(index, value) {
 </script>
 
 <template>
-  <section class="mx-auto grid max-w-6xl gap-4">
-    <header class="lm-hero-bg grid gap-4 overflow-hidden rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900 lg:grid-cols-[1fr_auto] lg:items-center">
-      <HeroBackground />
+  <section class="match-page match-page-admin-supervisor mx-auto grid max-w-6xl gap-4">
+    <header class="match-admin-heading grid gap-4 overflow-hidden rounded-lg p-4 lg:grid-cols-[1fr_auto] lg:items-center">
+      <div class="match-admin-pattern" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="min-w-0">
-        <div class="inline-flex items-center gap-2 rounded-md bg-court-500/10 px-3 py-1 text-xs font-black uppercase tracking-[0.14em] text-court-700 dark:text-court-300">
+        <div class="inline-flex items-center gap-2 text-xs font-semibold text-court-700 dark:text-court-300">
           <ShieldCheck class="h-4 w-4" />
           แดชบอร์ดผู้ดูแล
         </div>
-        <h1 class="mt-3 truncate text-2xl font-black leading-tight sm:text-3xl">สวัสดี {{ auth.user?.name || auth.user?.email }}</h1>
+        <h1 class="mt-2 truncate text-2xl font-semibold leading-tight sm:text-3xl">สวัสดี {{ auth.user?.name || auth.user?.email }}</h1>
         <p class="mt-1 text-sm font-semibold text-stone-500 dark:text-stone-400">ภาพรวม session, รายรับ และสถานะเกมของบัญชี admin นี้</p>
       </div>
-      <div class="flex flex-wrap gap-2">
+      <div class="match-admin-actions flex flex-wrap gap-2">
+        <button type="button" class="h-11 rounded-md border px-4 font-semibold" @click="openProfile">Profile</button>
         <button type="button" class="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-md border border-stone-200 bg-paper-50 px-4 text-sm font-bold transition hover:bg-paper-100 dark:border-stone-700 dark:bg-stone-800 sm:flex-none" @click="applyDashboardFilter(dashboardFilter)">
           <RefreshCw class="h-4 w-4" />
           รีเฟรช
@@ -404,7 +479,7 @@ function updateDashboardAnnouncement(index, value) {
       </div>
   </header>
 
-    <section data-testid="admin-dashboard-filter" class="rounded-lg border border-stone-200 bg-white p-3 shadow-soft dark:border-stone-700 dark:bg-stone-900 sm:flex sm:items-center sm:justify-between sm:gap-4">
+    <section data-testid="admin-dashboard-filter" class="match-admin-filter rounded-lg border border-stone-200 bg-white p-3 shadow-soft dark:border-stone-700 dark:bg-stone-900 sm:flex sm:items-center sm:justify-between sm:gap-4">
       <div class="min-w-0">
         <p class="text-xs font-black uppercase tracking-wider text-stone-500 dark:text-stone-400">ช่วงเวลาภาพรวม</p>
         <p class="mt-1 truncate text-sm font-bold">{{ dashboardRangeLabel || 'เลือกช่วงเวลาที่ต้องการ' }}</p>
@@ -421,10 +496,30 @@ function updateDashboardAnnouncement(index, value) {
     </form>
     <p v-if="dashboardFilterError" class="rounded-md bg-rose-50 p-3 text-sm font-bold text-rose-700 dark:bg-rose-950/30 dark:text-rose-300">{{ dashboardFilterError }}</p>
 
+    <div class="match-admin-kpis grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <article
+        v-for="stat in visiblePrimaryStats"
+        :key="stat.label"
+        class="match-admin-kpi rounded-lg border border-stone-200 bg-white p-3 dark:border-stone-700 dark:bg-stone-900 sm:p-4"
+        :class="stat.icon === CreditCard ? 'match-admin-kpi-income col-span-2' : ''"
+      >
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <p class="text-xs font-bold text-stone-500 dark:text-stone-400 sm:text-sm">{{ stat.label }}</p>
+            <p class="mt-2 truncate text-xl font-black tabular-nums sm:text-3xl">{{ stat.value }}</p>
+          </div>
+          <span class="grid h-8 w-8 shrink-0 place-items-center rounded-md sm:h-10 sm:w-10" :class="stat.tone">
+            <component :is="stat.icon" class="h-4 w-4 sm:h-5 sm:w-5" />
+          </span>
+        </div>
+        <p class="mt-3 text-xs font-semibold text-stone-500 dark:text-stone-400">{{ stat.detail }}</p>
+      </article>
+    </div>
+
     <section
       v-if="visibleFeatureCardCount"
       data-testid="admin-feature-grid"
-      class="grid gap-3"
+      class="match-admin-modules grid gap-3"
       :class="{
         'grid-cols-1': visibleFeatureCardCount === 1,
         'sm:grid-cols-2': visibleFeatureCardCount === 2,
@@ -454,43 +549,47 @@ function updateDashboardAnnouncement(index, value) {
       </button>
     </section>
 
-    <div v-if="ui.showAdminDefaultSettingsModal" class="fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center" role="dialog" aria-modal="true" aria-label="ค่าเริ่มต้น Session ใหม่" @click.self="closeAdminDefaultSettingsModal">
-    <section class="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-stone-200 bg-white shadow-soft dark:border-stone-700 dark:bg-stone-900">
-      <div class="grid shrink-0 gap-3 border-b border-stone-200 p-4 dark:border-stone-700 sm:grid-cols-[1fr_auto] sm:items-start">
+    <div v-if="ui.showAdminDefaultSettingsModal" class="match-dialog-backdrop match-defaults-backdrop fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center" role="dialog" aria-modal="true" aria-label="ค่าเริ่มต้น Session ใหม่" @click.self="closeAdminDefaultSettingsModal">
+    <section class="match-defaults-dialog">
+      <div class="match-dialog-header match-defaults-header">
         <div>
-          <p class="text-sm font-semibold text-court-700 dark:text-court-300">ค่าเริ่มต้น Session ใหม่</p>
-          <h2 class="mt-1 text-xl font-black">ตั้งค่าส่วนกลางสำหรับกดสร้าง session</h2>
-          <p class="mt-1 text-sm font-semibold text-stone-500 dark:text-stone-400">ค่านี้ถูก copy ตอนสร้าง session ใหม่เท่านั้น ไม่แก้ session เก่าหรือ session ที่เปิดอยู่</p>
+          <p class="match-section-kicker">Admin · Session</p>
+          <h2>ตั้งค่าส่วนกลางสำหรับกดสร้าง session</h2>
+          <p class="match-field-help">จัดการค่าเริ่มต้นและนโยบายของบัญชี</p>
         </div>
         <div class="flex flex-wrap gap-2">
-        <button class="grid h-10 w-10 place-items-center rounded-md border border-stone-200 transition hover:bg-paper-100 dark:border-stone-700 dark:hover:bg-stone-800" aria-label="ปิด modal" @click="closeAdminDefaultSettingsModal">
+        <button class="match-icon-button" aria-label="ปิด modal" @click="closeAdminDefaultSettingsModal">
           <X class="h-4 w-4" />
         </button>
         </div>
       </div>
 
-      <nav class="grid shrink-0 grid-cols-2 gap-2 border-b border-stone-200 bg-paper-50 p-2 dark:border-stone-700 dark:bg-stone-950 sm:grid-cols-3 md:grid-cols-5" aria-label="หมวดค่าเริ่มต้น Session ใหม่">
+      <nav class="match-defaults-navigation" aria-label="หมวดค่าเริ่มต้น Session ใหม่">
         <button
           v-for="tab in adminDefaultSettingsTabs"
           :key="tab.id"
           type="button"
-          class="flex min-w-0 items-center gap-2 rounded-md px-2 py-2.5 text-left transition"
-          :class="adminDefaultSettingsTab === tab.id ? 'bg-white text-court-700 shadow-soft dark:bg-stone-800 dark:text-court-300' : 'text-stone-500 hover:bg-white/70 dark:text-stone-400 dark:hover:bg-stone-800/70'"
+          class="match-settings-nav-item"
+          :aria-pressed="adminDefaultSettingsTab === tab.id"
+          :class="{ 'is-active': adminDefaultSettingsTab === tab.id }"
           @click="adminDefaultSettingsTab = tab.id"
         >
-          <span class="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-court-500/10">
+          <span class="match-settings-nav-icon">
             <component :is="tab.icon" class="h-4 w-4" />
           </span>
           <span class="min-w-0">
-            <span class="block break-words text-sm font-black leading-tight">{{ tab.label }}</span>
-            <span class="mt-0.5 block break-words text-xs font-semibold leading-tight opacity-70">{{ tab.hint }}</span>
+            <span class="match-settings-nav-label">{{ tab.label }}</span>
+            <span class="match-settings-nav-hint">{{ tab.hint }}</span>
           </span>
         </button>
       </nav>
 
-      <div class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-
-      <div v-show="adminDefaultSettingsTab === 'system'" class="grid gap-4 md:grid-cols-[14rem_1fr]">
+      <div class="match-defaults-content" :data-settings-section="adminDefaultSettingsTab">
+      <div class="match-settings-section-heading">
+        <h3>{{ adminDefaultSettingsTabs.find(tab => tab.id === adminDefaultSettingsTab)?.label }}</h3>
+        <p class="match-field-help">{{ adminDefaultSettingsTab === 'system' ? 'มีผลกับชื่อและรูปแบรนด์ของระบบบัญชีนี้' : adminDefaultSettingsTab === 'match' ? 'นโยบายขาจรมีผลทันทีทุก Session ส่วนค่าเริ่มต้นใช้เมื่อสร้าง Session ใหม่' : adminDefaultSettingsTab === 'announcements' ? 'ประกาศแสดงใน Admin Dashboard และ Session ของบัญชีนี้' : 'ใช้เป็นค่าเริ่มต้นเมื่อสร้าง Session ใหม่' }}</p>
+      </div>
+      <div v-show="adminDefaultSettingsTab === 'system'" class="match-defaults-brand grid gap-4 md:grid-cols-[12rem_1fr]">
         <div class="grid place-items-center rounded-xl border border-stone-200 bg-paper-50 p-4 dark:border-stone-700 dark:bg-stone-800">
           <img v-if="auth.branding?.logoData" :src="auth.branding.logoData" alt="โลโก้ระบบ" class="h-32 w-32 rounded-2xl object-cover" />
           <div v-else class="grid h-32 w-32 place-items-center rounded-2xl bg-gradient-to-br from-court-500 to-skycourt-500 text-white"><ShieldCheck class="h-12 w-12" /></div>
@@ -529,7 +628,7 @@ function updateDashboardAnnouncement(index, value) {
         </div>
       </div>
 
-      <div v-show="adminDefaultSettingsTab === 'costs'" class="grid gap-3 md:grid-cols-3">
+      <div v-show="adminDefaultSettingsTab === 'costs'" class="match-defaults-costs grid gap-3 md:grid-cols-2">
         <label v-for="memberType in (auth.memberTypes || []).filter((item) => item.active)" :key="memberType.id" class="grid gap-2 rounded-lg border border-stone-200 bg-paper-50 p-3 text-sm font-bold dark:border-stone-700 dark:bg-stone-800">
           ค่าเข้าสนาม {{ memberType.name }}
           <input v-model.number="auth.defaultSettings.memberEntryFees[memberType.id]" type="number" min="0" class="h-11 rounded-md border border-stone-200 bg-paper-50 px-3 dark:border-stone-700 dark:bg-stone-800" />
@@ -540,7 +639,7 @@ function updateDashboardAnnouncement(index, value) {
         </label>
       </div>
 
-      <div class="grid gap-4 lg:grid-cols-2" :class="adminDefaultSettingsTab === 'match' ? 'lg:grid-cols-1' : ''">
+      <div v-show="['costs', 'match', 'courts'].includes(adminDefaultSettingsTab)" class="match-defaults-groups grid gap-4 lg:grid-cols-2" :class="adminDefaultSettingsTab === 'match' ? 'lg:grid-cols-1' : ''">
         <div v-show="adminDefaultSettingsTab === 'costs'" class="grid gap-4 rounded-xl border border-stone-200 p-3 dark:border-stone-700 lg:col-span-2 sm:p-4">
           <div>
             <p class="font-black">ยี่ห้อลูกแบด</p>
@@ -680,12 +779,12 @@ function updateDashboardAnnouncement(index, value) {
 
       </div>
 
-      <div class="flex shrink-0 items-center justify-between gap-3 border-t border-stone-200 bg-white p-3 dark:border-stone-700 dark:bg-stone-900 sm:p-4">
-        <p v-if="forms.adminDefaultSettingsStatus" class="min-w-0 flex-1 truncate text-sm font-black text-court-700 dark:text-court-300">{{ forms.adminDefaultSettingsStatus }}</p>
-        <span v-else class="hidden text-xs font-semibold text-stone-500 sm:block">{{ adminDefaultSettingsTab === 'system' ? 'ใช้กับหน้าฝั่ง Admin ของบัญชีนี้' : 'นำไปใช้เมื่อสร้าง Session ใหม่เท่านั้น' }}</span>
+      <div class="match-dialog-footer match-defaults-footer">
+        <p v-if="forms.adminDefaultSettingsStatus" class="match-defaults-status min-w-0 flex-1 text-sm font-bold text-court-700 dark:text-court-300" role="status">{{ forms.adminDefaultSettingsStatus }}</p>
+        <span v-else class="hidden text-xs font-semibold text-stone-500 sm:block">{{ adminDefaultSettingsTab === 'system' ? 'บันทึกข้อมูลระบบ' : adminDefaultSettingsTab === 'match' ? 'บันทึกนโยบายและค่าเริ่มต้น' : adminDefaultSettingsTab === 'announcements' ? 'บันทึกประกาศ' : 'บันทึกค่าเริ่มต้น' }}</span>
         <div class="ml-auto grid grid-cols-2 gap-2">
-          <button class="h-11 rounded-md border border-stone-200 px-4 text-sm font-black dark:border-stone-700" @click="closeAdminDefaultSettingsModal">ยกเลิก</button>
-          <button class="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-court-500 px-4 text-sm font-black text-white transition hover:bg-court-600 disabled:cursor-wait disabled:opacity-60" :disabled="adminDefaultSettingsSaving" @click="saveCurrentSettings">
+          <button class="match-secondary-button" @click="closeAdminDefaultSettingsModal">ยกเลิก</button>
+          <button class="match-primary-button" :disabled="adminDefaultSettingsSaving" @click="saveCurrentSettings">
             <RefreshCw v-if="adminDefaultSettingsSaving" class="h-4 w-4 animate-spin" />
             <CheckCircle2 v-else class="h-4 w-4" />
             {{ adminDefaultSettingsSaving ? 'กำลังบันทึก...' : 'บันทึก' }}
@@ -695,27 +794,7 @@ function updateDashboardAnnouncement(index, value) {
     </section>
     </div>
 
-    <div class="grid grid-cols-2 gap-3 xl:grid-cols-4">
-      <article
-        v-for="stat in visiblePrimaryStats"
-        :key="stat.label"
-        class="rounded-lg border border-stone-200 bg-white p-3 shadow-soft dark:border-stone-700 dark:bg-stone-900 sm:p-4"
-        :class="stat.icon === CreditCard ? 'col-span-2' : ''"
-      >
-        <div class="flex items-start justify-between gap-3">
-          <div class="min-w-0">
-            <p class="text-xs font-bold text-stone-500 dark:text-stone-400 sm:text-sm">{{ stat.label }}</p>
-            <p class="mt-2 truncate text-xl font-black tabular-nums sm:text-3xl">{{ stat.value }}</p>
-          </div>
-          <span class="grid h-8 w-8 shrink-0 place-items-center rounded-md sm:h-10 sm:w-10" :class="stat.tone">
-            <component :is="stat.icon" class="h-4 w-4 sm:h-5 sm:w-5" />
-          </span>
-        </div>
-        <p class="mt-3 text-xs font-semibold text-stone-500 dark:text-stone-400">{{ stat.detail }}</p>
-      </article>
-    </div>
-
-    <div class="grid gap-4 lg:grid-cols-[1.15fr_0.85fr]">
+    <div class="match-admin-analysis grid gap-4 lg:grid-cols-[1.15fr_0.85fr]">
       <section class="rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900">
         <div class="flex items-center justify-between gap-3">
           <div>
@@ -724,7 +803,7 @@ function updateDashboardAnnouncement(index, value) {
           </div>
           <CreditCard class="h-6 w-6 text-court-600 dark:text-court-300" />
         </div>
-        <div class="mt-4 h-3 overflow-hidden rounded-full bg-paper-100 dark:bg-stone-800">
+        <div class="match-admin-payment-meter mt-4 h-3 overflow-hidden rounded-full bg-paper-100 dark:bg-stone-800">
           <div class="h-full rounded-full bg-court-500 transition-all" :style="{ width: `${paymentPercent}%` }"></div>
         </div>
         <div class="mt-4 grid gap-3 sm:grid-cols-3">
@@ -747,7 +826,7 @@ function updateDashboardAnnouncement(index, value) {
         <div class="flex items-center justify-between gap-3">
           <div>
             <p class="text-sm font-semibold text-stone-500 dark:text-stone-400">สถานะเกม</p>
-            <h2 class="mt-1 text-xl font-black">Pipeline การแข่งขัน</h2>
+            <h2 class="mt-1 text-xl font-black">ภาพรวมการแข่งขัน</h2>
           </div>
           <Activity class="h-6 w-6 text-court-600 dark:text-court-300" />
         </div>
@@ -768,7 +847,7 @@ function updateDashboardAnnouncement(index, value) {
       </section>
     </div>
 
-    <div class="grid grid-cols-2 gap-3 xl:grid-cols-4">
+    <div class="match-admin-details grid grid-cols-2 gap-3 xl:grid-cols-4">
       <article v-for="stat in detailStats" :key="stat.label" class="rounded-lg border border-stone-200 bg-white p-3 dark:border-stone-700 dark:bg-stone-900 sm:p-4">
         <div class="flex items-center gap-2 text-stone-500 dark:text-stone-400">
           <component :is="stat.icon" class="h-4 w-4" />
@@ -789,7 +868,7 @@ function updateDashboardAnnouncement(index, value) {
           <span class="rounded-md bg-paper-100 px-3 py-1 text-xs font-black text-stone-600 dark:bg-stone-800 dark:text-stone-300">{{ sessions.length }} รายการ</span>
         </div>
 
-        <div class="mt-4 overflow-hidden rounded-lg border border-stone-200 dark:border-stone-800">
+        <div class="match-admin-session-list mt-4 overflow-hidden rounded-lg border border-stone-200 dark:border-stone-800">
           <div class="hidden grid-cols-[1.2fr_0.65fr_0.8fr_0.65fr_0.75fr_5rem] gap-3 bg-paper-100 px-3 py-2 text-xs font-black text-stone-500 dark:bg-stone-800 dark:text-stone-300 md:grid">
             <span>Session</span><span>สมาชิก</span><span>เกม</span><span>ลูกแบด</span><span class="text-right">รายรับ</span><span class="text-right">เปิด</span>
           </div>
@@ -837,7 +916,7 @@ function updateDashboardAnnouncement(index, value) {
       </section>
     </div>
 
-    <div v-if="ui.showCreateSessionModal" class="fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center" role="dialog" aria-modal="true" aria-labelledby="create-session-title">
+    <div v-if="ui.showCreateSessionModal" class="match-dialog-backdrop fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center" role="dialog" aria-modal="true" aria-labelledby="create-session-title">
       <div class="w-full max-w-lg rounded-lg bg-white p-4 shadow-soft dark:bg-stone-900">
         <div class="flex items-start justify-between gap-3">
           <div>
@@ -903,5 +982,55 @@ function updateDashboardAnnouncement(index, value) {
         <p v-if="createBlockedText" class="mt-2 rounded-md bg-amber-50 px-3 py-2 text-sm font-bold text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">{{ createBlockedText }}</p>
       </div>
     </div>
+    <Teleport to="body">
+      <div v-if="profile" class="match-dialog-backdrop fixed inset-0 z-[100] grid place-items-center bg-black/60 p-3" @click.self="closeProfile()" @keydown.esc="closeProfile()">
+        <form role="dialog" aria-modal="true" aria-labelledby="match-profile-title" class="match-dialog-theme match-profile-dialog" @submit.prevent="saveProfile">
+          <header class="match-dialog-header">
+            <div>
+              <p class="match-section-kicker">บัญชีผู้ดูแล</p>
+              <h2 id="match-profile-title">โปรไฟล์แอดมิน</h2>
+            </div>
+            <button type="button" class="match-icon-button" aria-label="ปิดโปรไฟล์" :disabled="profileBusy" @click="closeProfile()"><X :size="20" /></button>
+          </header>
+          <div class="match-profile-content">
+            <fieldset :disabled="!profileLoaded || profileBusy" class="match-profile-fields">
+              <section class="match-profile-avatar-row">
+                <div class="match-profile-avatar">
+                  <img v-if="profile.image" :src="profile.image" alt="รูปโปรไฟล์" />
+                  <UserRound v-else :size="32" aria-hidden="true" />
+                </div>
+                <div class="match-profile-avatar-info">
+                  <p class="match-avatar-name">{{ profile.name || 'แอดมิน' }}</p>
+                  <p class="match-field-help">PNG, JPG หรือ WebP · ไม่เกิน 1.4 MB</p>
+                  <label class="match-secondary-button match-upload-button"><ImagePlus :size="16" /> เลือกรูปโปรไฟล์<input type="file" accept="image/png,image/jpeg,image/webp" class="sr-only" aria-label="รูปโปรไฟล์" @change="profileImage" /></label>
+                </div>
+                <div class="match-profile-court-pattern" aria-hidden="true"></div>
+              </section>
+              <div class="match-form-section">
+                <h3>ข้อมูลบัญชี</h3>
+                <div class="match-form-grid">
+                  <label class="match-field">ชื่อ<input v-model="profile.name" required maxlength="200" autocomplete="name" /></label>
+                  <label class="match-field">เบอร์โทร<input v-model="profile.phone" type="tel" maxlength="40" autocomplete="tel" placeholder="กรอกเบอร์โทร" /></label>
+                  <label class="match-field match-field-wide">อีเมล<span class="match-locked-input"><Lock :size="17" aria-hidden="true" /><input :value="profile.email" :title="profile.email" type="email" readonly autocomplete="email" aria-readonly="true" /></span><small class="match-field-help">เปลี่ยนอีเมลได้เฉพาะผ่าน Backoffice</small></label>
+                </div>
+              </div>
+              <section class="match-form-section match-profile-password">
+                <div><h3>เปลี่ยนรหัสผ่าน</h3><p class="match-field-help">กรอกทั้งสองช่องเมื่อต้องการเปลี่ยนรหัสผ่าน</p></div>
+                <div class="match-form-grid">
+                  <label class="match-field">รหัสผ่านปัจจุบัน<input v-model="profile.currentPassword" type="password" autocomplete="current-password" :required="Boolean(profile.password)" placeholder="รหัสผ่านปัจจุบัน" /></label>
+                  <label class="match-field">รหัสผ่านใหม่<input v-model="profile.password" type="password" autocomplete="new-password" minlength="8" placeholder="อย่างน้อย 8 ตัวอักษร" /></label>
+                </div>
+              </section>
+            </fieldset>
+            <p v-if="!profileLoaded && !profileError" class="match-field-help" role="status">กำลังโหลดโปรไฟล์...</p>
+            <p v-if="profileError" role="alert" class="match-form-error">{{ profileError }}</p>
+          </div>
+          <footer class="match-dialog-footer">
+            <button type="button" :disabled="profileBusy" class="match-secondary-button" @click="closeProfile()">ยกเลิก</button>
+            <button type="submit" :disabled="profileBusy || profileImageLoading || !profileLoaded" class="match-primary-button"><RefreshCw v-if="profileBusy" class="h-4 w-4 animate-spin" /><CheckCircle2 v-else :size="17" /> {{ profileBusy ? 'กำลังบันทึก...' : 'บันทึก' }}</button>
+          </footer>
+        </form>
+      </div>
+    </Teleport>
   </section>
 </template>

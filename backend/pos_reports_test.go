@@ -47,11 +47,52 @@ func TestPOSSpecialSessionCountsActualMatchUsage(t *testing.T) {
 			{ID: 3, Status: "cancelled", ShuttleReturned: false, Shuttles: 1, ShuttleSeqItems: []ShuttleSeqItem{{BrandID: "gold", Number: 3}}, ShuttlePriceSnapshot: []ShuttleBrand{{ID: "gold", Name: "Gold", Price: 80}}},
 		},
 	}
-	report := buildPOSSpecialSession(state, time.Date(2026, 8, 26, 9, 0, 0, 0, time.UTC))
+	report := buildPOSSpecialSession(state, time.Date(2026, 8, 26, 9, 0, 0, 0, time.UTC), nil)
 	if report["playerCount"].(int) != 3 || report["entryFeeTotalSatang"].(int64) != 26000 || len(report["entryFees"].([]map[string]any)) != 2 {
 		t.Fatalf("entry fee report mismatch: %#v", report)
 	}
 	if report["gameCount"].(int) != 3 || report["shuttleQuantity"].(int) != 2 || report["shuttleTotalSatang"].(int64) != 15000 {
 		t.Fatalf("actual shuttle report mismatch: %#v", report)
+	}
+}
+
+func TestBookingReportSlotPrices(t *testing.T) {
+	prices, ok := bookingReportSlotPrices([]byte("[100,150,150]"), 3, 100, 400)
+	if !ok || len(prices) != 3 || prices[1] != 150 {
+		t.Fatalf("mixed prices: %v %v", prices, ok)
+	}
+	if _, ok = bookingReportSlotPrices(nil, 3, 100, 400); ok {
+		t.Fatal("unknown mixed legacy prices must not be guessed")
+	}
+	if prices, ok = bookingReportSlotPrices(nil, 3, 100, 300); !ok || len(prices) != 3 {
+		t.Fatal("equal legacy price must reconcile")
+	}
+	if _, ok = bookingReportSlotPrices([]byte("[100,150]"), 2, 100, 200); ok {
+		t.Fatal("invalid snapshot must not override actual total")
+	}
+}
+
+func TestPOSSpecialShuttleHistoricalProfit(t *testing.T) {
+	state := SessionState{Session: SessionInfo{ID: "s"}, Settings: Settings{ShuttleFee: 50},
+		Live: []Match{{ID: 1, Shuttles: 2, ShuttleSeqItems: []ShuttleSeqItem{
+			{BrandID: "gold", Number: 1, POSProductID: "linked", UnitPriceSatang: 8000, PriceSource: "pos"},
+			{BrandID: "gold", Number: 2, POSProductID: "linked", UnitPriceSatang: 8000, PriceSource: "pos"},
+		}}}}
+	costs := map[specialShuttleCostKey]int64{{1, "gold", 1, "linked"}: 6500}
+	data := buildPOSSpecialSession(state, time.Now(), costs)
+	groups := data["shuttles"].([]map[string]any)
+	if len(groups) != 2 {
+		t.Fatalf("cost known and unavailable require separate rows: %v", groups)
+	}
+	known, unknown := 0, 0
+	for _, group := range groups {
+		if group["grossProfitSatang"] == nil {
+			unknown++
+		} else if group["grossProfitSatang"] == int64(1500) {
+			known++
+		}
+	}
+	if known != 1 || unknown != 1 {
+		t.Fatalf("invalid profits: %v", groups)
 	}
 }

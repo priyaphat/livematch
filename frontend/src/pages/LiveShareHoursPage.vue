@@ -62,8 +62,8 @@ function updateShuttleHour(hour, value) {
 </script>
 
 <template>
-  <section class="grid gap-4">
-    <div class="grid gap-3 rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900 md:grid-cols-[1fr_auto] md:items-center">
+  <section class="match-page match-page-live-share-hours grid gap-4">
+    <header class="match-page-heading">
       <div>
         <p class="text-sm font-semibold text-court-700 dark:text-court-300">liveShare</p>
         <h1 class="mt-1 text-2xl font-black">ชั่วโมงเล่น</h1>
@@ -73,9 +73,9 @@ function updateShuttleHour(hour, value) {
         <Save class="h-4 w-4" />
         Save
       </button>
-    </div>
+    </header>
 
-    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <div class="match-hours-kpis grid grid-cols-2 gap-3 lg:grid-cols-4">
       <article class="rounded-lg border border-stone-200 bg-white p-4 dark:border-stone-700 dark:bg-stone-900">
         <p class="text-xs font-bold text-stone-500 dark:text-stone-400">ชั่วโมงสนาม</p>
         <p class="mt-2 text-2xl font-black">{{ liveShareCourtHours }}</p>
@@ -95,7 +95,7 @@ function updateShuttleHour(hour, value) {
       </article>
     </div>
 
-    <section class="overflow-hidden rounded-lg border border-stone-200 bg-white dark:border-stone-700 dark:bg-stone-900">
+    <section class="match-hours-matrix">
       <div class="flex items-center justify-between gap-3 border-b border-stone-200 bg-paper-100 p-3 dark:border-stone-800 dark:bg-stone-800">
         <h2 class="font-black">สนามรายชั่วโมง</h2>
         <button class="h-9 rounded-md border border-stone-200 bg-white px-3 text-sm font-black disabled:cursor-not-allowed disabled:opacity-45 dark:border-stone-700 dark:bg-stone-900" :disabled="isSessionReadOnly" @click="addHourColumn">
@@ -122,7 +122,7 @@ function updateShuttleHour(hour, value) {
       </div>
     </section>
 
-    <section class="overflow-hidden rounded-lg border border-stone-200 bg-white dark:border-stone-700 dark:bg-stone-900">
+    <section class="match-hours-matrix">
       <div class="border-b border-stone-200 bg-paper-100 p-3 dark:border-stone-800 dark:bg-stone-800">
         <h2 class="font-black">ลูกแบดรายชั่วโมง</h2>
       </div>
@@ -154,7 +154,7 @@ function updateShuttleHour(hour, value) {
       </div>
     </section>
 
-    <section class="overflow-hidden rounded-lg border border-stone-200 bg-white dark:border-stone-700 dark:bg-stone-900">
+    <section class="match-hours-matrix">
       <div class="border-b border-stone-200 bg-paper-100 p-3 dark:border-stone-800 dark:bg-stone-800">
         <h2 class="font-black">สมาชิกเป็นรายชั่วโมง</h2>
       </div>

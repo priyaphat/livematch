@@ -111,7 +111,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ permissions }) => {
                 onClick={() => setActiveTab(item.id)}
                 className={`relative flex w-[68px] min-w-[68px] max-w-[68px] flex-none flex-col items-center justify-center rounded-xl px-1 py-1.5 transition-all ${
                   isActive
-                    ? 'scale-105 bg-gradient-to-r from-red-600 via-red-500 to-red-600 font-bold text-white shadow-lg shadow-red-600/30'
+                    ? 'pos-accent-fill scale-105 bg-gradient-to-r from-red-600 via-red-500 to-red-600 font-bold text-white shadow-lg shadow-red-600/30'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/60 dark:hover:text-white'
                 }`}
               >

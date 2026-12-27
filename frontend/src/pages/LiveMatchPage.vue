@@ -25,8 +25,10 @@ const teamPlayerIds = (match, side) => (side === 'A' ? [match.a1, match.a2] : [m
 </script>
 
 <template>
-  <section class="grid gap-4">
-    <div class="flex flex-wrap gap-2">
+  <section class="match-page match-page-live-match grid gap-4">
+    <header class="match-page-heading">
+      <div><p class="match-section-kicker">{{ state.session?.name || 'Session' }}</p><h1>จัดคู่แข่งขัน</h1><p class="match-heading-detail">{{ state.pending.length }} คู่รอยืนยัน · จัดทีมและสุ่มคู่ก่อนลงคิว</p></div>
+      <div class="match-heading-actions">
       <button class="inline-flex h-11 items-center gap-2 rounded-md border border-stone-200 bg-white px-4 font-semibold disabled:cursor-not-allowed disabled:opacity-45 dark:border-stone-700 dark:bg-stone-900" :disabled="isSessionReadOnly" @click="ui.showManualTeamModal = true">
         <Plus class="h-4 w-4" />
         สร้างทีม
@@ -43,26 +45,22 @@ const teamPlayerIds = (match, side) => (side === 'A' ? [match.a1, match.a2] : [m
         <Shuffle class="h-4 w-4" />
         Random
       </button>
-    </div>
+      </div>
+    </header>
 
-    <div v-if="!state.pending.length" class="rounded-lg border border-stone-200 bg-white p-6 text-center shadow-soft dark:border-stone-700 dark:bg-stone-900">
+    <div v-if="!state.pending.length" class="lm-empty text-center">
       <p class="font-black">ยังไม่มีคู่ที่รอยืนยัน</p>
       <p class="mt-1 text-sm font-semibold text-stone-500 dark:text-stone-400">เลือกสิทธิ์สุ่มแล้วกด Random เพื่อสร้างคู่ก่อนส่งไปรอคิว</p>
     </div>
 
     <div class="grid gap-3">
-      <article v-for="match in state.pending" :key="match.id" class="rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900">
+      <article v-for="match in state.pending" :key="match.id" class="match-pair-card rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900">
         <div class="grid gap-4">
-          <div>
-            <p class="text-sm font-bold text-stone-500">ระดับ {{ matchLevelLabel(match) }}</p>
-            <h2 class="mt-1 flex flex-wrap items-center gap-1.5 text-xl font-black">
-              <template v-for="(id, index) in teamPlayerIds(match, 'A')" :key="`title-a-${id}`"><span v-if="index">+</span><span>{{ playerLabel(id) }}</span><span v-if="playerById(id)?.libero" class="rounded bg-sky-100 px-1.5 py-0.5 text-xs font-black text-sky-700 dark:bg-sky-900/50 dark:text-sky-200">ริโบโร่</span></template>
-              <span class="mx-1 text-stone-400">vs</span>
-              <template v-for="(id, index) in teamPlayerIds(match, 'B')" :key="`title-b-${id}`"><span v-if="index">+</span><span>{{ playerLabel(id) }}</span><span v-if="playerById(id)?.libero" class="rounded bg-sky-100 px-1.5 py-0.5 text-xs font-black text-sky-700 dark:bg-sky-900/50 dark:text-sky-200">ริโบโร่</span></template>
-            </h2>
+          <div class="match-card-meta">
+            <p class="font-semibold">ระดับ {{ matchLevelLabel(match) }}</p>
+            <span class="match-status-label">รอยืนยันคู่</span>
           </div>
-
-          <div class="grid gap-2 sm:grid-cols-2">
+          <div class="match-team-grid">
             <div class="rounded-md bg-paper-100 p-3 dark:bg-stone-800">
               <p class="text-xs font-black text-stone-500 dark:text-stone-400">ทีม A</p>
               <p class="mt-1 flex flex-wrap items-center gap-1.5 font-black"><template v-for="(id, index) in teamPlayerIds(match, 'A')" :key="`a-${id}`"><span v-if="index">+</span><span>{{ playerLabel(id) }}</span><span v-if="playerById(id)?.libero" class="rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-black text-sky-700 dark:bg-sky-900/50 dark:text-sky-200">ริโบโร่</span></template></p>

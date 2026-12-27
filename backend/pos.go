@@ -649,6 +649,8 @@ func (a *app) handleAdminPOS(w http.ResponseWriter, r *http.Request, user adminU
 		a.writePOSPaymentHistory(w, r, user.ID)
 	case r.Method == http.MethodPut && path == "settings":
 		a.savePOSSettings(w, r, user)
+	case r.Method == http.MethodPost && path == "products/import":
+		a.importPOSProducts(w, r, user)
 	case r.Method == http.MethodPost && path == "products":
 		a.createPOSProduct(w, r, user)
 	case r.Method == http.MethodPost && path == "categories":
@@ -1960,7 +1962,47 @@ func specialShuttleBrandName(state SessionState, match Match, brandID string) st
 	return defaultShuttleBrandName
 }
 
-func buildPOSSpecialSession(state SessionState, occurredAt time.Time) map[string]any {
+type specialShuttleCostKey struct {
+	matchID   int
+	brandID   string
+	number    int
+	productID string
+}
+
+func (a *app) specialShuttleCosts(ctx context.Context, adminID, sessionID string) (map[specialShuttleCostKey]int64, error) {
+	// A historical movement is accepted only if it identifies exactly one usage.
+	// New usages carry their own nullable cost snapshot (including an explicit zero).
+	rows, err := a.db.QueryContext(ctx, `select u.match_id,u.brand_id,u.shuttle_number,u.product_id,
+ coalesce(u.unit_cost_satang, case when m.matches=1 and m.cost>0 then m.cost end)
+ from match_shuttle_stock_usage u
+ left join lateral (select count(*) matches,min(unit_cost_satang) cost from pos_stock_movements
+ where admin_id=u.admin_id and product_id=u.product_id and stock_location=u.stock_location
+ and reason='match_use' and actor_id=u.session_id
+ and note=format('Match %s เกม %s · %s #%s',u.session_id,u.match_id,u.brand_id,u.shuttle_number)) m on true
+ where u.admin_id=$1 and u.session_id=$2 and u.active`, adminID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	costs := make(map[specialShuttleCostKey]int64)
+	for rows.Next() {
+		var key specialShuttleCostKey
+		var cost sql.NullInt64
+		if err := rows.Scan(&key.matchID, &key.brandID, &key.number, &key.productID, &cost); err != nil {
+			return nil, err
+		}
+		if cost.Valid {
+			costs[key] = cost.Int64
+			// Earlier session JSON may predate the product snapshot. The active
+			// usage is uniquely keyed by match, brand and shuttle number.
+			key.productID = ""
+			costs[key] = cost.Int64
+		}
+	}
+	return costs, rows.Err()
+}
+
+func buildPOSSpecialSession(state SessionState, occurredAt time.Time, costs map[specialShuttleCostKey]int64) map[string]any {
 	entryGroups := map[string]map[string]any{}
 	var entryTotal int64
 	for _, player := range state.Players {
@@ -2004,15 +2046,27 @@ func buildPOSSpecialSession(state SessionState, occurredAt time.Time) map[string
 			if strings.TrimSpace(item.ProductName) != "" {
 				name = strings.TrimSpace(item.ProductName)
 			}
-			key := normalizedBrandID(item.BrandID) + ":" + strconv.FormatInt(priceSatang, 10) + ":" + name
+			key := normalizedBrandID(item.BrandID) + ":" + strconv.FormatInt(priceSatang, 10) + ":" + name + ":" + item.POSProductID
+			cost, known := costs[specialShuttleCostKey{match.ID, normalizedBrandID(item.BrandID), item.Number, item.POSProductID}]
+			// A row with missing cost must never be shown as zero-cost profit.
+			if !known {
+				key += ":unknown"
+				known = false
+			}
 			group := shuttleGroups[key]
 			if group == nil {
-				group = map[string]any{"brandId": normalizedBrandID(item.BrandID), "brandName": name, "quantity": 0, "unitPriceSatang": priceSatang, "totalSatang": int64(0)}
+				group = map[string]any{"brandId": normalizedBrandID(item.BrandID), "brandName": name, "productId": item.POSProductID, "rowKey": key, "quantity": 0, "unitPriceSatang": priceSatang, "totalSatang": int64(0), "grossProfitSatang": nil}
+				if known {
+					group["grossProfitSatang"] = int64(0)
+				}
 				shuttleGroups[key] = group
 			}
 			quantity := group["quantity"].(int) + 1
 			group["quantity"] = quantity
 			group["totalSatang"] = int64(quantity) * priceSatang
+			if known {
+				group["grossProfitSatang"] = group["grossProfitSatang"].(int64) + priceSatang - cost
+			}
 			shuttleQuantity++
 			shuttleTotal += priceSatang
 		}
@@ -2044,34 +2098,62 @@ func (a *app) writePOSSpecialReport(w http.ResponseWriter, r *http.Request, admi
 	}
 	stockLocation := reportStockLocation(r.URL.Query())
 	search := strings.TrimSpace(r.URL.Query().Get("search"))
-	base := `from pos_sales s join pos_sale_items i on i.sale_id=s.id left join billing_payments bp on bp.id=s.payment_id
-		where s.admin_id=$1 and s.status='paid' and coalesce(bp.created_at,s.updated_at,s.created_at)>=$2 and coalesce(bp.created_at,s.updated_at,s.created_at)<$3
-		and ($4='' or i.product_name ilike '%%'||$4||'%%' or i.sku ilike '%%'||$4||'%%')` + reportSaleStockClause("s", stockLocation)
+	// Allocate by cumulative line value before applying search. The differences
+	// of rounded cumulative amounts sum to the original paid bill to the satang.
+	base := `with lines as (
+      select i.*,s.total_satang paid_total,
+          sum(i.line_total_satang) over(partition by s.id) line_sum,
+          sum(i.line_total_satang) over(partition by s.id order by i.id) cumulative,
+          row_number() over(partition by s.id order by i.id) row_no
+      from pos_sales s join pos_sale_items i on i.sale_id=s.id
+      left join billing_payments bp on bp.id=s.payment_id
+      where s.admin_id=$1 and s.status='paid' and coalesce(bp.created_at,s.updated_at,s.created_at)>=$2
+      and coalesce(bp.created_at,s.updated_at,s.created_at)<$3` + reportSaleStockClause("s", stockLocation) + `
+     ), allocated as (
+      select *, case when line_sum=0 then case when row_no=1 then paid_total else 0 end
+     else (round(cumulative*paid_total/line_sum)-round((cumulative-line_total_satang)*paid_total/line_sum))::bigint end revenue
+      from lines
+     ) `
+	filtered := ` from allocated i where ($4='' or i.product_name ilike '%'||$4||'%' or i.sku ilike '%'||$4||'%')`
 	var posTotal int
-	if err = a.db.QueryRowContext(r.Context(), `select count(*) from (select 1 `+base+` group by i.product_id,i.product_name) q`, adminID, start, end, search).Scan(&posTotal); err != nil {
+	if err = a.db.QueryRowContext(r.Context(), base+`select count(*) from (select 1`+filtered+` group by i.product_id,i.product_name,i.unit_price_satang) q`, adminID, start, end, search).Scan(&posTotal); err != nil {
 		writePOSInternalError(w, r, err)
 		return
 	}
 	posItems := []map[string]any{}
-	rows, err := a.db.QueryContext(r.Context(), `select coalesce(i.product_id,''),i.product_name,sum(i.quantity)::bigint,count(distinct s.id)::bigint,coalesce(sum(round(i.line_total_satang::numeric*s.total_satang/nullif(s.subtotal_satang,0))),0)::bigint `+base+`
-		group by i.product_id,i.product_name order by sum(i.quantity) desc,lower(i.product_name) limit $5 offset $6`, adminID, start, end, search, pageSize, (posPage-1)*pageSize)
+	rows, err := a.db.QueryContext(r.Context(), base+`select coalesce(i.product_id,''),i.product_name,i.unit_price_satang,
+      sum(i.quantity)::bigint,count(distinct i.sale_id)::bigint,sum(i.revenue)::bigint,
+      case when bool_and(i.unit_cost_satang>0) then sum(i.revenue-i.unit_cost_satang*i.quantity)::bigint end
+      `+filtered+` group by i.product_id,i.product_name,i.unit_price_satang
+      order by sum(i.quantity) desc,lower(i.product_name),i.product_id,i.unit_price_satang limit $5 offset $6`,
+		adminID, start, end, search, pageSize, (posPage-1)*pageSize)
 	if err != nil {
 		writePOSInternalError(w, r, err)
 		return
 	}
 	for rows.Next() {
 		var id, name string
-		var quantity, bills, revenue int64
-		if err = rows.Scan(&id, &name, &quantity, &bills, &revenue); err != nil {
+		var price, quantity, bills, revenue int64
+		var profit sql.NullInt64
+		if err = rows.Scan(&id, &name, &price, &quantity, &bills, &revenue, &profit); err != nil {
 			rows.Close()
 			writePOSInternalError(w, r, err)
 			return
 		}
-		posItems = append(posItems, map[string]any{"productId": id, "name": name, "quantity": quantity, "billCount": bills, "revenueSatang": revenue})
+		item := map[string]any{"productId": id, "name": name, "unitPriceSatang": price, "quantity": quantity, "billCount": bills, "revenueSatang": revenue, "grossProfitSatang": nil}
+		if profit.Valid {
+			item["grossProfitSatang"] = profit.Int64
+		}
+		posItems = append(posItems, item)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		writePOSInternalError(w, r, err)
+		return
 	}
 	rows.Close()
 	var posQuantity, posRevenue int64
-	if err = a.db.QueryRowContext(r.Context(), `select coalesce(sum(i.quantity),0)::bigint `+base, adminID, start, end, search).Scan(&posQuantity); err != nil {
+	if err = a.db.QueryRowContext(r.Context(), base+`select coalesce(sum(i.quantity),0)::bigint`+filtered, adminID, start, end, search).Scan(&posQuantity); err != nil {
 		writePOSInternalError(w, r, err)
 		return
 	}
@@ -2084,7 +2166,7 @@ func (a *app) writePOSSpecialReport(w http.ResponseWriter, r *http.Request, admi
 		writePOSInternalError(w, r, err)
 		return
 	}
-	bookingCount, bookingRevenue, err := a.posSpecialBookingRevenue(r.Context(), adminID, start, end)
+	bookingCount, bookingRevenue, bookingItems, err := a.posSpecialBookingBreakdown(r.Context(), adminID, start, end)
 	if err != nil {
 		writePOSInternalError(w, r, err)
 		return
@@ -2119,7 +2201,12 @@ func (a *app) writePOSSpecialReport(w http.ResponseWriter, r *http.Request, admi
 			writePOSInternalError(w, r, loadErr)
 			return
 		}
-		item := buildPOSSpecialSession(state, ref.occurredAt)
+		costs, costErr := a.specialShuttleCosts(r.Context(), adminID, ref.id)
+		if costErr != nil {
+			writePOSInternalError(w, r, costErr)
+			return
+		}
+		item := buildPOSSpecialSession(state, ref.occurredAt, costs)
 		allSessions = append(allSessions, item)
 		matchPlayers += item["playerCount"].(int)
 		matchShuttleQuantity += item["shuttleQuantity"].(int)
@@ -2133,7 +2220,7 @@ func (a *app) writePOSSpecialReport(w http.ResponseWriter, r *http.Request, admi
 		sessions = allSessions[from:to]
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"range": rangeKey, "startDate": startDate, "endDate": endDate, "stockLocation": stockLocation, "posItems": posItems, "sessions": sessions,
+		"range": rangeKey, "startDate": startDate, "endDate": endDate, "stockLocation": stockLocation, "posItems": posItems, "sessions": sessions, "bookingItems": bookingItems,
 		"summary":           map[string]any{"posQuantity": posQuantity, "posRevenueSatang": posRevenue, "matchPlayerCount": matchPlayers, "matchEntryFeeSatang": matchEntry, "matchShuttleQuantity": matchShuttleQuantity, "matchShuttleSatang": matchShuttle, "sessionCount": len(allSessions), "totalSatang": posRevenue + matchEntry + matchShuttle, "cashReceivedSatang": cashReceived, "promptPayReceivedSatang": promptPayReceived, "bookingCount": bookingCount, "bookingRevenueSatang": bookingRevenue},
 		"posPagination":     map[string]any{"page": posPage, "pageSize": pageSize, "total": posTotal, "totalPages": (posTotal + pageSize - 1) / pageSize},
 		"sessionPagination": map[string]any{"page": sessionPage, "pageSize": sessionPageSize, "total": len(allSessions), "totalPages": (len(allSessions) + sessionPageSize - 1) / sessionPageSize},
@@ -2144,24 +2231,109 @@ func (a *app) writePOSSpecialReport(w http.ResponseWriter, r *http.Request, admi
 // been fully paid. The report follows the booking dashboard convention and
 // filters by the time the booking batch was created, not by its play date.
 func (a *app) posSpecialBookingRevenue(ctx context.Context, adminID string, start, end time.Time) (int, int64, error) {
-	var count int
-	var revenue int64
-	err := a.db.QueryRowContext(ctx, `
-		with booking_groups as (
-			select coalesce(nullif(booking_batch_id,''),id) group_id,
-				min(created_at) created_at,
-				sum(total_price_thb)::bigint total_price_thb,
-				bool_and(status='confirmed') confirmed,
-				bool_and(payment_status='paid') paid
-			from bookings
-			where admin_id=$1
-			group by coalesce(nullif(booking_batch_id,''),id)
-		)
-		select count(*)::int,coalesce(sum(total_price_thb),0)::bigint*100
-		from booking_groups
-		where created_at >= $2 and created_at < $3 and confirmed and paid
-	`, adminID, start, end).Scan(&count, &revenue)
+	count, revenue, _, err := a.posSpecialBookingBreakdown(ctx, adminID, start, end)
 	return count, revenue, err
+}
+
+// bookingReportSlotPrices returns only a breakdown that reconciles to the
+// charged amount. Current court settings must never be used for an old booking.
+func bookingReportSlotPrices(snapshot []byte, slots, first, total int) ([]int, bool) {
+	if slots <= 0 {
+		return nil, false
+	}
+	var prices []int
+	if len(snapshot) > 0 && string(snapshot) != "null" {
+		if json.Unmarshal(snapshot, &prices) != nil || len(prices) != slots {
+			return nil, false
+		}
+		sum := 0
+		for _, price := range prices {
+			if price < 0 {
+				return nil, false
+			}
+			sum += price
+		}
+		return prices, sum == total
+	}
+	// Legacy recorded unit rate can be used when it reconciles to the
+	// recorded total; otherwise the original mixed rates are unavailable.
+	if first < 0 || first*slots != total {
+		return nil, false
+	}
+	prices = make([]int, slots)
+	for i := range prices {
+		prices[i] = first
+	}
+	return prices, true
+}
+
+func (a *app) posSpecialBookingBreakdown(ctx context.Context, adminID string, start, end time.Time) (int, int64, []map[string]any, error) {
+	rows, err := a.db.QueryContext(ctx, `
+  with booking_groups as (
+   select coalesce(nullif(booking_batch_id,''),id) group_id,min(created_at) created_at,
+    bool_and(status='confirmed') confirmed,bool_and(payment_status='paid') paid
+   from bookings where admin_id=$1 group by coalesce(nullif(booking_batch_id,''),id)
+  )
+  select g.group_id,b.interval_minutes,b.unit_price_thb,b.total_price_thb,
+   extract(epoch from (b.end_at-b.start_at))::bigint,b.slot_price_snapshot
+  from bookings b join booking_groups g on g.group_id=coalesce(nullif(b.booking_batch_id,''),b.id)
+  where b.admin_id=$1 and g.created_at >=$2 and g.created_at <$3 and g.confirmed and g.paid
+ `, adminID, start, end)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	defer rows.Close()
+	batches := map[string]bool{}
+	type rateKey struct{ price, interval int }
+	byRate := map[rateKey]int{}
+	var revenue, unknownRevenue int64
+	unknownQty := 0
+	for rows.Next() {
+		var group string
+		var interval, first, total int
+		var seconds int64
+		var snapshot []byte
+		if err = rows.Scan(&group, &interval, &first, &total, &seconds, &snapshot); err != nil {
+			return 0, 0, nil, err
+		}
+		batches[group] = true
+		revenue += int64(total) * 100
+		slots := 0
+		if interval > 0 && seconds > 0 && seconds%int64(interval*60) == 0 {
+			slots = int(seconds / int64(interval*60))
+		}
+		prices, ok := bookingReportSlotPrices(snapshot, slots, first, total)
+		if !ok {
+			unknownQty++
+			unknownRevenue += int64(total) * 100
+			continue
+		}
+		for _, price := range prices {
+			byRate[rateKey{price, interval}]++
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return 0, 0, nil, err
+	}
+	items := []map[string]any{}
+	keys := make([]rateKey, 0, len(byRate))
+	for key := range byRate {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].price == keys[j].price {
+			return keys[i].interval < keys[j].interval
+		}
+		return keys[i].price < keys[j].price
+	})
+	for _, key := range keys {
+		qty := byRate[key]
+		items = append(items, map[string]any{"quantity": qty, "intervalMinutes": key.interval, "unitPriceSatang": int64(key.price) * 100, "totalSatang": int64(qty) * int64(key.price) * 100, "hasBreakdown": true})
+	}
+	if unknownQty > 0 {
+		items = append(items, map[string]any{"quantity": unknownQty, "intervalMinutes": 0, "unitPriceSatang": nil, "totalSatang": unknownRevenue, "hasBreakdown": false})
+	}
+	return len(batches), revenue, items, nil
 }
 
 // posSpecialPaymentTotals reports money actually received for POS and Match.
@@ -2775,6 +2947,27 @@ func posImageWithinLimit(data string, maxBytes int) bool {
 	return err == nil && len(raw) <= maxBytes
 }
 
+func (a *app) insertPOSProductTx(ctx context.Context, tx *sql.Tx, user adminUser, p posProductRecord) error {
+	_, err := tx.ExecContext(ctx, `insert into pos_products (id,admin_id,sku,category,name,price_thb,price_satang,cost_thb,cost_satang,stock_quantity,secondary_stock_quantity,track_stock,low_stock_threshold,active,unit,units_per_pack,image_data,barcode,description,is_popular) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`, p.ID, user.ID, p.SKU, p.Category, p.Name, p.PriceTHB, p.PriceSatang, p.CostTHB, p.CostSatang, p.StockQuantity, p.SecondaryStockQuantity, p.TrackStock, p.LowStockThreshold, p.Active, p.Unit, p.UnitsPerPack, p.ImageData, p.Barcode, p.Description, p.Popular)
+	if err != nil {
+		return err
+	}
+	for _, initial := range []struct {
+		location string
+		quantity int
+	}{{"primary", p.StockQuantity}, {"secondary", p.SecondaryStockQuantity}} {
+		if p.TrackStock && initial.quantity > 0 {
+			if _, err = tx.ExecContext(ctx, `insert into pos_stock_movements (admin_id,product_id,delta,balance,reason,note,actor_id,actor_type,actor_name,unit_cost_thb,total_cost_thb,previous_cost_thb,resulting_cost_thb,unit_cost_satang,gross_total_satang,net_total_satang,resulting_cost_satang,stock_location) values ($1,$2,$3,$3,'restock','สต็อกเริ่มต้น',$4,$5,$6,$7,$8,0,$7,$9,$10,$10,$9,$11)`, user.ID, p.ID, initial.quantity, posActorID(user), posActorType(user), posActorName(user), p.CostTHB, initial.quantity*p.CostTHB, p.CostSatang, int64(initial.quantity)*p.CostSatang, initial.location); err != nil {
+				return err
+			}
+		}
+	}
+	if err = a.insertActivityLogTx(ctx, tx, posActorType(user), posActorID(user), "create_pos_product", "pos_product", p.ID, map[string]any{"adminId": user.ID, "after": posProductAuditSnapshot(p)}); err != nil {
+		return err
+	}
+	return nil
+}
+
 func (a *app) createPOSProduct(w http.ResponseWriter, r *http.Request, user adminUser) {
 	p, ok := decodePOSProduct(w, r)
 	if !ok {
@@ -2795,28 +2988,12 @@ func (a *app) createPOSProduct(w http.ResponseWriter, r *http.Request, user admi
 		writeJSON(w, 400, map[string]string{"error": "บันทึกรูป POS ไม่สำเร็จ"})
 		return
 	}
-	_, err = tx.ExecContext(r.Context(), `insert into pos_products (id,admin_id,sku,category,name,price_thb,price_satang,cost_thb,cost_satang,stock_quantity,secondary_stock_quantity,track_stock,low_stock_threshold,active,unit,units_per_pack,image_data,barcode,description,is_popular) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`, p.ID, user.ID, p.SKU, p.Category, p.Name, p.PriceTHB, p.PriceSatang, p.CostTHB, p.CostSatang, p.StockQuantity, p.SecondaryStockQuantity, p.TrackStock, p.LowStockThreshold, p.Active, p.Unit, p.UnitsPerPack, p.ImageData, p.Barcode, p.Description, p.Popular)
-	if err != nil {
+	if err = a.insertPOSProductTx(r.Context(), tx, user, p); err != nil {
 		if message, code, conflict := posProductConflict(err); conflict {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": message, "code": code})
 		} else {
 			writePOSInternalError(w, r, err)
 		}
-		return
-	}
-	for _, initial := range []struct {
-		location string
-		quantity int
-	}{{"primary", p.StockQuantity}, {"secondary", p.SecondaryStockQuantity}} {
-		if p.TrackStock && initial.quantity > 0 {
-			if _, err = tx.ExecContext(r.Context(), `insert into pos_stock_movements (admin_id,product_id,delta,balance,reason,note,actor_id,actor_type,actor_name,unit_cost_thb,total_cost_thb,previous_cost_thb,resulting_cost_thb,unit_cost_satang,gross_total_satang,net_total_satang,resulting_cost_satang,stock_location) values ($1,$2,$3,$3,'restock','สต็อกเริ่มต้น',$4,$5,$6,$7,$8,0,$7,$9,$10,$10,$9,$11)`, user.ID, p.ID, initial.quantity, posActorID(user), posActorType(user), posActorName(user), p.CostTHB, initial.quantity*p.CostTHB, p.CostSatang, int64(initial.quantity)*p.CostSatang, initial.location); err != nil {
-				writePOSInternalError(w, r, err)
-				return
-			}
-		}
-	}
-	if err = a.insertActivityLogTx(r.Context(), tx, posActorType(user), posActorID(user), "create_pos_product", "pos_product", p.ID, map[string]any{"adminId": user.ID, "after": posProductAuditSnapshot(p)}); err != nil {
-		writePOSInternalError(w, r, err)
 		return
 	}
 	if err = tx.Commit(); err != nil {
@@ -4517,6 +4694,9 @@ func (a *app) loadBillingSummary(ctx context.Context, adminID string, result bil
 		for _, player := range state.Players {
 			if player.ID == ref.playerID && player.Active && !player.Paid {
 				detail := playerPaymentSummary(state, player)
+				if detail.TotalSatang <= 0 {
+					break
+				}
 				snapshot, _ := json.Marshal(map[string]any{"sessionId": ref.sessionID, "sessionName": ref.sessionName, "playerId": ref.playerID, "playerName": player.Name, "items": detail.Items, "matchHistory": detail.MatchHistory, "amountSatang": detail.TotalSatang, "shuttleReport": memberSalesShuttleSnapshot(state, player.ID)})
 				result.MatchTotalSatang += detail.TotalSatang
 				result.Lines = append(result.Lines, billingLine{SourceType: "match", SourceID: fmt.Sprintf("%s:%d", ref.sessionID, ref.playerID), Label: "ค่าแข่งขัน · " + ref.sessionName, AmountTHB: roundedBaht(detail.TotalSatang), AmountSatang: detail.TotalSatang, Snapshot: snapshot})
@@ -4526,7 +4706,7 @@ func (a *app) loadBillingSummary(ctx context.Context, adminID string, result bil
 	}
 	if includePOS && result.POSEnabled {
 		var saleLines []billingLine
-		rows, queryErr := a.db.QueryContext(ctx, `select id,total_thb,total_satang from pos_sales where admin_id=$1 and billing_account_id=$2 and status='open' order by created_at`, adminID, result.BillingAccountID)
+		rows, queryErr := a.db.QueryContext(ctx, `select id,total_thb,total_satang from pos_sales s where s.admin_id=$1 and s.billing_account_id=$2 and s.status='open' and s.total_satang>0 and exists(select 1 from pos_sale_items i where i.sale_id=s.id and i.quantity>0) order by s.created_at`, adminID, result.BillingAccountID)
 		if queryErr != nil {
 			return result, queryErr
 		}
@@ -4563,7 +4743,7 @@ func (a *app) loadBillingSummary(ctx context.Context, adminID string, result bil
 			share                      int64
 		}
 		var splits []splitRef
-		splitRows, queryErr := a.db.QueryContext(ctx, `select sp.id,sp.sale_id,sp.position,sp.share_satang,s.split_count,(select count(*) from pos_sale_splits paid where paid.sale_id=sp.sale_id and paid.status='paid') from pos_sale_splits sp join pos_sales s on s.id=sp.sale_id where s.admin_id=$1 and sp.billing_account_id=$2 and sp.status='open' and s.status='open' order by s.created_at,sp.position`, adminID, result.BillingAccountID)
+		splitRows, queryErr := a.db.QueryContext(ctx, `select sp.id,sp.sale_id,sp.position,sp.share_satang,s.split_count,(select count(*) from pos_sale_splits paid where paid.sale_id=sp.sale_id and paid.status='paid') from pos_sale_splits sp join pos_sales s on s.id=sp.sale_id where s.admin_id=$1 and sp.billing_account_id=$2 and sp.status='open' and s.status='open' and sp.share_satang>0 and exists(select 1 from pos_sale_items i where i.sale_id=s.id and i.quantity>0) order by s.created_at,sp.position`, adminID, result.BillingAccountID)
 		if queryErr != nil {
 			return result, queryErr
 		}
@@ -4644,6 +4824,117 @@ func (a *app) writePOSBillingSummary(w http.ResponseWriter, r *http.Request, use
 	writeJSON(w, 200, summary)
 }
 
+type billingAccountBalance struct {
+	Match, POS int64
+}
+
+// Load accounts and their outstanding Match and POS balances in batches.
+// The Session cache is shared with detail loading so each session is hydrated
+// at most once per request. Do not compute a second Match pricing formula.
+func (a *app) billingAccountBalances(ctx context.Context, adminID string, ids []string, posEnabled bool, cache *billingSummaryCache) (map[string]billingAccountBalance, error) {
+	result := make(map[string]billingAccountBalance, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+	rows, err := a.db.QueryContext(ctx, `select id from billing_accounts where admin_id=$1 and active and id=any($2)`, adminID, ids)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		result[id] = billingAccountBalance{}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	type ref struct {
+		account, session string
+		player           int
+	}
+	refs := []ref{}
+	rows, err = a.db.QueryContext(ctx, `select ba.id,p.session_id,p.id from billing_accounts ba
+ join players p on ((ba.member_id is not null and p.member_id=ba.member_id) or p.billing_account_id=ba.id)
+ join sessions s on s.id=p.session_id where ba.admin_id=$1 and ba.active and ba.id=any($2)
+ and s.admin_id=$1 and p.active and not p.paid`, adminID, ids)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var item ref
+		if err = rows.Scan(&item.account, &item.session, &item.player); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		refs = append(refs, item)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	amountsBySession := map[string]map[int]PlayerPaymentSummary{}
+	for _, item := range refs {
+		state, ok := cache.states[item.session]
+		if !ok {
+			state, err = a.loadSessionState(ctx, item.session, false, true)
+			if err != nil {
+				return nil, err
+			}
+			cache.states[item.session] = state
+		}
+		amounts, ok := amountsBySession[item.session]
+		if !ok {
+			amounts = sessionPaymentAmounts(state)
+			for _, player := range state.Players {
+				if !player.Active || player.Paid {
+					delete(amounts, player.ID)
+				}
+			}
+			amountsBySession[item.session] = amounts
+		}
+		// refs already contain only active unpaid players in the database.
+		if summary, ok := amounts[item.player]; ok {
+			balance := result[item.account]
+			balance.Match += summary.TotalSatang
+			result[item.account] = balance
+		}
+	}
+	if !posEnabled {
+		return result, nil
+	}
+	rows, err = a.db.QueryContext(ctx, `select account_id,sum(amount)::bigint from (
+   select s.billing_account_id account_id,s.total_satang amount from pos_sales s
+   where s.admin_id=$1 and s.status='open' and s.total_satang>0 and s.billing_account_id=any($2)
+   and exists(select 1 from pos_sale_items i where i.sale_id=s.id and i.quantity>0)
+   union all
+   select sp.billing_account_id,sp.share_satang from pos_sale_splits sp join pos_sales s on s.id=sp.sale_id
+   where s.admin_id=$1 and s.status='open' and sp.status='open' and sp.share_satang>0 and sp.billing_account_id=any($2)
+   and exists(select 1 from pos_sale_items i where i.sale_id=s.id and i.quantity>0)
+ ) q group by account_id`, adminID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var total int64
+		if err = rows.Scan(&id, &total); err != nil {
+			return nil, err
+		}
+		if balance, ok := result[id]; ok {
+			balance.POS = total
+			result[id] = balance
+		}
+	}
+	return result, rows.Err()
+}
+
 func (a *app) writePOSReceivables(w http.ResponseWriter, r *http.Request, adminID string) {
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	pageSize, _ := strconv.Atoi(r.URL.Query().Get("pageSize"))
@@ -4655,12 +4946,7 @@ func (a *app) writePOSReceivables(w http.ResponseWriter, r *http.Request, adminI
 	}
 	search := strings.TrimSpace(r.URL.Query().Get("search"))
 	filter := `ba.admin_id=$1 and ba.kind='member' and ba.active and m.active and m.deleted_at is null and ($2='' or ba.display_name ilike '%'||$2||'%' or m.name ilike '%'||$2||'%' or m.phone ilike '%'||$2||'%' or exists(select 1 from players search_player join sessions search_session on search_session.id=search_player.session_id where search_session.admin_id=ba.admin_id and search_player.active and not search_player.paid and (search_player.billing_account_id=ba.id or search_player.member_id=ba.member_id) and search_player.name ilike '%'||$2||'%') or exists(select 1 from pos_sales search_sale join pos_sale_items search_item on search_item.sale_id=search_sale.id where search_sale.admin_id=ba.admin_id and search_sale.status='open' and (search_sale.billing_account_id=ba.id or exists(select 1 from pos_sale_splits search_split where search_split.sale_id=search_sale.id and search_split.billing_account_id=ba.id and search_split.status='open')) and (search_sale.id ilike '%'||$2||'%' or search_item.product_name ilike '%'||$2||'%' or search_item.note ilike '%'||$2||'%'))) and (exists(select 1 from pos_sales ps where ps.billing_account_id=ba.id and ps.status='open') or exists(select 1 from pos_sale_splits sp join pos_sales ps on ps.id=sp.sale_id where sp.billing_account_id=ba.id and sp.status='open' and ps.status='open') or exists(select 1 from players p join sessions s on s.id=p.session_id where s.admin_id=ba.admin_id and p.active and not p.paid and p.billing_account_id=ba.id) or exists(select 1 from players p join sessions s on s.id=p.session_id where s.admin_id=ba.admin_id and p.active and not p.paid and p.member_id=ba.member_id))`
-	var total int
-	if err := a.db.QueryRowContext(r.Context(), `select count(*) from billing_accounts ba join members m on m.id=ba.member_id where `+filter, adminID, search).Scan(&total); err != nil {
-		writePOSInternalError(w, r, err)
-		return
-	}
-	rows, err := a.db.QueryContext(r.Context(), `select ba.id,ba.member_id,ba.display_name,m.name,m.phone,coalesce((select p.name from players p join sessions s on s.id=p.session_id where s.admin_id=ba.admin_id and p.active and not p.paid and (p.billing_account_id=ba.id or p.member_id=ba.member_id) order by s.updated_at desc,p.id desc limit 1),'') from billing_accounts ba join members m on m.id=ba.member_id where `+filter+` order by lower(m.name),ba.id limit $3 offset $4`, adminID, search, pageSize, (page-1)*pageSize)
+	rows, err := a.db.QueryContext(r.Context(), `select ba.id,ba.member_id,ba.display_name,m.name,m.phone,coalesce((select p.name from players p join sessions s on s.id=p.session_id where s.admin_id=ba.admin_id and p.active and not p.paid and (p.billing_account_id=ba.id or p.member_id=ba.member_id) order by s.updated_at desc,p.id desc limit 1),'') from billing_accounts ba join members m on m.id=ba.member_id where `+filter+` order by lower(m.name),ba.id`, adminID, search)
 	if err != nil {
 		writePOSInternalError(w, r, err)
 		return
@@ -4693,6 +4979,26 @@ func (a *app) writePOSReceivables(w http.ResponseWriter, r *http.Request, adminI
 	}
 	cache := billingSummaryCache{states: map[string]SessionState{}, snapshots: map[string]json.RawMessage{}}
 	posEnabled := a.features(r.Context(), adminID).POSEnabled
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.BillingAccountID)
+	}
+	balances, balanceErr := a.billingAccountBalances(r.Context(), adminID, ids, posEnabled, &cache)
+	if balanceErr != nil {
+		writePOSInternalError(w, r, balanceErr)
+		return
+	}
+	eligible := items[:0]
+	for _, item := range items {
+		if b := balances[item.BillingAccountID]; b.Match+b.POS > 0 {
+			eligible = append(eligible, item)
+		}
+	}
+	total := len(eligible)
+	totalPages := max(1, (total+pageSize-1)/pageSize)
+	page = min(page, totalPages)
+	from := min((page-1)*pageSize, total)
+	items = eligible[from:min(from+pageSize, total)]
 	if posEnabled {
 		ids := make([]string, 0, len(items))
 		for _, item := range items {
@@ -4722,10 +5028,6 @@ func (a *app) writePOSReceivables(w http.ResponseWriter, r *http.Request, adminI
 			item.Lines = compactBillingLines(summary.Lines)
 		}
 		receivables = append(receivables, item)
-	}
-	totalPages := (total + pageSize - 1) / pageSize
-	if totalPages == 0 {
-		totalPages = 1
 	}
 	writeJSON(w, 200, map[string]any{"items": receivables, "page": page, "pageSize": pageSize, "total": total, "totalPages": totalPages, "calculatedAt": time.Now().UTC()})
 }
@@ -5056,20 +5358,29 @@ func (a *app) writeSessionBillingSync(w http.ResponseWriter, r *http.Request, st
 	players := []map[string]any{}
 	cache := billingSummaryCache{states: map[string]SessionState{state.Session.ID: state}, snapshots: map[string]json.RawMessage{}}
 	posEnabled := a.features(r.Context(), adminID).POSEnabled
+	ids := []string{}
+	seen := map[string]bool{}
+	for _, player := range state.Players {
+		if player.Active && player.MemberID != "" && player.BillingAccountID != "" && !seen[player.BillingAccountID] {
+			ids = append(ids, player.BillingAccountID)
+			seen[player.BillingAccountID] = true
+		}
+	}
+	balances, err := a.billingAccountBalances(r.Context(), adminID, ids, posEnabled, &cache)
+	if err != nil {
+		writePOSInternalError(w, r, err)
+		return
+	}
+	calculatedAt := time.Now().UTC()
 	for _, player := range state.Players {
 		if !player.Active || player.MemberID == "" || player.BillingAccountID == "" {
 			continue
 		}
-		accountID, memberID, name, err := a.billingAccountIdentity(r.Context(), adminID, player.BillingAccountID)
-		if err != nil {
+		balance, ok := balances[player.BillingAccountID]
+		if !ok {
 			continue
 		}
-		identity := billingSummary{BillingAccountID: accountID, MemberID: memberID, DisplayName: name, POSEnabled: posEnabled}
-		summary, err := a.loadBillingSummary(r.Context(), adminID, identity, true, false, &cache)
-		if err != nil {
-			continue
-		}
-		players = append(players, map[string]any{"playerId": player.ID, "memberId": player.MemberID, "billingAccountId": player.BillingAccountID, "paid": player.Paid, "matchTotalSatang": summary.MatchTotalSatang, "posTotalSatang": summary.POSTotalSatang, "totalSatang": summary.TotalSatang, "calculatedAt": summary.CalculatedAt})
+		players = append(players, map[string]any{"playerId": player.ID, "memberId": player.MemberID, "billingAccountId": player.BillingAccountID, "paid": player.Paid, "matchTotalSatang": balance.Match, "posTotalSatang": balance.POS, "totalSatang": balance.Match + balance.POS, "calculatedAt": calculatedAt})
 	}
 	payload := map[string]any{"players": players, "version": state.Version, "serverTime": time.Now().UTC()}
 	if !compactMatchView(r) {

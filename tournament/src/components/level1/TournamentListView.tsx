@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Archive,
   ArrowLeft,
@@ -148,8 +148,12 @@ export const TournamentListView: React.FC = () => {
   const availableCoins = state.coinBalance ?? 0;
   const hasEnoughCoinsForCreate = availableCoins >= createCostCoins;
 
+  const priorSearch = useRef<string | null>(null);
   useEffect(() => {
+    if (activeTab !== 'list') return;
     const controller = new AbortController();
+    const typed = priorSearch.current !== null && priorSearch.current !== searchQuery;
+    priorSearch.current = searchQuery;
     const timer = window.setTimeout(async () => {
       setDashboardLoading(true);
       setDashboardError('');
@@ -163,6 +167,7 @@ export const TournamentListView: React.FC = () => {
         const next = await apiFetch<TournamentDashboardPayload>(`/api/dashboard?${params.toString()}`, {
           signal: controller.signal,
         });
+        if (controller.signal.aborted) return;
         setDashboard(next);
         if (next.pagination.page !== currentPage) setCurrentPage(next.pagination.page);
       } catch (loadError) {
@@ -171,12 +176,12 @@ export const TournamentListView: React.FC = () => {
       } finally {
         if (!controller.signal.aborted) setDashboardLoading(false);
       }
-    }, 250);
+    }, typed ? 250 : 0);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [currentPage, pageSize, searchQuery, filterYear, dashboardReload]);
+  }, [activeTab, currentPage, pageSize, searchQuery, filterYear, dashboardReload]);
 
   const totalPages = dashboard.pagination.totalPages;
   const safePage = dashboard.pagination.page;

@@ -249,10 +249,10 @@ async function exportExcel() {
 </script>
 
 <template>
-  <section class="grid gap-3">
-    <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-stone-200 bg-white p-3 dark:border-stone-700 dark:bg-stone-900">
+  <section class="match-page match-page-history grid gap-3">
+    <header class="match-page-heading">
       <div>
-        <h1 class="font-black">ประวัติ</h1>
+        <p class="match-section-kicker">{{ state.session?.name || 'Session' }}</p><h1>ประวัติ</h1>
         <p class="text-xs font-semibold text-stone-500 dark:text-stone-400">{{ activeTab === 'matches' ? historyView.total : compactMatch ? paymentPagination.total : filteredPaymentEvents.length }} รายการ</p>
       </div>
       <button
@@ -265,14 +265,14 @@ async function exportExcel() {
         {{ exportLoading ? 'กำลังสร้าง Excel...' : 'Export Excel' }}
       </button>
       <p v-if="exportError" class="w-full text-right text-xs font-bold text-rose-700 dark:text-rose-300">{{ exportError }}</p>
-    </div>
+    </header>
 
-    <nav class="grid grid-cols-2 gap-1 rounded-lg border border-stone-200 bg-white p-1 dark:border-stone-700 dark:bg-stone-900" aria-label="ประเภทประวัติ">
+    <nav class="match-history-tabs grid grid-cols-2 gap-1" aria-label="ประเภทประวัติ">
       <button
         type="button"
         class="inline-flex h-11 items-center justify-center gap-2 rounded-md px-3 text-sm font-black transition"
         :class="activeTab === 'matches' ? 'bg-court-500 text-white' : 'text-stone-500 hover:bg-paper-100 dark:text-stone-300 dark:hover:bg-stone-800'"
-        @click="selectTab('matches')"
+         :aria-pressed="activeTab === 'matches'" @click="selectTab('matches')"
       >
         <Trophy class="h-4 w-4" />
         ประวัติการแข่งขัน
@@ -281,7 +281,7 @@ async function exportExcel() {
         type="button"
         class="inline-flex h-11 items-center justify-center gap-2 rounded-md px-3 text-sm font-black transition"
         :class="activeTab === 'payments' ? 'bg-court-500 text-white' : 'text-stone-500 hover:bg-paper-100 dark:text-stone-300 dark:hover:bg-stone-800'"
-        @click="selectTab('payments')"
+         :aria-pressed="activeTab === 'payments'" @click="selectTab('payments')"
       >
         <CreditCard class="h-4 w-4" />
         ประวัติการชำระเงิน
@@ -317,7 +317,7 @@ async function exportExcel() {
 		</article>
 	</div>
 
-	<div v-if="selectedPayment" class="fixed inset-0 z-[70] grid place-items-end bg-stone-950/50 p-3 sm:place-items-center" role="dialog" aria-modal="true" @click.self="selectedPayment = null">
+	<div v-if="selectedPayment" class="match-dialog-backdrop fixed inset-0 z-[70] grid place-items-end bg-stone-950/50 p-3 sm:place-items-center" role="dialog" aria-modal="true" @click.self="selectedPayment = null">
 	  <div class="w-full max-w-lg overflow-hidden rounded-lg border border-stone-200 bg-white shadow-soft dark:border-stone-700 dark:bg-stone-900">
 		<div class="flex items-start justify-between border-b border-stone-100 p-4 dark:border-stone-800"><div><p class="text-xs font-black text-court-600">{{ selectedPayment.paymentId || selectedPayment.id }}</p><h2 class="mt-1 text-lg font-black">รายละเอียดการชำระเงิน · {{ selectedPayment.playerName }}</h2></div><button class="grid h-9 w-9 place-items-center rounded-md hover:bg-stone-100 dark:hover:bg-stone-800" @click="selectedPayment = null"><X class="h-4 w-4" /></button></div>
 		<div class="max-h-[65vh] space-y-3 overflow-y-auto p-4">
@@ -462,7 +462,7 @@ async function exportExcel() {
       <button type="button" class="h-10 rounded-md border border-stone-200 px-4 text-sm font-black disabled:opacity-40 dark:border-stone-700" :disabled="historyView.page >= historyView.totalPages" @click="loadMatchHistory(historyView.page + 1, historyNameFilter)">ถัดไป</button>
     </nav>
 
-    <div v-if="editingMatch" class="fixed inset-0 z-50 grid place-items-end bg-black/50 p-3 sm:place-items-center" role="dialog" aria-modal="true" aria-labelledby="edit-match-score-title">
+    <div v-if="editingMatch" class="match-dialog-backdrop fixed inset-0 z-50 grid place-items-end bg-black/50 p-3 sm:place-items-center" role="dialog" aria-modal="true" aria-labelledby="edit-match-score-title">
       <section class="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-lg bg-white p-4 shadow-2xl dark:bg-stone-900">
         <div class="flex items-start justify-between gap-3">
           <div><p class="text-xs font-bold text-court-600">เกมที่ {{ editingMatch.id }}</p><h2 id="edit-match-score-title" class="mt-1 text-xl font-black">แก้คะแนนการแข่งขัน</h2></div>

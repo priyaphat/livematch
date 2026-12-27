@@ -66,26 +66,29 @@ function removeThirdSet() {
 </script>
 
 <template>
-  <section class="grid gap-3">
+  <section class="match-page match-page-live-board grid gap-3">
+    <header class="match-page-heading match-live-header"><div><p class="match-section-kicker">{{ state.session?.name || 'Session' }}</p><h1>กำลังแข่งขัน</h1><p class="match-heading-detail">จัดการลูกแบดและบันทึกผลการแข่งขัน</p></div><div class="match-heading-count"><strong>{{ state.live.length }}</strong> เกมกำลังเล่น</div></header>
     <div v-if="!state.live.length" class="lm-empty">
       <LineArt name="scoreboard" tone="mint" class="mx-auto mb-4 max-w-sm" />
       <p class="font-black">ยังไม่มีเกมที่กำลังแข่ง</p>
       <p class="mt-1 text-sm font-semibold text-stone-500 dark:text-stone-400">เริ่มเกมจากหน้ารอคิว แล้วเกมจะมาแสดงที่นี่</p>
     </div>
-    <article v-for="match in state.live" :key="match.id" class="rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p class="text-sm text-stone-500">เกมที่ {{ match.id }} · {{ match.court }} · {{ match.status }}</p>
-          <h2 class="mt-1 text-xl font-black">{{ teamName(match, 'A') }} vs {{ teamName(match, 'B') }}</h2>
-        </div>
-        <span class="rounded-md bg-shuttle-400 px-3 py-1 text-sm font-bold text-stone-900">ลูกแบด {{ match.shuttles }}<span v-if="shuttleSummary(match)"> · {{ shuttleSummary(match) }}</span></span>
+    <div v-if="state.live.length" class="match-court-grid">
+    <article v-for="match in state.live" :key="match.id" class="match-live-card rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900">
+      <div class="match-card-meta">
+        <div><p class="match-section-kicker">เกมที่ {{ match.id }} · {{ match.status }}</p><h2 class="text-lg font-bold">{{ match.court }}</h2></div>
+        <span class="match-status-label">ลูกแบด {{ match.shuttles }}<span v-if="shuttleSummary(match)"> · {{ shuttleSummary(match) }}</span></span>
+      </div>
+      <div class="match-live-team-grid">
+        <div><p class="text-xs font-semibold text-stone-500">ทีม A</p><p class="mt-1 font-bold">{{ teamName(match, 'A') }}</p></div>
+        <div><p class="text-xs font-semibold text-stone-500">ทีม B</p><p class="mt-1 font-bold">{{ teamName(match, 'B') }}</p></div>
       </div>
       <details v-if="match.shuttles" class="mt-3 rounded-md bg-paper-100 p-3 text-sm dark:bg-stone-800">
         <summary class="cursor-pointer font-bold">ดู sequence ลูกแบด</summary>
         <p class="mt-2 text-stone-600 dark:text-stone-300">{{ shuttleSequenceText(match) }}</p>
       </details>
 
-      <div class="mt-4 flex flex-wrap gap-2">
+      <div class="match-live-actions">
         <button class="inline-flex h-10 items-center gap-2 rounded-md border border-stone-200 px-3 font-semibold disabled:cursor-not-allowed disabled:opacity-45 dark:border-stone-700" :disabled="isSessionReadOnly" @click="requestAddShuttle(match)">
           <Plus class="h-4 w-4" />
           เพิ่มลูก
@@ -104,8 +107,9 @@ function removeThirdSet() {
         </button>
       </div>
     </article>
+    </div>
 
-    <div v-if="ui.showShuttleModal" class="fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center">
+    <div v-if="ui.showShuttleModal" class="match-dialog-backdrop fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center">
       <div class="w-full max-w-md rounded-lg bg-white p-4 shadow-soft dark:bg-stone-900">
         <div class="flex items-start justify-between gap-3">
           <div>
@@ -136,7 +140,7 @@ function removeThirdSet() {
       </div>
     </div>
 
-    <div v-if="ui.showReturnShuttleModal" class="fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center">
+    <div v-if="ui.showReturnShuttleModal" class="match-dialog-backdrop fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center">
       <div class="w-full max-w-md rounded-lg bg-white p-4 shadow-soft dark:bg-stone-900">
         <div class="flex items-start justify-between gap-3">
           <div>
@@ -157,7 +161,7 @@ function removeThirdSet() {
       </div>
     </div>
 
-    <div v-if="ui.showFinishModal" class="fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center">
+    <div v-if="ui.showFinishModal" class="match-dialog-backdrop fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center">
       <div class="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-lg bg-white p-4 shadow-soft dark:bg-stone-900">
         <div class="flex items-start justify-between gap-3">
           <div>
@@ -224,7 +228,7 @@ function removeThirdSet() {
       </div>
     </div>
 
-    <div v-if="ui.showCancelModal" class="fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center">
+    <div v-if="ui.showCancelModal" class="match-dialog-backdrop fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center">
       <div class="w-full max-w-md rounded-lg bg-white p-4 shadow-soft dark:bg-stone-900">
         <div class="flex items-start justify-between gap-3">
           <div>

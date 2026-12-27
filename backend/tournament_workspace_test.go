@@ -21,6 +21,12 @@ func TestTournamentLegacyEntryImageChecksScopePostgres(t *testing.T) {
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(t.Context(), `create temp table admin_users(id text,disabled_at timestamptz);
+		create temp table admin_features(admin_id text,member_enabled boolean,booking_enabled boolean,pos_enabled boolean,tournament_enabled boolean);
+		insert into admin_users values('owner',null);
+		insert into admin_features values('owner',false,false,false,true)`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.ExecContext(t.Context(), `create temp table tournament_entries
 		(id text, admin_id text, tournament_id text, payload jsonb, team_name text default 'Team',
 		division_id text default 'BG', format text default 'doubles', document_status text default 'approved',
@@ -62,7 +68,10 @@ func TestTournamentLegacyEntryImageChecksScopePostgres(t *testing.T) {
 			t.Fatalf("%+v: got %d (%s)", tc, w.Code, w.Header().Get("Content-Type"))
 		}
 	}
-	teams := a.publicTournamentTeams(t.Context(), "owner", "event", "public token", nil)
+	teams, rosterErr := a.publicTournamentTeams(t.Context(), "owner", "event", "public token", nil)
+	if rosterErr != nil {
+		t.Fatal(rosterErr)
+	}
 	body, _ := json.Marshal(teams)
 	if len(teams) != 1 || strings.Contains(string(body), "data:image") || strings.Contains(string(body), "private") {
 		t.Fatalf("unexpected public roster: %s", body)
@@ -101,14 +110,15 @@ func TestTournamentLegacyEntryImageChecksScopePostgres(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		a.writeTournamentEntryImage(w, httptest.NewRequest(http.MethodGet, "/", nil), "owner", "event", "entry", "photo", true)
-		if w.Code != http.StatusNotFound || len(a.publicTournamentTeams(t.Context(), "owner", "event", "token", nil)) != 0 {
+		hidden, rosterErr := a.publicTournamentTeams(t.Context(), "owner", "event", "token", nil)
+		if w.Code != http.StatusNotFound || rosterErr != nil || len(hidden) != 0 {
 			t.Fatalf("public image or row exposed after %s", update)
 		}
 	}
 	if _, err := db.ExecContext(t.Context(), `update tournament_entries set document_status='approved',waiting_list=true,withdrawn_at=now()`); err != nil {
 		t.Fatal(err)
 	}
-	teams = a.publicTournamentTeams(t.Context(), "owner", "event", "token", nil)
+	teams, rosterErr = a.publicTournamentTeams(t.Context(), "owner", "event", "token", nil)
 	body, _ = json.Marshal(teams)
 	if len(teams) != 0 {
 		t.Fatalf("withdrawn names are still in the public roster: %s", body)
@@ -129,7 +139,7 @@ func TestTournamentLegacyEntryImageChecksScopePostgres(t *testing.T) {
 			t.Fatalf("managed image with token %q: got %t, want %t", token, got, want)
 		}
 	}
-	if summary := a.publicTournamentPrivateStatusSummary(t.Context(), "owner", "event"); summary["withdrawn"] != 1 {
+	if summary, err := a.publicTournamentPrivateStatusSummary(t.Context(), "owner", "event"); err != nil || summary["withdrawn"] != 1 {
 		t.Fatalf("unpaid withdrawal missing from summary: %v", summary)
 	}
 }

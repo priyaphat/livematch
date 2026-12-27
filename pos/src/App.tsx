@@ -205,9 +205,9 @@ const PosAppContent: React.FC = () => {
           aria-live="assertive"
           className={`fixed left-1/2 top-4 z-[200] w-[min(92vw,28rem)] -translate-x-1/2 rounded-xl border px-4 py-3 text-sm font-bold shadow-2xl ${
             toast.type === 'error'
-              ? 'border-red-300 bg-red-600 text-white'
+              ? 'pos-semantic border-red-300 bg-red-600 text-white'
               : toast.type === 'warning'
-                ? 'border-amber-300 bg-amber-400 text-slate-950'
+                ? 'pos-semantic border-amber-300 bg-amber-400 text-slate-950'
                 : toast.type === 'success'
                   ? 'border-emerald-300 bg-emerald-600 text-white'
                   : 'border-sky-300 bg-sky-600 text-white'

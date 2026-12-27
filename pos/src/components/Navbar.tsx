@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect } from "react";
 import { usePos } from "../context/PosContext";
+import { AppearanceControl } from "./AppearanceControl";
 import { InstallPwaButton } from "./InstallPwaButton";
 import { POS_UI_SIZE_MAX, POS_UI_SIZE_MIN, POS_UI_SIZE_STEP, normalizePosUISize, posUISizeToRootFontPixels } from "../utils/uiSize";
 import {
@@ -116,7 +117,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             onClick={() => setActiveTab("pos")}
             className="flex items-center gap-2.5 cursor-pointer group"
           >
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-red-600 via-red-500 to-yellow-500 flex items-center justify-center text-white shadow-lg shadow-red-600/30 group-hover:scale-105 transition-transform overflow-hidden">
+            <div className="w-10 h-10 rounded-2xl pos-accent-fill bg-gradient-to-tr from-red-600 via-red-500 to-yellow-500 flex items-center justify-center text-white shadow-lg shadow-red-600/30 group-hover:scale-105 transition-transform overflow-hidden">
               {settings.navbarIconData ? <img src={settings.navbarIconData} alt="ไอคอนระบบ" className="h-full w-full object-cover" /> : <Store className="w-5 h-5 text-white" />}
             </div>
             <div>
@@ -195,6 +196,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             {settings.hardwareKeyboardMode ? <KeyboardOff className="h-4 w-4" /> : <Keyboard className="h-4 w-4" />}
           </button>
 
+          <AppearanceControl />
           {/* Theme Mode Toggle Button (White Mode / Dark Mode) */}
           <button
             id="nav-theme-toggle-btn"

@@ -518,7 +518,7 @@ export const PosView: React.FC = () => {
           onClick={() => setMobileTab("menu")}
           className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-xl text-xs font-bold transition-all ${
             mobileTab === "menu"
-              ? "bg-red-600 text-white shadow-md shadow-red-600/20"
+              ? "pos-accent-fill bg-red-600 text-white shadow-md shadow-red-600/20"
               : "bg-slate-950 text-slate-400 border border-slate-800 hover:text-white"
           }`}
         >
@@ -531,7 +531,7 @@ export const PosView: React.FC = () => {
           onClick={() => setMobileTab("cart")}
           className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-xl text-xs font-bold transition-all ${
             mobileTab === "cart"
-              ? "bg-red-600 text-white shadow-md shadow-red-600/20"
+              ? "pos-accent-fill bg-red-600 text-white shadow-md shadow-red-600/20"
               : "bg-slate-950 text-slate-400 border border-slate-800 hover:text-white"
           }`}
         >
@@ -585,7 +585,7 @@ export const PosView: React.FC = () => {
                 onClick={() => setSelectedCategory("all")}
                 className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border shrink-0 ${
                   selectedCategory === "all"
-                    ? "bg-red-600 text-white border-red-500 font-bold shadow-md shadow-red-600/20 scale-[1.02]"
+                    ? "pos-accent-fill bg-red-600 text-white border-red-500 font-bold shadow-md shadow-red-600/20 scale-[1.02]"
                     : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700/70 hover:bg-slate-100 dark:hover:bg-slate-800"
                 }`}
               >
@@ -633,7 +633,7 @@ export const PosView: React.FC = () => {
                     onClick={() => setSelectedCategory(cat.id)}
                     className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border shrink-0 ${
                       isActive
-                        ? "bg-red-600 text-white border-red-500 font-bold shadow-md shadow-red-600/20 scale-[1.02]"
+                        ? "pos-accent-fill bg-red-600 text-white border-red-500 font-bold shadow-md shadow-red-600/20 scale-[1.02]"
                         : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700/70 hover:bg-slate-100 dark:hover:bg-slate-800"
                     }`}
                   >
@@ -740,7 +740,7 @@ export const PosView: React.FC = () => {
                             <span className="text-[10px] text-slate-400 block">
                               ราคาขาย
                             </span>
-                            <span className="text-sm sm:text-base font-black text-red-600 dark:text-yellow-400 font-mono truncate block">
+                            <span className="text-sm sm:text-base font-black pos-accent-text text-red-600 dark:text-yellow-400 font-mono truncate block">
                               {formatCurrency(
                                 product.price,
                                 settings.currencySymbol,
@@ -780,7 +780,7 @@ export const PosView: React.FC = () => {
                               className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all ${
                                 isOutOfStock
                                   ? "bg-slate-100 dark:bg-slate-800 text-slate-400"
-                                  : "bg-red-50 dark:bg-red-600/20 group-hover:bg-red-600 text-red-600 group-hover:text-white dark:text-red-400"
+                                  : "pos-accent-fill bg-red-50 dark:bg-red-600/20 group-hover:bg-red-600 text-red-600 group-hover:text-white dark:text-red-400"
                               }`}
                             >
                               <Plus className="w-4 h-4 stroke-[2.5]" />
@@ -990,7 +990,7 @@ export const PosView: React.FC = () => {
                         </button>
 
                         {/* Subtotal for line */}
-                        <span className="text-xs font-black text-red-600 dark:text-yellow-400 font-mono min-w-[60px] sm:min-w-[65px] text-right">
+                        <span className="text-xs font-black pos-accent-text text-red-600 dark:text-yellow-400 font-mono min-w-[60px] sm:min-w-[65px] text-right">
                           {formatCurrency(
                             item.product.price * item.quantity,
                             settings.currencySymbol,
@@ -1071,7 +1071,7 @@ export const PosView: React.FC = () => {
                 <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase tracking-wider block font-bold">
                   ยอดชำระสุทธิ (Net Total)
                 </span>
-                <span className="text-xl sm:text-2xl font-black text-red-600 dark:text-yellow-400 tracking-tight font-mono">
+                <span className="text-xl sm:text-2xl font-black pos-accent-text text-red-600 dark:text-yellow-400 tracking-tight font-mono">
                   {formatCurrency(
                     cartTotals.total,
                     settings.currencySymbol,
@@ -1105,7 +1105,7 @@ export const PosView: React.FC = () => {
                 disabled={cart.length === 0 || !!editingHeldOrder?.split}
                 title={editingHeldOrder?.split ? 'พักบิลหารหลังแก้ไขก่อน แล้วชำระจากหน้าบิล' : undefined}
                 onClick={() => setIsPaymentModalOpen(true)}
-                className="col-span-8 flex items-center justify-center gap-2 py-2.5 sm:py-3 rounded-2xl bg-gradient-to-r from-red-600 to-red-500 hover:from-red-500 hover:to-red-600 text-white font-black text-sm shadow-md shadow-red-600/30 disabled:opacity-40 disabled:cursor-not-allowed transition-all active:scale-[0.99]"
+                className="pos-accent-fill col-span-8 flex items-center justify-center gap-2 py-2.5 sm:py-3 rounded-2xl bg-gradient-to-r from-red-600 to-red-500 hover:from-red-500 hover:to-red-600 text-white font-black text-sm shadow-md shadow-red-600/30 disabled:opacity-40 disabled:cursor-not-allowed transition-all active:scale-[0.99]"
               >
                 <CreditCard className="w-5 h-5 text-white" />
                 <span>ชำระเงิน</span>
@@ -1422,7 +1422,7 @@ export const PosView: React.FC = () => {
                       handleSaveQuantityModal();
                     }
                   }}
-                  className="w-full text-3xl sm:text-4xl font-black text-center bg-slate-50 dark:bg-slate-950 border-2 border-red-500 dark:border-yellow-500 rounded-2xl py-3 text-red-600 dark:text-yellow-400 font-mono focus:outline-none focus:ring-4 focus:ring-red-500/20 shadow-inner"
+                  className="w-full text-3xl sm:text-4xl font-black text-center bg-slate-50 dark:bg-slate-950 border-2 border-red-500 dark:border-yellow-500 rounded-2xl py-3 pos-accent-text text-red-600 dark:text-yellow-400 font-mono focus:outline-none focus:ring-4 focus:ring-red-500/20 shadow-inner"
                 />
 
                 {tempQuantityStr && tempQuantityStr !== "0" && (

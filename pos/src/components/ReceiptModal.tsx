@@ -580,7 +580,7 @@ export const ReceiptModal: React.FC = () => {
               id="print-receipt-qr-btn"
               onClick={() => void handlePrint(true)}
               disabled={isPrinting || isGeneratingQr}
-              className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-sky-600 px-3 text-xs font-black text-white shadow-md shadow-sky-600/20 transition-all hover:bg-sky-500 disabled:cursor-wait disabled:opacity-60 sm:px-4"
+              className="pos-accent-fill flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-sky-600 px-3 text-xs font-black text-white shadow-md shadow-sky-600/20 transition-all hover:bg-sky-500 disabled:cursor-wait disabled:opacity-60 sm:px-4"
             >
               {isGeneratingQr ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <QrCode className="h-4 w-4" />}
               <span>{isGeneratingQr ? 'กำลังสร้าง…' : <><span className="sm:hidden">พิมพ์ QR</span><span className="hidden sm:inline">พิมพ์ใบเสร็จ (QR)</span></>}</span>

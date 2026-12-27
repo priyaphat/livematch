@@ -109,6 +109,7 @@ type PublicScoreTab = 'detail' | 'center' | 'live' | 'bracket' | 'venue' | 'play
 interface PublicStateResponse {
   tournaments: Tournament[];
   teams?: PublicTeamSummary[];
+  rosterComplete?: boolean;
   statusSummary?: { assessmentRejected: number; withdrawn: number };
   matches: MatchRecord[];
   serverTime: string;
@@ -169,6 +170,10 @@ export const PublicLiveScoreView: React.FC = () => {
     if (publicFocusMatchId) setFocusMatchId(publicFocusMatchId);
   }, [publicFocusMatchId]);
 
+  const publicTabRef = useRef(tab);
+  publicTabRef.current = tab;
+  const [rosterLoadError, setRosterLoadError] = useState('');
+  const [rosterLoadAttempt, setRosterLoadAttempt] = useState(0);
   const publicToken = typeof window !== 'undefined'
     ? new URLSearchParams(window.location.search).get('tournament') || ''
     : '';
@@ -185,7 +190,7 @@ export const PublicLiveScoreView: React.FC = () => {
       return;
     }
     const controller = new AbortController();
-    apiFetch<PublicStateResponse>('/api/public/bootstrap', { signal: controller.signal })
+    apiFetch<PublicStateResponse>('/api/public/bootstrap?view=summary', { signal: controller.signal })
       .then((res) => {
         if (controller.signal.aborted) return;
         if (!res.tournaments?.length) {
@@ -208,25 +213,76 @@ export const PublicLiveScoreView: React.FC = () => {
 
   useEffect(() => {
     if (!publicToken || publicStreamStart?.token !== publicToken) return;
-    const stream = new EventSource(`/api/public-tournament/events?token=${encodeURIComponent(publicToken)}&cursor=${publicStreamStart.cursor}`);
+    const stream = new EventSource(`/api/public-tournament/events?view=summary&token=${encodeURIComponent(publicToken)}&cursor=${publicStreamStart.cursor}`);
     let connectedOnce = false;
     let rosterTimer: number | undefined;
     let rosterRequest: AbortController | undefined;
-    const reload = () => void apiFetch<PublicStateResponse>('/api/public/bootstrap').then(setPublicData).catch(() => {});
-    stream.addEventListener('roster_update', () => {
+    let disposed = false;
+    let reloadTimer: number | undefined;
+    let reloadRequest: AbortController | undefined;
+    let reloadAgain = false;
+    let rosterCursor = 0;
+    const pendingMatches = new Map<string, {id: number; match: MatchRecord}>();
+    let pendingVenue: {id: number; matchIds: string[]} | undefined;
+    const reload = () => {
+      if (disposed) return;
+      if (reloadRequest) {
+        reloadAgain = true;
+        return;
+      }
+      if (reloadTimer !== undefined) return;
+      reloadTimer = window.setTimeout(() => {
+        reloadTimer = undefined;
+        const controller = new AbortController();
+        reloadRequest = controller;
+        void apiFetch<PublicStateResponse>('/api/public/bootstrap?view=summary', { signal: controller.signal })
+          .then(snapshot => {
+            if (disposed || controller.signal.aborted) return;
+            const cursor = snapshot.streamCursor || 0;
+            const byId = new Map(snapshot.matches.map(match => [match.id, match]));
+            for (const entry of pendingMatches.values()) {
+              if (entry.id > cursor) byId.set(entry.match.id, entry.match);
+            }
+            const venue = pendingVenue && pendingVenue.id > cursor ? pendingVenue.matchIds : snapshot.venueMatchIds;
+            setPublicData(previous => ({
+              ...snapshot,
+              matches: [...byId.values()],
+              venueMatchIds: venue,
+              ...(previous && rosterCursor > cursor ? {
+                teams: previous.teams, rosterComplete: previous.rosterComplete, statusSummary: previous.statusSummary,
+                tournaments: snapshot.tournaments.map(tournament => ({
+                  ...tournament,
+                  registrationAvailability: previous.tournaments.find(item => item.id === tournament.id)?.registrationAvailability ?? tournament.registrationAvailability,
+                })),
+              } : {}),
+            }));
+          })
+          .catch(() => {})
+          .finally(() => {
+            reloadRequest = undefined;
+            pendingMatches.clear();
+            pendingVenue = undefined;
+            if (reloadAgain && !disposed) { reloadAgain = false; reload(); }
+          });
+      }, 50);
+    };
+    stream.addEventListener('roster_update', event => {
+      const eventId = Number((event as MessageEvent).lastEventId) || 0;
       window.clearTimeout(rosterTimer);
       rosterRequest?.abort();
       rosterTimer = window.setTimeout(() => {
         const request = new AbortController();
         rosterRequest = request;
-        void apiFetch<Pick<PublicStateResponse, 'teams' | 'statusSummary'> & {
+        void apiFetch<Pick<PublicStateResponse, 'teams' | 'statusSummary' | 'rosterComplete'> & {
           registrationAvailability: Tournament['registrationAvailability'];
-        }>('/api/public/roster', { signal: request.signal })
-          .then(({ teams, statusSummary, registrationAvailability }) => {
-            if (request.signal.aborted) return;
+        }>(publicTabRef.current === 'players' ? '/api/public/roster' : '/api/public/roster?view=matches', { signal: request.signal })
+          .then(({ teams, rosterComplete, statusSummary, registrationAvailability }) => {
+            if (request.signal.aborted || disposed) return;
+            rosterCursor = Math.max(rosterCursor, eventId);
             setPublicData((previous) => previous ? {
               ...previous,
               teams,
+              rosterComplete,
               statusSummary,
               tournaments: previous.tournaments.map((tournament) => ({ ...tournament, registrationAvailability })),
             } : previous);
@@ -243,7 +299,10 @@ export const PublicLiveScoreView: React.FC = () => {
     stream.addEventListener('venue_queue_update', (event) => {
       try {
         const { matchIds } = JSON.parse((event as MessageEvent).data) as { matchIds: string[] };
-        if (Array.isArray(matchIds)) setPublicData((previous) => previous ? { ...previous, venueMatchIds: matchIds } : previous);
+        if (Array.isArray(matchIds)) {
+          if (reloadRequest) pendingVenue = { id: Number((event as MessageEvent).lastEventId) || 0, matchIds };
+          setPublicData((previous) => previous ? { ...previous, venueMatchIds: matchIds } : previous);
+        }
       } catch {
         reload();
       }
@@ -251,6 +310,7 @@ export const PublicLiveScoreView: React.FC = () => {
     stream.addEventListener('match_update', (event) => {
       try {
         const payload = JSON.parse((event as MessageEvent).data) as { match: MatchRecord };
+        if (payload.match?.id && reloadRequest) pendingMatches.set(payload.match.id, {id: Number((event as MessageEvent).lastEventId) || 0, match: payload.match});
         setPublicData((previous) => previous ? {
           ...previous,
           matches: previous.matches.some((match) => match.id === payload.match.id)
@@ -262,16 +322,34 @@ export const PublicLiveScoreView: React.FC = () => {
         // Ignore malformed frames; EventSource will continue with the next event.
       }
     });
-    stream.addEventListener('draw_published', () => {
-      void apiFetch<PublicStateResponse>('/api/public/bootstrap').then(setPublicData).catch(() => {});
-    });
+    stream.addEventListener('draw_published', reload);
+    stream.addEventListener('resync_required', reload);
     stream.onerror = () => setPublicSseConnected(false);
     return () => {
+      disposed = true;
       stream.close();
       window.clearTimeout(rosterTimer);
+      window.clearTimeout(reloadTimer);
+      reloadRequest?.abort();
       rosterRequest?.abort();
     };
   }, [publicToken, publicStreamStart]);
+
+  useEffect(() => {
+    if (!publicToken || tab !== 'players' || !publicData || publicData.rosterComplete !== false) return;
+    const controller = new AbortController();
+    setRosterLoadError('');
+    void apiFetch<Pick<PublicStateResponse, 'teams' | 'statusSummary' | 'rosterComplete'> & {
+      registrationAvailability: Tournament['registrationAvailability'];
+    }>('/api/public/roster', { signal: controller.signal }).then(({ teams, statusSummary, registrationAvailability }) => {
+      if (controller.signal.aborted) return;
+      setPublicData(previous => previous ? { ...previous, teams, statusSummary, rosterComplete: true,
+        tournaments: previous.tournaments.map(tournament => ({ ...tournament, registrationAvailability })) } : previous);
+    }).catch(error => {
+      if (!controller.signal.aborted) setRosterLoadError(error instanceof Error ? error.message : 'โหลดรายชื่อไม่สำเร็จ');
+    });
+    return () => controller.abort();
+  }, [publicToken, tab, publicData?.rosterComplete, rosterLoadAttempt]);
 
   useEffect(() => {
     if (!publicToken) return;
@@ -552,6 +630,9 @@ export const PublicLiveScoreView: React.FC = () => {
         )}&tab=${tab}&kiosk=1${tab === 'bracket' && bracketDivId ? `&division=${encodeURIComponent(bracketDivId)}` : ''}`
       : `/?mode=public&tournament=${publicToken}&tab=${tab}&kiosk=1`;
 
+  const renderRosterStatus = () => <div role="status" className="rounded-lg border p-4 text-sm">
+    {rosterLoadError ? <>{rosterLoadError} <button className="underline" onClick={() => setRosterLoadAttempt(value => value + 1)}>ลองใหม่</button></> : 'กำลังโหลดรายชื่อนักกีฬา...'}
+  </div>;
   const renderPublicPlayers = (kiosk = false) => (
     <div className={`space-y-4 ${kiosk ? 'relative z-10 flex-1 w-full max-w-7xl mx-auto p-4 sm:p-6 text-white' : ''}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1150,7 +1231,7 @@ export const PublicLiveScoreView: React.FC = () => {
           </div>
         )}
 
-        {tab === 'players' && renderPublicPlayers(true)}
+        {tab === 'players' && (publicData?.rosterComplete === false ? renderRosterStatus() : renderPublicPlayers(true))}
         {tab === 'rules' && renderPublicRules(true)}
 
         {/* KIOSK 3: BRACKET VIEW (Zero filters, full-viewport pan/zoom canvas) */}
@@ -1791,7 +1872,7 @@ export const PublicLiveScoreView: React.FC = () => {
         </div>
       )}
 
-      {tab === 'players' && renderPublicPlayers()}
+      {tab === 'players' && (publicData?.rosterComplete === false ? renderRosterStatus() : renderPublicPlayers())}
       {tab === 'rules' && renderPublicRules()}
 
       {/* 4. VENUE DISPLAY (TV / Big Screen) */}

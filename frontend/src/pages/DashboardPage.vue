@@ -2,7 +2,6 @@
 import { computed, ref } from 'vue'
 import { Activity, BarChart3, CircleDollarSign, ClipboardList, Clock3, CreditCard, Download, Medal, RefreshCw, Shuffle, Trophy, Users } from '@lucide/vue'
 import { exportDashboardExcel } from '../excelExport'
-import HeroBackground from '../components/HeroBackground.vue'
 
 const props = defineProps([
   'state',
@@ -186,10 +185,9 @@ async function exportExcel() {
 </script>
 
 <template>
-  <section class="grid gap-4">
-    <div class="lm-hero-bg rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900 sm:p-5">
-      <HeroBackground />
-      <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+  <section class="match-page match-page-dashboard grid gap-4">
+    <div class="match-overview-panel rounded-lg border border-stone-200 bg-white p-4 dark:border-stone-700 dark:bg-stone-900 sm:p-5">
+      <div class="match-page-heading">
         <div>
           <p class="text-sm font-semibold text-court-600 dark:text-court-500">ภาพรวมวันนี้</p>
           <h1 class="mt-1 text-2xl font-black leading-tight sm:text-3xl">{{ state.session.name }}</h1>
@@ -217,7 +215,7 @@ async function exportExcel() {
         </div>
       </div>
 
-      <div class="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div class="match-dashboard-primary mt-5 grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
         <div class="rounded-md bg-paper-100 p-4 dark:bg-stone-800">
           <div class="flex items-center justify-between gap-3">
             <p class="text-sm text-stone-500 dark:text-stone-400">ผู้เล่นวันนี้</p>
@@ -251,7 +249,7 @@ async function exportExcel() {
         </div>
       </div>
 
-      <div class="mt-4 grid gap-3 sm:grid-cols-3">
+      <div class="match-dashboard-status mt-4 grid grid-cols-3 gap-2 sm:gap-3">
         <div class="rounded-md border border-court-200 bg-court-500/10 p-4 dark:border-court-900/60 dark:bg-court-500/10">
           <p class="text-sm font-bold text-court-700 dark:text-court-300">ยอดเกมจริง</p>
           <p class="mt-1 text-3xl font-black">{{ totalRecordedMatches }}</p>
@@ -269,8 +267,8 @@ async function exportExcel() {
         </div>
       </div>
 
-      <div class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <div v-if="shuttleBrandSummary.length" class="rounded-md border border-shuttle-400/50 bg-shuttle-400/10 p-4">
+      <div class="match-dashboard-payments mt-4 grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-3">
+        <div v-if="shuttleBrandSummary.length" class="col-span-2 lg:col-span-1 rounded-md border border-shuttle-400/50 bg-shuttle-400/10 p-4">
           <p class="text-sm font-black text-amber-800 dark:text-shuttle-400">ลูกแบดตามยี่ห้อ</p>
           <div class="mt-2 flex flex-wrap gap-2">
             <span v-for="item in shuttleBrandSummary" :key="item.brandId" class="rounded-md bg-white px-2.5 py-1 text-xs font-black text-stone-700 dark:bg-stone-900 dark:text-stone-200">

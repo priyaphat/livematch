@@ -46,7 +46,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}', 'assets/tournament-login-court-*.jpg'],
           runtimeCaching: [
             {
               urlPattern: /\/api\/public-tournament\/(bootstrap|state)/,

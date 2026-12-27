@@ -2,6 +2,8 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
@@ -227,5 +229,89 @@ func TestPOSSpecialBookingRevenueFollowsDateFilterAndBatchStatusIntegration(t *t
 	}
 	if count != 1 || revenue != 25000 {
 		t.Fatalf("booking report count=%d revenue=%d; want one paid batch worth 25000 satang", count, revenue)
+	}
+	mixedID, legacyID := "mixed-"+randHex(8), "legacy-"+randHex(8)
+	insertBooking(mixedID, "", "confirmed", "paid", 250, now)
+	insertBooking(legacyID, "", "confirmed", "paid", 300, now)
+	if _, err = db.Exec(`update bookings set end_at=start_at+interval '2 hours',unit_price_thb=100,slot_price_snapshot='[100,150]'::jsonb where id=$1`, mixedID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`update bookings set end_at=start_at+interval '2 hours',unit_price_thb=100 where id=$1`, legacyID); err != nil {
+		t.Fatal(err)
+	}
+	count, revenue, items, err := a.posSpecialBookingBreakdown(t.Context(), adminID, now.Add(-time.Minute), now.Add(time.Minute))
+	if err != nil || count != 3 || revenue != 80000 || len(items) != 3 {
+		t.Fatalf("booking report %d %d %v %v", count, revenue, items, err)
+	}
+	if items[0]["unitPriceSatang"] != int64(10000) || items[0]["quantity"] != 2 || items[1]["unitPriceSatang"] != int64(15000) || items[1]["quantity"] != 2 || items[2]["hasBreakdown"] != false || items[2]["totalSatang"] != int64(30000) {
+		t.Fatalf("invalid breakdown: %v", items)
+	}
+
+}
+
+func TestPOSSpecialPricesAndProfitIntegration(t *testing.T) {
+	dsn := os.Getenv("LIVEMATCH_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("requires QA database")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	adminID := "pos-report-prices-" + randHex(8)
+	if _, err = db.Exec(`insert into admin_users(id,email,name,password_hash,verified_at) values($1,$2,'Report QA','unused',now())`, adminID, adminID+"@example.invalid"); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Exec(`delete from admin_users where id=$1`, adminID)
+	saleID := "report-price-" + randHex(8)
+	if _, err = db.Exec(`insert into pos_sales(id,admin_id,status,total_thb,total_satang,subtotal_satang) values($1,$2,'paid',37,3698,3700)`, saleID, adminID); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []struct{ price, cost int }{{1000, 600}, {1200, 700}, {1500, 0}} {
+		if _, err = db.Exec(`insert into pos_sale_items(sale_id,product_name,quantity,unit_price_thb,unit_price_satang,unit_cost_satang,line_total_thb,line_total_satang) values($1,'Report QA item',1,$2/100,$2,$3,$2/100,$2)`, saleID, line.price, line.cost); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := httptest.NewRequest("GET", "/api/admin/pos/reports/special?range=day&exportAll=1", nil)
+	w := httptest.NewRecorder()
+	(&app{db: db}).writePOSSpecialReport(w, req, adminID)
+	if w.Code != 200 {
+		t.Fatalf("report status %d: %s", w.Code, w.Body.String())
+	}
+	var report struct {
+		PosItems []struct {
+			UnitPriceSatang, RevenueSatang int64
+			GrossProfitSatang              *int64
+		}
+	}
+	if err = json.Unmarshal(w.Body.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.PosItems) != 3 {
+		t.Fatalf("expected three prices: %+v", report)
+	}
+	var revenue int64
+	for _, item := range report.PosItems {
+		revenue += item.RevenueSatang
+		switch item.UnitPriceSatang {
+		case 1000:
+			if item.GrossProfitSatang == nil || *item.GrossProfitSatang != item.RevenueSatang-600 {
+				t.Fatal(item)
+			}
+		case 1200:
+			if item.GrossProfitSatang == nil || *item.GrossProfitSatang != item.RevenueSatang-700 {
+				t.Fatal(item)
+			}
+		case 1500:
+			if item.GrossProfitSatang != nil {
+				t.Fatal("unknown cost must have no profit")
+			}
+		default:
+			t.Fatal(item)
+		}
+	}
+	if revenue != 3698 {
+		t.Fatalf("allocated subtotal %d", revenue)
 	}
 }

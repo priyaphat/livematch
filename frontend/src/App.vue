@@ -1,4 +1,4 @@
-﻿<script setup>
+<script setup>
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { createAnnouncementAudioCache } from './utils/announcementAudioCache.js'
 import { playAudioUntilEnded } from './utils/audioPlayback.js'
@@ -660,6 +660,11 @@ async function requestAPI(path, options = {}) {
   return response.json()
 }
 
+async function mutateAdminAccount(record) {
+  const path = record.id ? `/api/backoffice/admins/${encodeURIComponent(record.id)}` : '/api/backoffice/admins'
+  return api(path,{method:record.deleting ? 'DELETE' : record.id ? 'PATCH' : 'POST',headers:backofficeAuthHeaders(),body:JSON.stringify(record)})
+}
+
 function backofficeAuthHeaders() {
   if (!forms.backofficeUsername || !forms.backofficePassword) return {}
   return {
@@ -983,7 +988,7 @@ async function refreshMatchBilling() {
     }
     if (auth.compact && Number(payload.version) < Number(state.version)) return
     for (const item of payload.players || []) {
-      const player = state.players.find((candidate) => candidate.id === item.playerId)
+      const player = playerById(item.playerId)
       if (!player) continue
       player.paid = Boolean(item.paid)
       player.billingAccountId = item.billingAccountId || player.billingAccountId
@@ -2181,7 +2186,8 @@ function toggleTheme() {
     : persistTheme(nextTheme)
 }
 
-const playerById = (id) => state.players.find((player) => player.id === id)
+const playersById = computed(() => new Map(state.players.map(player => [player.id, player])))
+const playerById = (id) => playersById.value.get(id)
 const playerName = (id) => playerById(id)?.name || '-'
 const levelLabel = (level) => levelText(level)
 function matchLevelLabel(match) {
@@ -3706,10 +3712,11 @@ async function previewAdminAnnouncementBell() {
 
 async function saveAdminMatchPolicy() {
   try {
-    applyAdminPayload(await api('/api/admin/match-policy', {
+    const { defaultSettings: _ignoredDefaults, ...payload } = await api('/api/admin/match-policy', {
       method: 'PUT',
       body: JSON.stringify(auth.matchPolicy)
-    }))
+    })
+    applyAdminPayload(payload)
     forms.adminDefaultSettingsStatus = 'บันทึกสิทธิ์เพิ่มขาจรแล้ว'
     showToast('บันทึกสิทธิ์เพิ่มขาจรแล้ว', 'success')
   } catch (error) {
@@ -4349,6 +4356,7 @@ async function saveLiveShareHoursApi() {
 
 const pageProps = computed(() => ({
   apiRequest: api,
+  mutateAdminAccount,
   compactMatch: auth.compact,
   state,
   forms,
@@ -4525,7 +4533,7 @@ const pageProps = computed(() => ({
 </script>
 
 <template>
-  <div class="min-h-screen bg-paper-50 text-stone-900 transition dark:bg-paper-900 dark:text-stone-100">
+  <div class="min-h-screen bg-paper-50 text-stone-900 transition dark:bg-paper-900 dark:text-stone-100" :class="{ 'match-renew': !adminFeaturePage && !publicBookingToken && !publicProfileToken && !backoffice.isPage && !verifyEmail.isPage, 'match-shared': share.isPublic }">
     <Transition
       enter-active-class="transition duration-200 ease-out"
       enter-from-class="translate-y-2 opacity-0"
@@ -4584,7 +4592,8 @@ const pageProps = computed(() => ({
     <SharedQueuePage v-else-if="share.isPublic && share.view === 'queue'" :state="state" :share="share" :share-link="queueShareLink()" :player-name="playerName" :match-level-label="matchLevelLabel" />
 
     <template v-else>
-    <header v-if="showAppHeader" class="sticky top-0 z-30 border-b border-stone-200/80 bg-paper-50/80 shadow-[0_10px_30px_rgba(34,41,37,0.06)] backdrop-blur-xl dark:border-stone-700 dark:bg-paper-900/80">
+    <div class="match-workbench" :class="{ 'match-workbench-session': isAdmin && state.tab !== 'home', 'match-workbench-auth': !isAdmin && !auth.user }">
+    <header v-if="showAppHeader" class="match-topbar sticky top-0 z-30 border-b border-stone-200/80 bg-paper-50/80 dark:border-stone-700 dark:bg-paper-900/80">
       <div class="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-3 sm:gap-3 sm:px-4">
         <button class="flex min-w-0 items-center gap-2 text-left sm:gap-3" @click="isAdmin ? selectAdminTab('dashboard') : state.tab = 'home'">
           <img v-if="auth.branding?.logoData" :src="auth.branding.logoData" alt="โลโก้ระบบ" class="h-10 w-10 shrink-0 rounded-xl object-cover shadow-soft" />
@@ -4681,21 +4690,24 @@ const pageProps = computed(() => ({
           </button>
         </div>
       </div>
-      <nav v-if="isAdmin" class="scrollbar-none mx-auto hidden max-w-7xl gap-1.5 overflow-x-auto px-4 pb-3 md:flex">
+    </header>
+    <nav v-if="isAdmin && state.tab !== 'home'" class="match-sidebar match-session-nav hidden lg:flex" aria-label="เมนู Match">
+        <div class="match-sidebar-context"><span>Session</span><b>{{ state.session.name }}</b></div>
         <button
           v-for="tab in adminTabs"
           :key="tab.id"
-          class="flex h-10 shrink-0 items-center gap-2 rounded-full px-3 text-sm font-black transition"
-          :class="state.tab === tab.id ? 'bg-court-500 text-white shadow-soft dark:bg-court-500 dark:text-white' : 'text-stone-600 hover:bg-white/80 dark:text-stone-300 dark:hover:bg-stone-800'"
+          class="match-nav-item flex h-10 shrink-0 items-center gap-2 rounded-md px-3 text-sm font-semibold transition"
+          :class="{ 'match-nav-active': state.tab === tab.id }"
+          :aria-current="state.tab === tab.id ? 'page' : undefined"
           @click="selectAdminTab(tab.id)"
         >
           <component :is="tab.icon" class="h-4 w-4" />
           {{ tab.label }}
         </button>
-      </nav>
-    </header>
 
-    <main class="mx-auto max-w-7xl px-4 pb-28 pt-4 md:pb-8 md:pt-5">
+    </nav>
+
+    <main class="match-workbench-main mx-auto max-w-7xl px-4 pb-28 pt-4 lg:pb-8 md:pt-5">
       <AuthPage v-if="!auth.user && !isAdmin" v-bind="pageProps" />
 
       <div v-else-if="auth.user && auth.restoringNavigation" class="py-16 text-center text-sm font-semibold text-stone-500">กำลังเปิด Session เดิม...</div>
@@ -4742,21 +4754,23 @@ const pageProps = computed(() => ({
 
       <SettingsPage v-if="isAdmin && state.tab === 'settings'" v-bind="pageProps" />
 
-      <LiveShareHoursPage v-if="isAdmin && state.tab === 'liveShareHours' && isLiveShare" v-bind="pageProps" />
+      <LiveShareHoursPage v-if="isAdmin && state.tab === 'liveShareHours' && isLiveShare" v-bind="pageProps" :player-cost="liveShareHourlyPlayerCost" />
 
       <HelpPage v-if="isAdmin && state.tab === 'help'" v-bind="pageProps" />
     </main>
 
     <nav
       v-if="isAdmin"
-      class="fixed inset-x-0 bottom-0 z-30 border-t border-stone-200 bg-paper-50/85 px-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-12px_30px_rgba(34,41,37,0.08)] backdrop-blur-xl dark:border-stone-700 dark:bg-paper-900/85 md:hidden"
+      class="match-mobile-nav fixed inset-x-0 bottom-0 z-30 border-t border-stone-200 bg-paper-50/85 px-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] pt-2 dark:border-stone-700 dark:bg-paper-900/85 lg:hidden"
+      aria-label="เมนู Match มือถือ"
     >
-      <div class="mx-auto flex max-w-lg gap-1 overflow-x-auto">
+      <div class="match-mobile-nav-items mx-auto grid max-w-3xl gap-1">
         <button
           v-for="tab in mobileTabs"
           :key="tab.id"
-          class="flex h-14 w-16 shrink-0 flex-col items-center justify-center gap-1 rounded-2xl text-[11px] font-bold leading-none transition"
+          class="flex min-w-0 flex-col items-center justify-center gap-1 rounded-lg text-[11px] font-semibold leading-none transition"
           :class="state.tab === tab.id ? 'bg-court-500 text-white shadow-soft dark:bg-court-500 dark:text-white' : 'text-stone-500 active:bg-stone-100 dark:text-stone-400 dark:active:bg-stone-800'"
+          :aria-current="state.tab === tab.id ? 'page' : undefined"
           @click="selectAdminTab(tab.id)"
         >
           <component :is="tab.icon" class="h-5 w-5 shrink-0" />
@@ -4764,6 +4778,7 @@ const pageProps = computed(() => ({
         </button>
       </div>
     </nav>
+    </div>
 
     <MatchSetupModal v-if="isAdmin && (ui.showCouponModal || ui.showCoupleModal)" v-bind="pageProps" />
 
@@ -4776,7 +4791,7 @@ const pageProps = computed(() => ({
       @close="ui.showManualTeamModal = false"
     />
 
-    <div v-if="ui.showCoinModal" class="fixed inset-0 z-40 grid place-items-end bg-stone-950/55 backdrop-blur-sm sm:place-items-center sm:p-4">
+    <div v-if="ui.showCoinModal" class="match-dialog-backdrop fixed inset-0 z-40 grid place-items-end bg-stone-950/55 backdrop-blur-sm sm:place-items-center sm:p-4">
       <div class="flex h-[100dvh] w-full flex-col overflow-hidden bg-paper-50 shadow-2xl dark:bg-stone-900 sm:h-auto sm:max-h-[92vh] sm:max-w-6xl sm:rounded-2xl sm:border sm:border-stone-200 dark:sm:border-stone-700">
         <header class="shrink-0 border-b border-stone-200 bg-white px-4 py-4 dark:border-stone-700 dark:bg-stone-900 sm:px-6">
           <div class="flex items-start justify-between gap-3">
@@ -4921,7 +4936,7 @@ const pageProps = computed(() => ({
       </div>
     </div>
 
-    <div v-if="ui.showDashboardAnnouncementsModal" class="fixed inset-0 z-50 grid place-items-end bg-black/55 p-3 backdrop-blur-sm sm:place-items-center" role="dialog" aria-modal="true" aria-labelledby="dashboard-announcement-title" @click.self="closeDashboardAnnouncements">
+    <div v-if="ui.showDashboardAnnouncementsModal" class="match-dialog-backdrop fixed inset-0 z-50 grid place-items-end bg-black/55 p-3 backdrop-blur-sm sm:place-items-center" role="dialog" aria-modal="true" aria-labelledby="dashboard-announcement-title" @click.self="closeDashboardAnnouncements">
       <section ref="dashboardAnnouncementModal" class="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900">
         <header class="flex shrink-0 items-start justify-between gap-3 border-b border-stone-200 p-4 dark:border-stone-700">
           <div>
@@ -4954,7 +4969,7 @@ const pageProps = computed(() => ({
       </section>
     </div>
 
-    <div v-if="ui.showQrModal" class="fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center">
+    <div v-if="ui.showQrModal" class="match-dialog-backdrop fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center">
       <div class="w-full max-w-md rounded-lg bg-white p-4 shadow-soft dark:bg-stone-900">
         <div class="flex items-start justify-between gap-3">
           <div>

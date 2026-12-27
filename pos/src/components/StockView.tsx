@@ -135,6 +135,7 @@ export const StockView: React.FC<{ permissions: POSPermissions }> = ({ permissio
       quantity: number;
       cost: number;
       totalValue: number;
+      totalValueEdited?: boolean;
       note?: string;
     }>
   >([]);
@@ -390,20 +391,18 @@ export const StockView: React.FC<{ permissions: POSPermissions }> = ({ permissio
     setBatchItems((prev) => {
       const existing = prev.find((item) => item.productId === product.id);
       if (existing) {
-        // Increase qty
-        return prev.map((item) =>
-          item.productId === product.id
-            ? {
-                ...item,
-                quantity:
-                  batchModalMode === 'adjust'
-                    ? item.quantity
-                    : batchModalMode === 'out' || batchModalMode === 'transfer'
-                    ? Math.min(stockAtSelectedLocation(item.product), item.quantity + 1)
-                    : item.quantity + 1,
-              }
-            : item
-        );
+        return prev.map((item) => {
+          if (item.productId !== product.id) return item;
+          const quantity = batchModalMode === 'adjust' ? item.quantity
+            : batchModalMode === 'out' || batchModalMode === 'transfer'
+              ? Math.min(stockAtSelectedLocation(item.product), item.quantity + 1)
+              : item.quantity + 1;
+          return {
+            ...item, quantity,
+            totalValue: batchModalMode === 'in' && !item.totalValueEdited
+              ? Math.round(quantity * item.cost * 100) / 100 : item.totalValue,
+          };
+        });
       }
       return [
         ...prev,
@@ -430,7 +429,17 @@ export const StockView: React.FC<{ permissions: POSPermissions }> = ({ permissio
     updates: Partial<{ quantity: number; cost: number; totalValue: number; note: string }>
   ) => {
     setBatchItems((prev) =>
-      prev.map((item) => (item.productId === productId ? { ...item, ...updates } : item))
+      prev.map((item) => {
+        if (item.productId !== productId) return item;
+        const next = { ...item, ...updates };
+        if (batchModalMode === 'in') {
+          if (updates.totalValue !== undefined) next.totalValueEdited = true;
+          else if (updates.quantity !== undefined && !item.totalValueEdited) {
+            next.totalValue = Math.round(next.quantity * next.cost * 100) / 100;
+          }
+        }
+        return next;
+      })
     );
   };
 
@@ -682,7 +691,7 @@ export const StockView: React.FC<{ permissions: POSPermissions }> = ({ permissio
         </div>
 
         {/* Card 3 */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-4 sm:p-5 shadow-xs relative overflow-hidden group hover:border-slate-300 dark:hover:border-slate-700 transition-colors">
+        <div className="pos-semantic bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-4 sm:p-5 shadow-xs relative overflow-hidden group hover:border-slate-300 dark:hover:border-slate-700 transition-colors">
           <div className="flex items-center justify-between">
             <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">เตือนสต็อกใกล้หมด / หมด</span>
             <div className="w-8 h-8 rounded-xl bg-red-50 dark:bg-red-500/20 border border-red-200 dark:border-red-500/30 flex items-center justify-center text-red-600 dark:text-red-400">
@@ -923,7 +932,7 @@ export const StockView: React.FC<{ permissions: POSPermissions }> = ({ permissio
                           </td>
                           <td className="p-3.5 text-center">
                             {isOut ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-red-100 dark:bg-red-950/80 text-red-700 dark:text-red-400 border border-red-300 dark:border-red-700/50">
+                              <span className="pos-semantic inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-red-100 dark:bg-red-950/80 text-red-700 dark:text-red-400 border border-red-300 dark:border-red-700/50">
                                 สินค้าหมด
                               </span>
                             ) : isLow ? (
@@ -1037,7 +1046,7 @@ export const StockView: React.FC<{ permissions: POSPermissions }> = ({ permissio
                             {formatThaiDateTime(batch.createdAt)}
                           </span>
                           {batch.status === 'cancelled' && (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-black text-red-700 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-400">
+                            <span className="pos-semantic inline-flex items-center gap-1 rounded-full border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-black text-red-700 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-400">
                               <X className="h-3 w-3" /> ยกเลิกแล้ว
                             </span>
                           )}
@@ -1076,7 +1085,7 @@ export const StockView: React.FC<{ permissions: POSPermissions }> = ({ permissio
                           </span>
                         </div>
                         {batch.status === 'cancelled' && (
-                          <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+                          <div className="pos-semantic rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
                             ยกเลิกโดย <strong>{batch.cancelledByName || '-'}</strong>
                             {batch.cancelledAt ? ` · ${formatThaiDateTime(batch.cancelledAt)}` : ''}
                             {batch.cancelReason ? ` · เหตุผล: ${batch.cancelReason}` : ''}
@@ -1348,12 +1357,12 @@ export const StockView: React.FC<{ permissions: POSPermissions }> = ({ permissio
         <div className="fixed inset-0 z-[70] grid place-items-center bg-black/70 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="ยืนยันลบซัพพลายเออร์">
           <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
             <div className="flex items-start gap-3">
-              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-400"><Trash2 className="h-5 w-5" /></span>
+              <span className="pos-semantic grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-400"><Trash2 className="h-5 w-5" /></span>
               <div><h3 className="font-black text-slate-900 dark:text-white">ลบซัพพลายเออร์?</h3><p className="mt-1 text-sm text-slate-500">ต้องการลบ “{supplierPendingDelete.name}” ออกจากรายการใช้งานหรือไม่</p></div>
             </div>
             <div className="mt-6 flex justify-end gap-2">
               <button type="button" className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold dark:border-slate-700" onClick={() => setSupplierPendingDelete(null)}>ยกเลิก</button>
-              <button type="button" className="rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white" onClick={async () => { const target = supplierPendingDelete; setSupplierPendingDelete(null); await deleteSupplier(target.id); }}>ยืนยันลบ</button>
+              <button type="button" className="pos-semantic rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white" onClick={async () => { const target = supplierPendingDelete; setSupplierPendingDelete(null); await deleteSupplier(target.id); }}>ยืนยันลบ</button>
             </div>
           </div>
         </div>
@@ -1757,6 +1766,9 @@ export const StockView: React.FC<{ permissions: POSPermissions }> = ({ permissio
                               <div>
                                 <span className="text-[10px] text-slate-500 dark:text-slate-400 block mb-0.5">
                                   มูลค่ารวม (฿)
+                                </span>
+                                <span className="block mb-1 text-[10px] text-slate-500 dark:text-slate-400">
+                                  {item.totalValueEdited ? 'ยอดตามที่กรอก' : 'คำนวณจากต้นทุนเดิม'}
                                 </span>
                                 <input
                                   aria-label={`มูลค่ารวม ${item.product.name}`}

@@ -1,3 +1,5 @@
+import { ProductExcelModal } from './ProductExcelModal';
+import { FileSpreadsheet } from 'lucide-react';
 import { stagePOSImage } from '../api/auth';
 import React, { useEffect, useState, useRef } from 'react';
 import { usePos } from '../context/PosContext';
@@ -116,6 +118,7 @@ const resizeProductImage = async (file: File) => {
 export const ProductsView: React.FC<{ permissions: POSPermissions }> = ({ permissions }) => {
   const {
     products,
+    refreshPOSCatalog,
     addProduct,
     updateProduct,
     deleteProduct,
@@ -135,6 +138,7 @@ export const ProductsView: React.FC<{ permissions: POSPermissions }> = ({ permis
     showToast,
   } = usePos();
 
+  const [excelOpen, setExcelOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [currentPage, setCurrentPage] = useState(1);
@@ -572,6 +576,7 @@ export const ProductsView: React.FC<{ permissions: POSPermissions }> = ({ permis
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-slate-50 dark:bg-slate-950 overflow-hidden text-slate-900 dark:text-slate-100">
+      {excelOpen && <ProductExcelModal permissions={permissions} onClose={()=>setExcelOpen(false)} onImported={refreshPOSCatalog} primaryName={settings.primaryStockName || 'คลังหลัก'} secondaryName={settings.secondaryStockName || 'คลังรอง'} />}
       {/* Top Header Bar */}
       <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/95 shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
         <div>
@@ -619,6 +624,7 @@ export const ProductsView: React.FC<{ permissions: POSPermissions }> = ({ permis
             <span>ตัวเลือกโน้ต ({noteOptions.length})</span>
           </button>}
 
+          <button type="button" onClick={()=>setExcelOpen(true)} className="flex items-center gap-2 rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold dark:border-slate-700"><FileSpreadsheet className="pos-accent-text w-4 h-4"/> Excel</button>
           {/* Add Product Button */}
           <button
             id="add-product-btn"
@@ -847,12 +853,12 @@ export const ProductsView: React.FC<{ permissions: POSPermissions }> = ({ permis
                             <span
                               className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
                                 isLow
-                                  ? 'bg-red-100 dark:bg-red-500/20 text-red-700 dark:text-red-300 border border-red-300 dark:border-red-500/40'
+                                  ? 'pos-semantic bg-red-100 dark:bg-red-500/20 text-red-700 dark:text-red-300 border border-red-300 dark:border-red-500/40'
                                   : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
                               }`}
                             >
                               {prod.trackStock ? <>
-                                {isLow && <AlertTriangle className="w-3 h-3 text-red-600 dark:text-red-400" />}
+                                {isLow && <AlertTriangle className="pos-semantic w-3 h-3 text-red-600 dark:text-red-400" />}
                                 {prod.stock} {prod.unit}
                               </> : <span className="font-sans text-slate-500">ไม่ติดตามสต็อก</span>}
                             </span>
@@ -1419,7 +1425,7 @@ export const ProductsView: React.FC<{ permissions: POSPermissions }> = ({ permis
                       <button
                         type="button"
                         onClick={handleQuickAddNote}
-                        className="sm:col-span-2 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition-colors"
+                        className="pos-accent-fill sm:col-span-2 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition-colors"
                       >
                         บันทึก & ผูก
                       </button>
@@ -1454,7 +1460,7 @@ export const ProductsView: React.FC<{ permissions: POSPermissions }> = ({ permis
                                 onClick={() => handleToggleNoteOption(note.id)}
                                 className={`text-xs px-2.5 py-1.5 rounded-xl border flex items-center gap-1.5 transition-all ${
                                   isSelected
-                                    ? 'bg-blue-600 border-blue-500 text-white font-bold shadow-xs'
+                                    ? 'pos-accent-fill bg-blue-600 border-blue-500 text-white font-bold shadow-xs'
                                     : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600'
                                 }`}
                               >
@@ -1780,7 +1786,7 @@ export const ProductsView: React.FC<{ permissions: POSPermissions }> = ({ permis
                     />
                     <button
                       type="submit"
-                      className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-black shrink-0 transition-all shadow-xs"
+                      className="pos-accent-fill px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-black shrink-0 transition-all shadow-xs"
                     >
                       {editingNote ? 'บันทึก' : 'เพิ่ม'}
                     </button>
@@ -1816,7 +1822,7 @@ export const ProductsView: React.FC<{ permissions: POSPermissions }> = ({ permis
                     onClick={() => setNoteFilterCategory(cat)}
                     className={`text-[10px] px-2 py-0.5 rounded-lg border transition-all ${
                       noteFilterCategory === cat
-                        ? 'bg-blue-600 text-white border-blue-600 font-bold'
+                        ? 'pos-accent-fill bg-blue-600 text-white border-blue-600 font-bold'
                         : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:bg-slate-200'
                     }`}
                   >
