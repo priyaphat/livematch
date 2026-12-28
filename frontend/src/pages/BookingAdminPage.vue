@@ -2313,7 +2313,7 @@ onUnmounted(() => {
 
     <div
       v-if="review"
-      class="fixed inset-0 z-50 grid place-items-end bg-black/60 p-3 sm:place-items-center"
+      class="booking-detail-backdrop fixed inset-0 z-50"
       role="dialog"
       aria-modal="true"
       aria-labelledby="booking-review-title"
@@ -2321,13 +2321,14 @@ onUnmounted(() => {
       @keydown.esc="review = null"
     >
       <form
-        class="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-4 shadow-2xl dark:bg-stone-900"
+        class="booking-detail-modal booking-detail-modal--review max-h-[92vh]"
         @submit.prevent="submitReview"
       >
-        <div class="flex items-start justify-between gap-3">
+        <header class="booking-detail-header court-pattern">
+          <span class="booking-detail-header-icon"><ClipboardList class="h-5 w-5" /></span>
           <div>
-            <p class="text-xs font-black uppercase tracking-[0.14em] text-court-700">Slip review</p>
-            <h2 id="booking-review-title" class="mt-1 text-xl font-black">รายละเอียดการจอง</h2>
+            <h2 id="booking-review-title">รายละเอียดการจอง</h2>
+            <p>Slip review · ตรวจสอบหลักฐานการชำระเงิน</p>
           </div>
           <button
             type="button"
@@ -2335,74 +2336,57 @@ onUnmounted(() => {
             aria-label="ปิดรายละเอียด"
             @click="review = null"
           ><X class="h-4 w-4" /></button>
-        </div>
-        <div class="mt-4 grid grid-cols-2 gap-3 rounded-xl bg-paper-100 p-4 dark:bg-stone-800">
-          <div class="col-span-2">
-            <p class="text-xs font-bold text-stone-500">ผู้จอง</p>
-            <p class="mt-1 text-lg font-black">{{ review.bookerName || "Admin" }}</p>
-          </div>
-          <div v-if="review.items?.length === 1">
-            <p class="text-xs font-bold text-stone-500">สนาม</p>
-            <p class="mt-1 font-black">{{ review.courtName }}</p>
-          </div>
-          <div>
-            <p class="text-xs font-bold text-stone-500">ยอดชำระ</p>
-            <p class="mt-1 text-xl font-black text-court-700">฿{{ Number(review.totalPriceThb || 0).toLocaleString("th-TH") }}</p>
-          </div>
-          <div v-if="review.items?.length === 1" class="col-span-2">
-            <p class="text-xs font-bold text-stone-500">วันและเวลา</p>
-            <p class="mt-1 font-black">
-              {{ new Date(review.startAt).toLocaleString("th-TH") }}–{{ new Date(review.endAt).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" }) }} น.
-            </p>
-          </div>
-          <div v-if="review.items?.length > 1" class="col-span-2">
-            <p class="text-xs font-bold text-stone-500">ช่วงเวลาที่จอง {{ review.items.length }} รายการ</p>
-            <div class="mt-2 grid gap-2">
-              <div v-for="(item, index) in review.items" :key="item.id" class="rounded-lg bg-white p-3 dark:bg-stone-900">
-                <p class="font-black">{{ index + 1 }}. {{ item.courtName }} · ฿{{ Number(item.totalPriceThb || 0).toLocaleString("th-TH") }}</p>
-                <p class="mt-1 text-sm font-semibold text-stone-500">
-                  {{ new Date(item.startAt).toLocaleString("th-TH") }}–{{ new Date(item.endAt).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" }) }} น.
-                </p>
+        </header>
+        <div class="booking-detail-body booking-detail-body--columns">
+          <div class="booking-detail-main">
+            <section class="booking-detail-summary">
+              <div class="booking-detail-identity">
+                <span class="booking-detail-person"><UserRound class="h-5 w-5" /></span>
+                <div><p class="booking-detail-label">ผู้จอง</p><strong>{{ review.bookerName || 'Admin' }}</strong></div>
+                <span class="booking-detail-status" :class="historyStatusClass(review.status)">{{ bookingStatusLabel(review.status) }}</span>
               </div>
-            </div>
+              <div class="booking-detail-amount"><span>ยอดชำระ</span><strong>฿{{ Number(review.totalPriceThb || 0).toLocaleString('th-TH') }}</strong></div>
+            </section>
+            <section class="booking-detail-section">
+              <h3>ช่วงเวลาที่จอง {{ review.items?.length || 1 }} รายการ</h3>
+              <div class="booking-detail-slots">
+                <article v-for="(item, index) in review.items?.length ? review.items : [review]" :key="item.id || index" class="booking-detail-slot">
+                  <CalendarDays class="booking-detail-slot-icon h-4 w-4" />
+                  <div><p>{{ index + 1 }}. {{ item.courtName }}</p><small>{{ new Date(item.startAt).toLocaleString('th-TH') }}–{{ new Date(item.endAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) }} น.</small></div>
+                  <strong>฿{{ Number(item.totalPriceThb || 0).toLocaleString('th-TH') }}</strong>
+                </article>
+              </div>
+            </section>
+            <section class="booking-detail-section booking-detail-decision">
+              <h3>{{ review.status === 'pending_review' ? 'ผลตรวจสอบ' : 'จัดการการจอง' }}</h3>
+              <div v-if="review.status === 'pending_review'" class="booking-review-options">
+                <button type="button" :aria-pressed="review.action === 'approve'" @click="review.action = 'approve'"><CheckCircle2 class="h-4 w-4" />อนุมัติ</button>
+                <button type="button" class="booking-review-reject" :aria-pressed="review.action === 'reject'" @click="review.action = 'reject'"><XCircle class="h-4 w-4" />ไม่อนุมัติ</button>
+              </div>
+              <label class="booking-field">
+                <span>เหตุผล / หมายเหตุ <span v-if="review.action !== 'approve'" class="booking-detail-required">*</span></span>
+                <textarea v-model="review.note" rows="3" :required="review.action !== 'approve'" placeholder="ระบุหมายเหตุ"></textarea>
+              </label>
+              <button v-if="review.status === 'confirmed'" type="button" class="booking-secondary-button h-11 w-full justify-center" @click="openReschedule(review)"><CalendarDays class="h-4 w-4" />ย้ายเวลา / สนาม</button>
+            </section>
           </div>
+          <section class="booking-detail-evidence">
+            <h3><Eye class="h-4 w-4" />หลักฐานการชำระเงิน</h3>
+            <div v-if="review.slipUrl || review.slipData" class="booking-detail-slip"><img :src="review.slipUrl || review.slipData" alt="สลิปชำระเงิน" /></div>
+            <div v-else class="booking-detail-no-slip"><ClipboardList class="h-8 w-8" /><p>ไม่พบรูปสลิปในรายการนี้</p></div>
+          </section>
         </div>
-        <img
-		  v-if="review.slipUrl || review.slipData"
-		  :src="review.slipUrl || review.slipData"
-          alt="สลิปชำระเงิน"
-          class="mt-4 max-h-80 w-full rounded-xl border bg-paper-100 object-contain dark:border-stone-700 dark:bg-stone-800"
-        />
-        <div v-else class="mt-4 rounded-xl bg-amber-50 p-5 text-center font-bold text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
-          ไม่พบรูปสลิปในรายการนี้
-        </div>
-        <div v-if="review.status === 'pending_review'" class="booking-segmented mt-4">
-          <button type="button" :class="review.action === 'approve' && 'is-active'" @click="review.action = 'approve'">อนุมัติ</button>
-          <button type="button" :class="review.action === 'reject' && 'is-active'" @click="review.action = 'reject'">ไม่อนุมัติ</button>
-        </div>
-        <label class="booking-field mt-4">
-          <span>เหตุผล / หมายเหตุ</span>
-          <textarea v-model="review.note" rows="3" :required="review.action !== 'approve'"></textarea>
-        </label>
-        <button
-          v-if="review.status === 'confirmed'"
-          type="button"
-          class="booking-secondary-button mt-4 h-11 w-full justify-center"
-          @click="openReschedule(review)"
-        >
-          <CalendarDays class="h-4 w-4" />ย้ายเวลา / สนาม
-        </button>
-        <div class="mt-4 grid grid-cols-2 gap-2">
+        <footer class="booking-detail-footer">
           <button
             type="button"
             class="booking-secondary-button h-11 justify-center"
             @click="review = null"
           >
             กลับ</button
-          ><button class="booking-primary-button h-11 justify-center" :disabled="actionBusy.review">
+          ><button class="booking-primary-button h-11 justify-center" :class="review.action !== 'approve' && 'booking-detail-danger'" :disabled="actionBusy.review">
             <RefreshCw v-if="actionBusy.review" class="h-4 w-4 animate-spin" />{{ actionBusy.review ? "กำลังบันทึก..." : `ยืนยัน${review.action === "approve" ? "อนุมัติ" : review.action === "cancel" ? "ยกเลิก" : "ไม่อนุมัติ"}` }}
           </button>
-        </div>
+        </footer>
       </form>
     </div>
 
@@ -2451,62 +2435,68 @@ onUnmounted(() => {
 
     <div
       v-if="historyDetail"
-      class="fixed inset-0 z-[70] grid place-items-end bg-black/55 p-3 backdrop-blur-sm sm:place-items-center"
+      class="booking-detail-backdrop fixed inset-0 z-[70]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="booking-history-detail-title"
       @click.self="historyDetail = null"
       @keydown.esc="historyDetail = null"
     >
-      <section class="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900">
-        <header class="flex items-start justify-between gap-3 border-b p-4 dark:border-stone-700">
+      <section class="booking-detail-modal" :class="historyDetail.slipUrl && 'booking-detail-modal--review'">
+        <header class="booking-detail-header court-pattern">
+          <span class="booking-detail-header-icon"><History class="h-5 w-5" /></span>
           <div>
-            <p class="text-xs font-black uppercase tracking-wider text-court-700 dark:text-court-300">รายละเอียดชุดการจอง</p>
-            <h2 id="booking-history-detail-title" class="mt-1 text-xl font-black">{{ historyDetail.bookingCount || 1 }} ช่วงเวลา</h2>
-            <p class="mt-1 text-sm font-semibold text-stone-500">ทำรายการเมื่อ {{ historyDetail.createdAt || '-' }}</p>
+            <h2 id="booking-history-detail-title">รายละเอียดชุดการจอง</h2>
+            <p>{{ historyDetail.bookingCount || 1 }} ช่วงเวลา · ทำรายการเมื่อ {{ historyDetail.createdAt || '-' }}</p>
           </div>
-          <button type="button" class="grid h-10 w-10 shrink-0 place-items-center rounded-lg border dark:border-stone-700" aria-label="ปิดรายละเอียด" @click="historyDetail = null"><X class="h-4 w-4" /></button>
+          <button type="button" class="booking-icon-button" aria-label="ปิดรายละเอียด" @click="historyDetail = null"><X class="h-4 w-4" /></button>
         </header>
 
-        <div class="min-h-0 flex-1 overflow-y-auto p-4">
-          <div class="grid grid-cols-2 gap-3 rounded-xl bg-paper-100 p-3 text-sm dark:bg-stone-800">
-            <div><p class="text-xs font-bold text-stone-500">ผู้จอง</p><p class="mt-1 font-black">{{ historyDetail.bookerName || 'Admin' }}</p></div>
-            <div><p class="text-xs font-bold text-stone-500">เบอร์โทร</p><p class="mt-1 font-black">{{ historyDetail.phone || '-' }}</p></div>
-            <div><p class="text-xs font-bold text-stone-500">สถานะ</p><span class="mt-1 inline-flex rounded-full px-2.5 py-1 text-xs font-black" :class="historyStatusClass(historyDetail.status)">{{ bookingStatusLabel(historyDetail.status) }}</span></div>
-            <div><p class="text-xs font-bold text-stone-500">ยอดรวมทั้งชุด</p><p class="mt-1 text-lg font-black text-court-700 dark:text-court-300">฿{{ Number(historyDetail.totalPriceThb || 0).toLocaleString('th-TH') }}</p></div>
-			<div><p class="text-xs font-bold text-stone-500">ยืนยัน/ปฏิเสธจาก</p><p class="mt-1 font-black">{{ ({ web: 'หน้าเว็บ', telegram: 'Telegram', auto_slip: 'Auto Slip', legacy_unknown: 'ข้อมูลเดิม ไม่พบแหล่งที่มา' })[historyDetail.decisionSource] || '-' }}</p></div>
-			<div><p class="text-xs font-bold text-stone-500">เวลาดำเนินการ</p><p class="mt-1 font-black">{{ historyDetail.decisionAt || '-' }}</p><p v-if="historyDetail.decisionBy" class="text-xs text-stone-500">โดย {{ historyDetail.decisionBy }}</p></div>
-          </div>
-
-          <div class="mt-4 grid gap-2">
-            <article v-for="(item, index) in historyDetail.items || []" :key="item.id || index" class="rounded-xl border p-3 dark:border-stone-700">
-              <div class="flex items-start justify-between gap-3">
-                <div class="min-w-0">
-                  <p class="font-black">{{ index + 1 }}. {{ item.courtName }}</p>
-                  <p class="mt-1 text-sm font-semibold text-stone-500">{{ new Date(item.startAt).toLocaleString('th-TH') }}–{{ new Date(item.endAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) }} น.</p>
-                </div>
-                <p class="shrink-0 font-black">฿{{ Number(item.totalPriceThb || 0).toLocaleString('th-TH') }}</p>
+        <div class="booking-detail-body" :class="historyDetail.slipUrl && 'booking-detail-body--columns'">
+          <div class="booking-detail-main">
+            <section class="booking-detail-summary">
+              <div class="booking-detail-identity">
+                <span class="booking-detail-person"><UserRound class="h-5 w-5" /></span>
+                <div><p class="booking-detail-label">ผู้จอง</p><strong>{{ historyDetail.bookerName || 'Admin' }}</strong></div>
+                <span class="booking-detail-status" :class="historyStatusClass(historyDetail.status)">{{ bookingStatusLabel(historyDetail.status) }}</span>
               </div>
-            </article>
-            <p v-if="!historyDetail.items?.length" class="rounded-xl bg-paper-100 p-5 text-center text-sm font-bold text-stone-500 dark:bg-stone-800">ไม่พบรายละเอียดช่วงเวลา</p>
+              <div class="booking-detail-amount"><span>ยอดรวมทั้งชุด</span><strong>฿{{ Number(historyDetail.totalPriceThb || 0).toLocaleString('th-TH') }}</strong></div>
+              <dl class="booking-detail-metadata">
+                <div><dt>เบอร์โทร</dt><dd>{{ historyDetail.phone || '-' }}</dd></div>
+                <div><dt>ยืนยัน/ปฏิเสธจาก</dt><dd>{{ ({ web: 'หน้าเว็บ', telegram: 'Telegram', auto_slip: 'Auto Slip', legacy_unknown: 'ข้อมูลเดิม ไม่พบแหล่งที่มา' })[historyDetail.decisionSource] || '-' }}</dd></div>
+                <div><dt>เวลาดำเนินการ</dt><dd>{{ historyDetail.decisionAt || '-' }}<small v-if="historyDetail.decisionBy">โดย {{ historyDetail.decisionBy }}</small></dd></div>
+              </dl>
+            </section>
+            <section class="booking-detail-section">
+              <h3>ช่วงเวลาที่จอง</h3>
+              <div class="booking-detail-slots">
+                <article v-for="(item, index) in historyDetail.items || []" :key="item.id || index" class="booking-detail-slot">
+                  <CalendarDays class="booking-detail-slot-icon h-4 w-4" />
+                  <div><p>{{ index + 1 }}. {{ item.courtName }}</p><small>{{ new Date(item.startAt).toLocaleString('th-TH') }}–{{ new Date(item.endAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) }} น.</small></div>
+                  <strong>฿{{ Number(item.totalPriceThb || 0).toLocaleString('th-TH') }}</strong>
+                </article>
+                <p v-if="!historyDetail.items?.length" class="booking-detail-empty">ไม่พบรายละเอียดช่วงเวลา</p>
+              </div>
+            </section>
+            <p v-if="historyDetail.note" class="booking-detail-note"><b>หมายเหตุ:</b> {{ historyDetail.note }}</p>
+            <section v-if="historyDetail.memberId && historyDetail.paymentStatus === 'paid'" class="booking-detail-section booking-detail-refund">
+              <h3>คืนเงิน</h3>
+              <button v-if="!bookingRefund" type="button" class="booking-secondary-button h-10" @click="openBookingRefund">บันทึกการคืนเงินจริง</button>
+              <form v-else class="grid gap-3" @submit.prevent="submitBookingRefund">
+                <h4 class="font-bold">บันทึกเงินที่คืนให้สมาชิกแล้ว</h4>
+                <label class="booking-field"><span>จำนวนเงิน (บาท)</span><input v-model="bookingRefund.amount" type="number" min="0.01" step="0.01" required /></label>
+                <label class="booking-field"><span>วันเวลาที่คืนเงินจริง</span><input v-model="bookingRefund.refundedAt" type="datetime-local" required /></label>
+                <label class="booking-field"><span>หมายเหตุ</span><input v-model="bookingRefund.note" required /></label>
+                <div class="booking-detail-refund-actions"><button type="button" class="booking-secondary-button h-10" :disabled="refundBusy" @click="bookingRefund=null">ยกเลิก</button><button class="booking-primary-button h-10" :disabled="refundBusy">{{ refundBusy ? 'กำลังบันทึก...' : 'ยืนยันบันทึกเงินคืน' }}</button></div>
+              </form>
+            </section>
           </div>
-          <p v-if="historyDetail.note" class="mt-4 rounded-xl bg-paper-100 p-3 text-sm font-semibold dark:bg-stone-800"><b>หมายเหตุ:</b> {{ historyDetail.note }}</p>
-          <section v-if="historyDetail.memberId && historyDetail.paymentStatus === 'paid'" class="mt-4 rounded-xl border p-3 dark:border-stone-700">
-            <button v-if="!bookingRefund" type="button" class="booking-secondary-button h-10" @click="openBookingRefund">บันทึกการคืนเงินจริง</button>
-            <form v-else class="grid gap-3" @submit.prevent="submitBookingRefund">
-              <h3 class="font-bold">บันทึกเงินที่คืนให้สมาชิกแล้ว</h3>
-              <label class="booking-field"><span>จำนวนเงิน (บาท)</span><input v-model="bookingRefund.amount" type="number" min="0.01" step="0.01" required /></label>
-              <label class="booking-field"><span>วันเวลาที่คืนเงินจริง</span><input v-model="bookingRefund.refundedAt" type="datetime-local" required /></label>
-              <label class="booking-field"><span>หมายเหตุ</span><input v-model="bookingRefund.note" required /></label>
-              <div class="flex flex-wrap gap-2"><button type="button" class="booking-secondary-button h-10" :disabled="refundBusy" @click="bookingRefund=null">ยกเลิก</button><button class="booking-primary-button h-10" :disabled="refundBusy">{{ refundBusy ? 'กำลังบันทึก...' : 'ยืนยันบันทึกเงินคืน' }}</button></div>
-            </form>
+          <section v-if="historyDetail.slipUrl" class="booking-detail-evidence">
+            <h3><Eye class="h-4 w-4" />สลิปที่ลูกค้าอัปโหลด</h3>
+            <div class="booking-detail-slip"><img :src="historyDetail.slipUrl" alt="สลิปชำระเงินของการจอง" /></div>
           </section>
-		  <section v-if="historyDetail.slipUrl" class="mt-4 rounded-xl border p-3 dark:border-stone-700">
-			<h3 class="font-black">สลิปที่ลูกค้าอัปโหลด</h3>
-			<img :src="historyDetail.slipUrl" alt="สลิปชำระเงินของการจอง" class="mt-3 max-h-96 w-full rounded-lg bg-paper-100 object-contain dark:bg-stone-800" />
-		  </section>
         </div>
-        <footer class="border-t p-3 dark:border-stone-700"><button type="button" class="booking-primary-button h-11 w-full justify-center" @click="historyDetail = null">ปิด</button></footer>
+        <footer class="booking-detail-footer booking-detail-footer--single"><button type="button" class="booking-primary-button h-11 justify-center" @click="historyDetail = null">ปิด</button></footer>
       </section>
     </div>
 

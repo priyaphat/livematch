@@ -1,10 +1,17 @@
 <script setup>
+import ListImage from '../components/ListImage.vue'
+import { toggleLanguage, courtText, uiText, t, levelText } from '../i18n'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import QueueShowcase from '../components/QueueShowcase.vue'
+import arena from '../assets/queue-elements.jpg'
+import motionSrc from '../assets/queue-elements.webm'
+import portraits from '../assets/queue-players.webp'
 import QRCode from 'qrcode'
 import '@fontsource/dseg7/700.css'
 import { Activity, Clock3, ListOrdered, Medal, UsersRound } from '@lucide/vue'
 import { waitMinutes } from '../waitTime'
 
+const emit = defineEmits(['photos-ready'])
 const props = defineProps([
   'state',
   'share',
@@ -18,7 +25,14 @@ const liveMatches = computed(() => [...props.state.live].sort((a, b) => a.id - b
 const desktopLiveMatches = computed(() => liveMatches.value)
 const matchIntro = ref(null)
 const pendingMatchIntros = []
-let observedAnnouncementSession = ''
+let observedAnnouncementSession = null
+const wideScreen = window.matchMedia?.('(min-width: 768px)')
+const canShow = ref(wideScreen?.matches ?? true)
+const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+const motionAllowed = ref(!reduceMotion?.matches)
+const updateMotion = () => { motionAllowed.value = !reduceMotion.matches }
+const motionUrl = ref('')
+const updateWidth = () => { canShow.value = wideScreen.matches }
 let observedAnnouncementSequence = 0
 const occupiedPlayerIds = computed(() => new Set(
   [...(props.state.queue || []), ...(props.state.live || [])]
@@ -83,46 +97,169 @@ function matchPlayerCards(match) {
     })
 }
 
+const prepared = new Map()
+let activeCall = null
+let lastCall = 0
+let closed = false
+let introGeneration = 0
+let legacyPreparation = Promise.resolve()
+
+function warmPhoto(url) {
+  if (!url) return
+  if (prepared.has(url)) return prepared.get(url)
+  const image = new Image()
+  const entry = { image, ready: false }
+  entry.promise = new Promise(resolve => {
+    image.onload = async () => {
+      try {
+        await image.decode?.()
+        entry.ready = true
+      } catch { /* keep the slot's anime portrait */ }
+      resolve()
+    }
+    image.onerror = () => {
+      if (prepared.get(url) === entry) prepared.delete(url)
+      resolve()
+    }
+    image.decoding = 'async'
+    image.fetchPriority = 'low'
+    image.src = url
+  })
+  prepared.set(url, entry)
+  return entry
+}
+
+// Preload only the first queued game. Other courts get priority when called.
+watch(() => [waitingMatches.value, props.state.players, canShow.value, props.state.settings?.matchStartAnimationEnabled], () => {
+  if (!canShow.value || props.state.settings?.matchStartAnimationEnabled === false) return
+  const first = waitingMatches.value[0]
+  if (first) matchPlayerCards(first).forEach(p => warmPhoto(p.avatarUrl))
+  const urls = new Set((props.state.players || []).map(p => p.avatarUrl))
+  for (const url of prepared.keys()) if (!urls.has(url) && url !== portraits && url !== arena) prepared.delete(url)
+}, { immediate: true })
+
+function finishIntro() {
+  if (!matchIntro.value) return
+  clearTimeout(matchIntroTimer)
+  matchIntro.value = null
+  matchIntroGapTimer = window.setTimeout(() => {
+    matchIntroGapTimer = null
+    showNextMatchIntro()
+  }, 350)
+}
+
 function showNextMatchIntro() {
-  if (matchIntro.value || !pendingMatchIntros.length) return
+  if (matchIntro.value || matchIntroGapTimer || !pendingMatchIntros.length) return
   matchIntro.value = pendingMatchIntros.shift()
   showWaitingSlide.value = false
+  if (matchIntro.value.sequence) {
+    matchIntro.value.started = Date.now()
+    // A disconnected admin cannot leave a permanent overlay on the TV.
+    matchIntroTimer = window.setTimeout(finishIntro, 155000)
+    if (matchIntro.value.done) endSyncedIntro(matchIntro.value.sequence)
+    return
+  }
   matchIntroTimer = window.setTimeout(() => {
     matchIntro.value = null
-    matchIntroGapTimer = window.setTimeout(showNextMatchIntro, 900)
+    matchIntroGapTimer = window.setTimeout(() => {
+      matchIntroGapTimer = null
+      showNextMatchIntro()
+    }, 900)
   }, 5000)
 }
+
+function endSyncedIntro(sequence) {
+  if (matchIntro.value?.sequence !== sequence) {
+    const pending = pendingMatchIntros.find(item => item.sequence === sequence)
+    if (pending) pending.done = true
+    return
+  }
+  clearTimeout(matchIntroTimer)
+  matchIntroTimer = window.setTimeout(finishIntro, Math.max(0, matchIntro.value.started + 5000 - Date.now()))
+}
+
+function snapshot(call) {
+  const players = call.players.map(p => ({ ...p, avatarUrl: prepared.get(p.avatarUrl)?.ready ? p.avatarUrl : '' }))
+  return { ...call, players, isSingles: players.length === 2 }
+}
+
+watch(() => [props.state.queuePlayback, props.share.loading, props.state.players, canShow.value], ([event, loading]) => {
+  if (!event?.sequence || loading || closed || !canShow.value || props.state.settings?.matchStartAnimationEnabled === false) return
+  const { sequence, phase, slots, court } = event
+  // A suspended display can miss the preceding finish notification.
+  if (matchIntro.value?.sequence && sequence > matchIntro.value.sequence) {
+    endSyncedIntro(matchIntro.value.sequence)
+  }
+  if (phase === 'done') {
+    lastCall = Math.max(lastCall, sequence)
+    endSyncedIntro(sequence)
+    return
+  }
+  if (sequence <= lastCall || !slots) return
+  if (activeCall?.sequence !== sequence) {
+    const [a1, a2, b1, b2] = slots
+    const players = matchPlayerCards({ a1, a2, b1, b2 })
+    const call = { sequence, id: event.matchId, courtLabel: court, players }
+    activeCall = call
+    const loads = [portraits, ...players.map(p => p.avatarUrl)].map(url => warmPhoto(url)?.promise)
+    if (phase === 'preparing') {
+      Promise.all(loads).then(() => {
+        if (activeCall === call && !closed && sequence > lastCall) emit('photos-ready', sequence)
+      })
+    }
+  }
+  // The owner releases playback on readiness or at the two-second deadline.
+  // Freeze the selection here so late downloads cannot replace a portrait.
+  if (phase === 'playing') {
+    lastCall = sequence
+    pendingMatchIntros.push(snapshot(activeCall))
+    showNextMatchIntro()
+  }
+}, { immediate: true })
 
 watch(
   () => [
     Boolean(props.share.loading),
     String(props.state.session?.id || ''),
-    Number(props.state.queueAnnouncement?.sequence || 0)
+    Number(props.state.queueAnnouncement?.sequence || 0),
+    props.state.queue, props.state.live
   ],
   ([loading, sessionId, sequence]) => {
     if (loading) return
     if (observedAnnouncementSession !== sessionId) {
+      clearIntros()
       observedAnnouncementSession = sessionId
       observedAnnouncementSequence = sequence
+      lastCall = 0
+      activeCall = null
       return
     }
     if (sequence <= observedAnnouncementSequence) return
-    observedAnnouncementSequence = sequence
-    if (props.state.settings?.matchStartAnimationEnabled === false) return
+    if (!canShow.value || props.state.settings?.matchStartAnimationEnabled === false) {
+      observedAnnouncementSequence = sequence
+      return
+    }
 
     const announcement = props.state.queueAnnouncement || {}
+    if (announcement.synced) return
     const matchId = Number(announcement.matchId || 0)
     const match = [...waitingMatches.value, ...liveMatches.value].find((item) => Number(item.id) === matchId)
+    // Announcements can arrive before the next queue snapshot. Retry when it arrives.
     if (!match) return
+    observedAnnouncementSequence = sequence
     const players = matchPlayerCards(match)
-    pendingMatchIntros.push({
-      ...match,
-      court: announcement.court || match.court,
-      players,
-      isSingles: players.filter((player) => player.side === 'A').length === 1 && players.filter((player) => player.side === 'B').length === 1,
-      courtLabel: announcement.court || matchCourt(match)
+    const generation = introGeneration
+    const call = { ...match, court: announcement.court || match.court, players, courtLabel: announcement.court || match.court }
+    // Older admin clients publish single events without a playback handshake.
+    const loads = players.map(p => warmPhoto(p.avatarUrl)?.promise)
+    legacyPreparation = legacyPreparation.then(async () => {
+      let timer
+      await Promise.race([Promise.all(loads), new Promise(resolve => { timer = window.setTimeout(resolve, 2000) })])
+      clearTimeout(timer)
+      if (closed || generation !== introGeneration) return
+      pendingMatchIntros.push(snapshot(call))
+      showNextMatchIntro()
     })
-    showNextMatchIntro()
   },
   { immediate: true }
 )
@@ -146,6 +283,8 @@ watch(() => props.shareLink, async (link) => {
 }, { immediate: true })
 
 onMounted(() => {
+  wideScreen?.addEventListener?.('change', updateWidth)
+  reduceMotion?.addEventListener?.('change', updateMotion)
   elapsedTimer = window.setInterval(() => {
     now.value = new Date()
   }, 1000)
@@ -161,6 +300,10 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  closed = true
+  prepared.clear()
+  wideScreen?.removeEventListener?.('change', updateWidth)
+  reduceMotion?.removeEventListener?.('change', updateMotion)
   if (elapsedTimer) window.clearInterval(elapsedTimer)
   if (fadeTimer) window.clearInterval(fadeTimer)
   if (matchIntroTimer) window.clearTimeout(matchIntroTimer)
@@ -174,15 +317,41 @@ watch(() => props.state.settings.showWaitingOnQueueShare, (enabled) => {
   }
 })
 
-watch(() => props.state.settings?.matchStartAnimationEnabled, (enabled) => {
-  if (enabled !== false) return
+function clearIntros() {
+  introGeneration++
+  legacyPreparation = Promise.resolve()
   if (matchIntroTimer) window.clearTimeout(matchIntroTimer)
   if (matchIntroGapTimer) window.clearTimeout(matchIntroGapTimer)
   matchIntroTimer = null
   matchIntroGapTimer = null
   pendingMatchIntros.splice(0)
   matchIntro.value = null
-})
+}
+
+const introEnabled = computed(() => canShow.value && props.state.settings?.matchStartAnimationEnabled !== false)
+watch(introEnabled, enabled => {
+  if (!enabled) return clearIntros()
+  for (const src of [portraits, arena]) warmPhoto(src)
+}, { immediate: true })
+
+// One low-priority transfer per display. Never delay photos-ready or narration for effects.
+watch(() => introEnabled.value && motionAllowed.value, async (enabled, _, cleanup) => {
+  if (!enabled || !window.URL.createObjectURL || !document.createElement('video').canPlayType('video/webm; codecs="vp9"')) return
+  const controller = new AbortController()
+  cleanup(() => {
+    controller.abort()
+    if (motionUrl.value) URL.revokeObjectURL(motionUrl.value)
+    motionUrl.value = ''
+  })
+  try {
+    const response = await fetch(motionSrc, { priority: 'low', cache: 'force-cache', signal: controller.signal })
+    if (!response.ok) return
+    const clip = await response.blob()
+    if (!controller.signal.aborted) motionUrl.value = URL.createObjectURL(clip)
+  } catch {
+    // The still uses the opening frame and works offline or on unsupported screens.
+  }
+}, { immediate: true })
 
 watch(() => waitingPlayers.value.length, (count) => {
   if (!count) showMobileCoupons.value = false
@@ -196,14 +365,7 @@ function teamText(match, side) {
 }
 
 function matchCourt(match) {
-  return match.court && match.court !== '-' ? match.court : 'รอเลือกสนาม'
-}
-
-function showcaseCourtLabel(value) {
-  const label = String(value || '').trim()
-  if (!label || label === 'รอเลือกสนาม') return 'COURT TBA'
-  const courtName = label.replace(/^สนาม\s*/i, '').replace(/^court\s*/i, '').trim()
-  return `COURT ${courtName || label}`
+  return match.court && match.court !== '-' ? courtText(match.court) : uiText('รอเลือกสนาม')
 }
 
 function elapsedTime(match) {
@@ -213,24 +375,21 @@ function elapsedTime(match) {
   const minute = Number(minuteText)
   if (!Number.isFinite(hour) || !Number.isFinite(minute)) return '-'
 
-  const started = new Date(now.value)
-  started.setHours(hour, minute, 0, 0)
-  if (started > now.value) started.setDate(started.getDate() - 1)
+  // startedAt is an HH:mm venue time, even when the viewer is in another time zone.
+  const [hh, mm] = queueNavbarClock.value.split(':').map(Number)
+  return durationText(((hh - hour) * 60 + mm - minute + 1440) % 1440)
+}
 
-  const totalMinutes = Math.max(0, Math.floor((now.value - started) / 60000))
+function durationText(totalMinutes) {
   const hours = Math.floor(totalMinutes / 60)
   const minutes = totalMinutes % 60
-  if (hours > 0) return `${hours} ชม. ${minutes} นาที`
-  return `${minutes} นาที`
+  const prefix = hours ? `${hours} ${t('ชม.', 'h')} ` : ''
+  return `${prefix}${minutes} ${uiText('นาที')}`
 }
 
 function waitingPlayerTime(player) {
   const minutes = waitMinutes(player?.waitStartedAt, now.value.getTime())
-  if (minutes === null) return '-'
-  const hours = Math.floor(minutes / 60)
-  const remainingMinutes = minutes % 60
-  if (hours > 0) return `${hours} ชม. ${remainingMinutes} นาที`
-  return `${minutes} นาที`
+  return minutes === null ? '-' : durationText(minutes)
 }
 
 function tvGridLayout(matchCount) {
@@ -268,31 +427,32 @@ function tvContentStyle() {
     <div class="shared-flight-board relative mx-auto hidden min-h-[calc(100dvh-2rem)] w-full max-w-[1600px] flex-col overflow-hidden rounded-xl border border-stone-700 bg-[#171a18] text-white shadow-2xl md:flex">
       <header class="shared-flight-header grid min-h-[4.25rem] shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-5 border-b border-white/10 bg-[#222725] px-4 py-2.5">
         <div class="flex min-w-0 items-center gap-3">
+          <button type="button" class="shrink-0 rounded-md border px-2 py-1 text-xs font-bold" :aria-label="t('Switch to English', 'เปลี่ยนเป็นภาษาไทย')" @click="toggleLanguage">{{ t('EN', 'TH') }}</button>
           <h1 class="truncate text-lg font-black lg:text-xl">{{ state.session.name }}</h1>
           <span class="text-stone-300">•</span>
-          <p class="truncate text-xs font-semibold text-white/55 lg:text-sm">ลำดับคิวลงสนามและเกมที่กำลังแข่งขัน</p>
+          <p class="truncate text-xs font-semibold text-white/55 lg:text-sm">{{ uiText('ลำดับคิวลงสนามและเกมที่กำลังแข่งขัน') }}</p>
         </div>
         <div data-testid="shared-queue-navbar-clock" class="shared-navbar-clock grid h-13 min-w-[12rem] place-items-center px-2 lg:min-w-[13.25rem]">
           <span aria-hidden="true" class="shared-navbar-clock-segments">88:88:88</span>
           <time class="shared-navbar-clock-time tabular-nums" :datetime="now.toISOString()">{{ queueNavbarClock }}</time>
         </div>
-        <div class="shared-flight-summary-slot grid h-13 w-[22rem] shrink-0 place-items-center justify-self-end lg:w-[28rem]">
+        <div class="shared-flight-summary-slot grid h-13 w-[22rem] min-w-0 max-w-full shrink-0 place-items-center justify-self-end lg:w-[28rem]">
         <Transition name="queue-fade" mode="out-in">
         <div v-if="showWaitingSlide" key="waiting-summary" class="shared-flight-waiting-summary flex h-12 w-full min-w-0 flex-col justify-center text-right">
-          <p class="text-[10px] font-black uppercase tracking-[0.12em] text-court-700">Waiting list</p>
-          <h2 class="mt-0.5 truncate text-base font-black text-stone-900 lg:text-lg">รายชื่อคนที่ยังรอจับคู่ {{ waitingPlayers.length }} คน</h2>
+          <p class="text-[10px] font-black uppercase tracking-[0.12em] text-court-700">{{ t('รายชื่อรอ', 'Waiting list') }}</p>
+          <h2 class="mt-0.5 truncate text-base font-black text-stone-900 lg:text-lg">{{ uiText('รายชื่อคนที่ยังรอจับคู่') }} {{ waitingPlayers.length }} {{ uiText('คน') }}</h2>
         </div>
         <div v-else key="match-summary" class="shared-flight-stats grid h-13 w-full shrink-0 grid-cols-3 divide-x divide-white/10 overflow-hidden rounded-lg border border-white/10 bg-black/15 text-center">
           <div class="px-4 py-1.5">
-            <p class="text-[11px] font-bold text-white/50">รอแข่งขัน</p>
+            <p class="text-[11px] font-bold text-white/50">{{ uiText('รอแข่งขัน') }}</p>
             <p class="mt-0.5 text-xl font-black text-amber-300">{{ waitingMatches.length }}</p>
           </div>
           <div class="px-4 py-1.5">
-            <p class="text-[11px] font-bold text-white/50">กำลังแข่งขัน</p>
+            <p class="text-[11px] font-bold text-white/50">{{ uiText('กำลังแข่งขัน') }}</p>
             <p class="mt-0.5 text-xl font-black text-court-300">{{ liveMatches.length }}</p>
           </div>
           <div class="px-4 py-1.5">
-            <p class="text-[11px] font-bold text-white/50">สนาม</p>
+            <p class="text-[11px] font-bold text-white/50">{{ uiText('สนาม') }}</p>
             <p class="mt-0.5 text-xl font-black">{{ state.settings.courtNames.length }}</p>
           </div>
         </div>
@@ -300,42 +460,42 @@ function tvContentStyle() {
         </div>
       </header>
 
-      <div v-if="share.loading" class="shared-board-loading grid flex-1 place-items-center p-8 text-lg font-bold">กำลังโหลดข้อมูล</div>
-      <div v-else-if="share.error" class="m-5 rounded-lg border border-red-400/40 bg-red-500/10 p-4 font-bold text-red-200">{{ share.error }}</div>
+      <div v-if="share.loading" class="shared-board-loading grid flex-1 place-items-center p-8 text-lg font-bold">{{ uiText('กำลังโหลดข้อมูล') }}</div>
+      <div v-else-if="share.error" class="m-5 rounded-lg border border-red-400/40 bg-red-500/10 p-4 font-bold text-red-200">{{ uiText(share.error) }}</div>
       <Transition v-else name="queue-fade" mode="out-in">
       <div v-if="showWaitingSlide" key="waiting-players" class="shared-waiting-people min-h-0 flex-1 overflow-hidden bg-[#fbfaf4] text-stone-900">
         <div class="grid gap-x-4" :style="{ gridTemplateColumns: `repeat(${waitingPlayerColumns.length}, minmax(0, 1fr))` }">
           <div v-for="column in waitingPlayerColumns" :key="column.offset" class="shared-coupon-list overflow-hidden border-y border-stone-300 bg-white">
             <div :class="['shared-flight-columns coupon-flight-columns grid bg-[#eeeae0] px-4 py-2.5 text-xs font-black text-stone-600', { 'coupon-flight-columns--with-wait': showWaitingPlayerTime }]">
-              <span>เลขสมาชิก</span><span>ผู้เล่น</span><span>ระดับ</span><span>สถานะ</span><span v-if="showWaitingPlayerTime">เวลาที่รอ</span>
+              <span>{{ uiText('เลขสมาชิก') }}</span><span>{{ uiText('ผู้เล่น') }}</span><span>{{ uiText('ระดับ') }}</span><span>{{ uiText('สถานะ') }}</span><span v-if="showWaitingPlayerTime">{{ uiText('เวลาที่รอ') }}</span>
             </div>
             <article v-for="player in column.players" :key="player.id" :class="['shared-flight-row coupon-flight-row grid min-h-12 items-center border-t border-stone-200 px-4 py-1.5', { 'coupon-flight-row--with-wait': showWaitingPlayerTime }]">
-              <span class="font-black text-court-700">#{{ player.id }}</span><p class="coupon-player-name flex min-w-0 items-center gap-2"><span class="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-court-500/10 text-court-700"><img v-if="player.avatarUrl" :src="player.avatarUrl" alt="" class="h-full w-full object-cover" /><UsersRound v-else class="h-4 w-4" /></span><span class="truncate">{{ player.name }}</span></p><p class="truncate text-sm font-bold text-stone-600">{{ player.level || '-' }}</p><span><span v-if="pendingPlayerIds.has(Number(player.id))" class="coupon-pending-badge">กำลังจับคู่</span></span><span v-if="showWaitingPlayerTime" class="coupon-wait-time">รอ {{ waitingPlayerTime(player) }}</span>
+              <span class="font-black text-court-700">#{{ player.id }}</span><p class="coupon-player-name flex min-w-0 items-center gap-2"><span class="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-court-500/10 text-court-700"><ListImage v-if="player.avatarUrl" :src="player.avatarUrl" alt="" class="h-full w-full object-cover" /><UsersRound v-else class="h-4 w-4" /></span><span class="truncate">{{ player.name }}</span></p><p class="truncate text-sm font-bold text-stone-600">{{ levelText(player.level) || '-' }}</p><span><span v-if="pendingPlayerIds.has(Number(player.id))" class="coupon-pending-badge">{{ uiText('กำลังจับคู่') }}</span></span><span v-if="showWaitingPlayerTime" class="coupon-wait-time">{{ uiText('รอ') }} {{ waitingPlayerTime(player) }}</span>
             </article>
           </div>
         </div>
       </div>
       <div v-else key="matches" class="shared-flight-scroll min-h-0 flex-1 overflow-y-auto pb-44">
         <div class="shared-flight-columns sticky top-0 z-10 grid border-b border-white/15 bg-[#101312] px-4 py-3 text-xs font-black uppercase tracking-[0.1em] text-white/55">
-          <span>สถานะ</span><span>คิว</span><span>ทีม A</span><span>ทีม B</span><span>สนาม</span><span>เวลา</span>
+          <span>{{ uiText('สถานะ') }}</span><span>{{ uiText('คิว') }}</span><span>{{ uiText('ทีม A') }}</span><span>{{ uiText('ทีม B') }}</span><span>{{ uiText('สนาม') }}</span><span>{{ uiText('เวลา') }}</span>
         </div>
 
         <section v-if="liveMatches.length" class="shared-flight-section">
-          <div class="shared-flight-section-label border-b border-court-300/20 bg-court-500/10 px-4 py-2 text-xs font-black uppercase tracking-[0.18em] text-court-200">กำลังแข่งขัน</div>
+          <div class="shared-flight-section-label border-b border-court-300/20 bg-court-500/10 px-4 py-2 text-xs font-black uppercase tracking-[0.18em] text-court-200">{{ uiText('กำลังแข่งขัน') }}</div>
           <TransitionGroup name="live-start" tag="div" class="shared-flight-transition-list">
             <article v-for="match in desktopLiveMatches" :key="`match-${match.id}`" class="shared-flight-row shared-flight-row--live grid items-center border-b border-white/10 px-4 py-1.5">
-              <span class="shared-flight-status bg-court-400/15 text-court-200"><span class="h-2 w-2 rounded-full bg-court-300"></span>เริ่ม {{ match.startedAt || '-' }}</span>
+              <span class="shared-flight-status bg-court-400/15 text-court-200"><span class="h-2 w-2 rounded-full bg-court-300"></span>{{ uiText('เริ่ม') }} {{ match.startedAt || '-' }}</span>
               <span class="text-center text-sm font-black text-white/30">–</span>
               <p class="shared-flight-team" :title="teamText(match, 'A')">{{ teamText(match, 'A') }}</p>
               <p class="shared-flight-team" :title="teamText(match, 'B')">{{ teamText(match, 'B') }}</p>
               <p class="font-black text-court-200">{{ matchCourt(match) }}</p>
-              <p class="text-xs font-bold text-white/50">เล่นมาแล้ว {{ elapsedTime(match) }}</p>
+              <p class="text-xs font-bold text-white/50">{{ uiText('เล่นมาแล้ว') }} {{ elapsedTime(match) }}</p>
             </article>
           </TransitionGroup>
         </section>
 
         <section v-if="waitingMatches.length" class="shared-flight-section">
-          <div class="shared-flight-section-label border-b border-amber-300/20 bg-amber-400/10 px-4 py-2 text-xs font-black uppercase tracking-[0.18em] text-amber-200">รอคิวลงสนาม</div>
+          <div class="shared-flight-section-label border-b border-amber-300/20 bg-amber-400/10 px-4 py-2 text-xs font-black uppercase tracking-[0.18em] text-amber-200">{{ uiText('รอคิวลงสนาม') }}</div>
           <TransitionGroup name="queue-bout" tag="div" class="shared-flight-transition-list">
             <article
               v-for="(match, index) in waitingMatches"
@@ -344,105 +504,52 @@ function tvContentStyle() {
               :class="{ 'shared-next-fight-row': index === 0 }"
               :style="{ '--fight-index': index }"
             >
-              <span class="shared-flight-status bg-amber-300/15 text-amber-200"><span class="h-2 w-2 rounded-full bg-amber-300"></span>{{ index === 0 ? 'คู่ถัดไป' : 'รอคิว' }}</span>
+              <span class="shared-flight-status bg-amber-300/15 text-amber-200"><span class="h-2 w-2 rounded-full bg-amber-300"></span>{{ index === 0 ? uiText('คู่ถัดไป') : uiText('รอคิว') }}</span>
               <p class="text-center text-base font-black text-amber-200">#{{ index + 1 }}</p>
               <p class="shared-flight-team shared-fighter-name shared-fighter-name--a" :title="teamText(match, 'A')">{{ teamText(match, 'A') }}</p>
               <p class="shared-flight-team shared-fighter-name shared-fighter-name--b" :title="teamText(match, 'B')">{{ teamText(match, 'B') }}</p>
               <p class="font-black" :class="match.court && match.court !== '-' ? 'text-white' : 'text-white/45'">{{ matchCourt(match) }}</p>
-              <p class="text-sm font-bold text-white/45">รอเรียกลงสนาม</p>
+              <p class="text-sm font-bold text-white/45">{{ uiText('รอเรียกลงสนาม') }}</p>
             </article>
           </TransitionGroup>
         </section>
 
         <div v-if="!liveMatches.length && !waitingMatches.length" class="shared-board-empty grid min-h-72 place-content-center text-center">
           <Medal class="mx-auto h-12 w-12 text-white/20" />
-          <p class="mt-3 text-xl font-black">ยังไม่มีคิวรอลงสนาม</p>
-          <p class="mt-1 font-semibold text-white/45">รายการจะแสดงอัตโนมัติเมื่อผู้ดูแลจัดคู่</p>
+          <p class="mt-3 text-xl font-black">{{ uiText('ยังไม่มีคิวรอลงสนาม') }}</p>
+          <p class="mt-1 font-semibold text-white/45">{{ uiText('รายการจะแสดงอัตโนมัติเมื่อผู้ดูแลจัดคู่') }}</p>
         </div>
       </div>
       </Transition>
 
-      <Transition name="match-showcase">
-        <div
-          v-if="matchIntro"
-          class="match-start-showcase absolute inset-0 z-50 hidden items-center justify-center overflow-hidden md:flex"
-          role="status"
-          aria-live="assertive"
-          data-testid="match-start-showcase"
-        >
-          <div class="match-showcase-rays" aria-hidden="true"></div>
-          <div class="match-showcase-arena" aria-hidden="true"></div>
-          <div class="match-showcase-content relative z-10 w-full max-w-6xl px-8">
-            <div class="match-showcase-heading text-center">
-              <p class="match-showcase-kicker">NOW CALLING</p>
-              <h2>MATCH {{ matchIntro.id }}</h2>
-              <div class="match-showcase-court"><Activity class="h-5 w-5" /> {{ showcaseCourtLabel(matchIntro.courtLabel) }}</div>
-            </div>
-
-            <div class="match-showcase-lineup" :class="{ 'match-showcase-lineup--singles': matchIntro.isSingles }">
-              <div class="match-showcase-team match-showcase-team--a">
-                <article
-                  v-for="(player, index) in matchIntro.players.filter((item) => item.side === 'A')"
-                  :key="`intro-${matchIntro.id}-${player.slot}`"
-                  class="match-showcase-player match-showcase-player--a"
-                  :style="{ '--player-delay': `${index * 120}ms` }"
-                >
-                  <span class="match-showcase-portrait">
-                    <img v-if="player.avatarUrl" :src="player.avatarUrl" :alt="player.name" class="match-showcase-portrait-image" />
-                    <span v-else class="match-showcase-portrait-fallback"><UsersRound class="h-14 w-14" /></span>
-                  </span>
-                  <span class="match-showcase-nameplate"><small>PLAYER {{ player.slot }}</small><strong>{{ player.name }}</strong></span>
-                </article>
-              </div>
-
-              <div class="match-showcase-versus" aria-label="พบกัน">
-                <span>VS</span>
-              </div>
-
-              <div class="match-showcase-team match-showcase-team--b">
-                <article
-                  v-for="(player, index) in matchIntro.players.filter((item) => item.side === 'B')"
-                  :key="`intro-${matchIntro.id}-${player.slot}`"
-                  class="match-showcase-player match-showcase-player--b"
-                  :style="{ '--player-delay': `${index * 120}ms` }"
-                >
-                  <span class="match-showcase-portrait">
-                    <img v-if="player.avatarUrl" :src="player.avatarUrl" :alt="player.name" class="match-showcase-portrait-image" />
-                    <span v-else class="match-showcase-portrait-fallback"><UsersRound class="h-14 w-14" /></span>
-                  </span>
-                  <span class="match-showcase-nameplate"><small>PLAYER {{ player.slot }}</small><strong>{{ player.name }}</strong></span>
-                </article>
-              </div>
-            </div>
-            <p class="match-showcase-status">PLEASE REPORT TO COURT</p>
-          </div>
-        </div>
+      <Transition name="vs-exit">
+        <QueueShowcase v-if="matchIntro" :match="matchIntro" :motion-url="motionUrl" />
       </Transition>
 
       <aside v-if="queueQrDataUrl" class="shared-queue-qr fixed bottom-4 right-4 z-30 hidden rounded-xl border border-stone-200 bg-white p-2.5 text-center text-stone-900 shadow-2xl md:block" data-testid="shared-queue-qr">
-        <img :src="queueQrDataUrl" class="mx-auto aspect-square w-[120px]" alt="QR สำหรับเปิดคิวบนมือถือ" />
-        <p class="mt-1 max-w-[120px] text-[11px] font-black leading-tight">สแกนดูคิวบนมือถือ</p>
+        <img :src="queueQrDataUrl" class="mx-auto aspect-square w-[120px]" :alt="uiText('QR สำหรับเปิดคิวบนมือถือ')" />
+        <p class="mt-1 max-w-[120px] text-[11px] font-black leading-tight">{{ uiText('สแกนดูคิวบนมือถือ') }}</p>
       </aside>
     </div>
 
     <div class="shared-queue-shell mx-auto grid max-w-3xl gap-4 md:hidden">
       <div class="shared-queue-summary overflow-hidden rounded-lg border border-stone-200 bg-white shadow-soft dark:border-stone-700 dark:bg-stone-900">
         <div class="shared-queue-hero bg-[linear-gradient(135deg,#1f8a70_0%,#2f7f8f_58%,#20251f_100%)] p-4 text-white">
-          <p class="text-xs font-black uppercase tracking-[0.16em] text-white/75">LiveMatch Queue</p>
+          <p class="text-xs font-black uppercase tracking-[0.16em] text-white/75">{{ t('คิว LiveMatch', 'LiveMatch Queue') }} <button type="button" class="float-right rounded border px-2 py-1" :aria-label="t('Switch to English', 'เปลี่ยนเป็นภาษาไทย')" @click="toggleLanguage">{{ t('EN', 'TH') }}</button></p>
           <div class="mt-2 flex items-center justify-between gap-3">
             <div class="min-w-0">
               <div class="flex min-w-0 items-center gap-2">
                 <h1 class="shrink-0 text-xl font-black leading-tight">{{ state.session.name }}</h1>
                 <span class="text-current/40">•</span>
-                <p class="truncate text-xs font-semibold">ลำดับคิวลงสนามและเกมที่กำลังแข่งขัน</p>
+                <p class="truncate text-xs font-semibold">{{ uiText('ลำดับคิวลงสนามและเกมที่กำลังแข่งขัน') }}</p>
               </div>
             </div>
             <button
               v-if="state.settings.showWaitingOnQueueShare && waitingPlayers.length"
               class="grid h-12 w-12 shrink-0 place-items-center rounded-lg bg-white/15 text-current ring-1 ring-white/20"
               type="button"
-              :title="showMobileCoupons ? 'ดูคิว' : 'ดูคูปอง'"
-              :aria-label="showMobileCoupons ? 'ดูคิว' : 'ดูคูปอง'"
+              :title="showMobileCoupons ? uiText('ดูคิว') : uiText('ดูคูปอง')"
+              :aria-label="showMobileCoupons ? uiText('ดูคิว') : uiText('ดูคูปอง')"
               @click="showMobileCoupons = !showMobileCoupons"
             >
               <ListOrdered v-if="showMobileCoupons" class="h-6 w-6" />
@@ -456,20 +563,20 @@ function tvContentStyle() {
 
         <Transition name="queue-fade" mode="out-in">
         <div v-if="showMobileCoupons && state.settings.showWaitingOnQueueShare" key="mobile-waiting-summary" class="mobile-waiting-summary flex min-h-[4.1rem] items-center justify-between bg-[#cfeae2] px-4 py-2.5">
-          <div><p class="text-[10px] font-black uppercase tracking-[0.12em]">Waiting list</p><h2 class="mt-0.5 text-base font-black">รายชื่อคนที่ยังรอจับคู่ {{ waitingPlayers.length }} คน</h2></div>
+          <div><p class="text-[10px] font-black uppercase tracking-[0.12em]">{{ t('รายชื่อรอ', 'Waiting list') }}</p><h2 class="mt-0.5 text-base font-black">{{ uiText('รายชื่อคนที่ยังรอจับคู่') }} {{ waitingPlayers.length }} {{ uiText('คน') }}</h2></div>
           <UsersRound class="h-6 w-6" />
         </div>
         <div v-else key="mobile-match-summary" class="shared-queue-stats grid min-h-[4.1rem] grid-cols-3 divide-x divide-stone-100 border-b border-stone-100 dark:divide-stone-800 dark:border-stone-800">
           <div class="shared-queue-stat p-3">
-            <p class="text-[11px] font-bold text-stone-500 dark:text-stone-400">รอแข่ง</p>
+            <p class="text-[11px] font-bold text-stone-500 dark:text-stone-400">{{ uiText('รอแข่ง') }}</p>
             <p class="mt-1 text-xl font-black">{{ waitingMatches.length }}</p>
           </div>
           <div class="shared-queue-stat p-3">
-            <p class="text-[11px] font-bold text-stone-500 dark:text-stone-400">กำลังแข่ง</p>
+            <p class="text-[11px] font-bold text-stone-500 dark:text-stone-400">{{ uiText('กำลังแข่ง') }}</p>
             <p class="mt-1 text-xl font-black">{{ liveMatches.length }}</p>
           </div>
           <div class="shared-queue-stat p-3">
-            <p class="text-[11px] font-bold text-stone-500 dark:text-stone-400">สนาม</p>
+            <p class="text-[11px] font-bold text-stone-500 dark:text-stone-400">{{ uiText('สนาม') }}</p>
             <p class="mt-1 text-xl font-black">{{ state.settings.courtNames.length }}</p>
           </div>
         </div>
@@ -477,24 +584,24 @@ function tvContentStyle() {
       </div>
 
       <div v-if="share.loading" class="rounded-lg border border-stone-200 bg-white p-4 text-sm font-semibold text-stone-500 dark:border-stone-700 dark:bg-stone-900">
-        กำลังโหลดข้อมูล
+        {{ uiText('กำลังโหลดข้อมูล') }}
       </div>
 
       <div v-else-if="share.error" class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
-        {{ share.error }}
+        {{ uiText(share.error) }}
       </div>
 
       <template v-else>
       <div v-if="showMobileCoupons && state.settings.showWaitingOnQueueShare" class="mobile-coupon-board min-h-0 overflow-hidden rounded-xl bg-white">
         <div class="mobile-coupon-columns grid bg-[#f0ede5] px-4 py-2 text-xs font-black text-stone-600">
-          <span>เลขสมาชิก</span><span>ผู้เล่น</span><span>ระดับ</span><span>{{ showWaitingPlayerTime ? 'สถานะ / เวลารอ' : 'สถานะ' }}</span>
+          <span>{{ uiText('เลขสมาชิก') }}</span><span>{{ uiText('ผู้เล่น') }}</span><span>{{ uiText('ระดับ') }}</span><span>{{ showWaitingPlayerTime ? uiText('สถานะ / เวลารอ') : uiText('สถานะ') }}</span>
         </div>
         <div class="mobile-coupon-scroll max-h-[calc(100dvh-15rem)] overflow-y-auto">
           <article v-for="player in waitingPlayers" :key="player.id" class="mobile-coupon-row grid min-h-14 items-center px-4 py-2">
             <span class="text-sm font-black text-court-700">#{{ player.id }}</span>
             <p class="mobile-coupon-name coupon-player-name truncate">{{ player.name }}</p>
-            <p class="mobile-coupon-level truncate text-sm font-bold">{{ player.level || '-' }}</p>
-            <span class="grid gap-0.5"><span v-if="pendingPlayerIds.has(Number(player.id))" class="coupon-pending-badge">กำลังจับคู่</span><span v-if="showWaitingPlayerTime" class="coupon-wait-time">รอ {{ waitingPlayerTime(player) }}</span></span>
+            <p class="mobile-coupon-level truncate text-sm font-bold">{{ levelText(player.level) || '-' }}</p>
+            <span class="grid gap-0.5"><span v-if="pendingPlayerIds.has(Number(player.id))" class="coupon-pending-badge">{{ uiText('กำลังจับคู่') }}</span><span v-if="showWaitingPlayerTime" class="coupon-wait-time">{{ uiText('รอ') }} {{ waitingPlayerTime(player) }}</span></span>
           </article>
         </div>
       </div>
@@ -502,7 +609,7 @@ function tvContentStyle() {
         <div v-if="liveMatches.length" class="shared-queue-column shared-live-column">
           <div class="shared-queue-section-title flex items-center gap-2 px-1">
             <Activity class="h-5 w-5 text-court-600" />
-            <h2 class="font-black">กำลังแข่ง</h2>
+            <h2 class="font-black">{{ uiText('กำลังแข่ง') }}</h2>
           </div>
 
           <div class="shared-match-grid" :style="tvGridStyle(liveMatches.length)">
@@ -513,22 +620,22 @@ function tvContentStyle() {
             >
               <div class="shared-match-header flex items-center justify-between gap-3 border-b border-stone-100 bg-court-500/10 p-3 dark:border-stone-800">
                 <div class="min-w-0">
-                  <p class="truncate text-xs font-black text-court-700 dark:text-court-300">เกมที่ {{ match.id }} · {{ match.court }}</p>
-                  <p class="shared-match-meta mt-0.5 truncate text-xs font-bold text-stone-500 dark:text-stone-400">ระดับ {{ matchLevelLabel(match) }} · ลูกแบด {{ match.shuttles }} · เริ่ม {{ match.startedAt || '-' }}</p>
+                  <p class="truncate text-xs font-black text-court-700 dark:text-court-300">{{ uiText('เกมที่') }} {{ match.id }} · {{ courtText(match.court) }}</p>
+                  <p class="shared-match-meta mt-0.5 truncate text-xs font-bold text-stone-500 dark:text-stone-400">{{ uiText('ระดับ') }} {{ matchLevelLabel(match) }} {{ uiText('· ลูกแบด') }} {{ match.shuttles }} {{ uiText('· เริ่ม') }} {{ match.startedAt || '-' }}</p>
                 </div>
-                <span class="shared-live-badge shrink-0 rounded-md bg-court-500 px-2 py-1 text-xs font-black text-white">กำลังแข่ง</span>
+                <span class="shared-live-badge shrink-0 rounded-md bg-court-500 px-2 py-1 text-xs font-black text-white">{{ uiText('กำลังแข่ง') }}</span>
               </div>
               <div class="shared-elapsed flex items-center gap-2 border-b border-stone-100 bg-white px-3 py-2 text-sm font-black text-court-700 dark:border-stone-800 dark:bg-stone-900 dark:text-court-300">
                 <Clock3 class="h-4 w-4" />
-                <span>ตีมาแล้ว {{ elapsedTime(match) }}</span>
+                <span>{{ uiText('ตีมาแล้ว') }} {{ elapsedTime(match) }}</span>
               </div>
               <div class="shared-team-grid grid gap-2 p-3">
                 <div class="shared-team-box rounded-md bg-paper-100 p-3 dark:bg-stone-800">
-                  <p class="text-xs font-black text-stone-500 dark:text-stone-400">ทีม A</p>
+                  <p class="text-xs font-black text-stone-500 dark:text-stone-400">{{ uiText('ทีม A') }}</p>
                   <p class="shared-team-name mt-1 text-lg font-black">{{ teamText(match, 'A') }}</p>
                 </div>
                 <div class="shared-team-box rounded-md bg-paper-100 p-3 dark:bg-stone-800">
-                  <p class="text-xs font-black text-stone-500 dark:text-stone-400">ทีม B</p>
+                  <p class="text-xs font-black text-stone-500 dark:text-stone-400">{{ uiText('ทีม B') }}</p>
                   <p class="shared-team-name mt-1 text-lg font-black">{{ teamText(match, 'B') }}</p>
                 </div>
               </div>
@@ -539,13 +646,13 @@ function tvContentStyle() {
         <div class="shared-queue-column shared-waiting-column">
           <div class="shared-queue-section-title flex items-center gap-2 px-1">
             <Clock3 class="h-5 w-5 text-amber-700 dark:text-amber-300" />
-            <h2 class="font-black">ลำดับคิวรอลงสนาม</h2>
+            <h2 class="font-black">{{ uiText('ลำดับคิวรอลงสนาม') }}</h2>
           </div>
 
           <div v-if="!waitingMatches.length" class="shared-empty-queue rounded-lg border border-stone-200 bg-white p-6 text-center shadow-soft dark:border-stone-700 dark:bg-stone-900">
             <Medal class="mx-auto h-8 w-8 text-stone-300 dark:text-stone-600" />
-            <p class="mt-2 font-black">ยังไม่มีคิวรอลงสนาม</p>
-            <p class="mt-1 text-sm font-semibold text-stone-500 dark:text-stone-400">รอผู้ดูแลจัดคู่หรือเริ่มเกมถัดไป</p>
+            <p class="mt-2 font-black">{{ uiText('ยังไม่มีคิวรอลงสนาม') }}</p>
+            <p class="mt-1 text-sm font-semibold text-stone-500 dark:text-stone-400">{{ uiText('รอผู้ดูแลจัดคู่หรือเริ่มเกมถัดไป') }}</p>
           </div>
 
           <div v-else class="shared-match-grid" :style="tvGridStyle(waitingMatches.length)">
@@ -557,18 +664,18 @@ function tvContentStyle() {
               <div class="shared-match-header grid grid-cols-[auto_1fr_auto] items-center gap-3 border-b border-stone-100 bg-paper-100 p-3 dark:border-stone-800 dark:bg-stone-800">
                 <span class="shared-queue-number grid h-10 w-10 place-items-center rounded-md bg-stone-900 text-sm font-black text-white dark:bg-white dark:text-stone-900">#{{ index + 1 }}</span>
                 <div class="min-w-0">
-                  <p class="truncate text-sm font-black">เกมที่ {{ match.id }}</p>
-                  <p class="shared-match-meta truncate text-xs font-bold text-stone-500 dark:text-stone-400">ระดับ {{ matchLevelLabel(match) }} · รอเลือกสนาม</p>
+                  <p class="truncate text-sm font-black">{{ uiText('เกมที่') }} {{ match.id }}</p>
+                  <p class="shared-match-meta truncate text-xs font-bold text-stone-500 dark:text-stone-400">{{ uiText('ระดับ') }} {{ matchLevelLabel(match) }} {{ uiText('· รอเลือกสนาม') }}</p>
                 </div>
                 <UsersRound class="shared-match-icon h-5 w-5 text-court-600 dark:text-court-300" />
               </div>
               <div class="shared-team-grid grid gap-2 p-3 sm:grid-cols-2">
                 <div class="shared-team-box rounded-md border border-stone-100 p-3 dark:border-stone-800">
-                  <p class="text-xs font-black text-stone-500 dark:text-stone-400">ทีม A</p>
+                  <p class="text-xs font-black text-stone-500 dark:text-stone-400">{{ uiText('ทีม A') }}</p>
                   <p class="shared-team-name mt-1 text-lg font-black">{{ teamText(match, 'A') }}</p>
                 </div>
                 <div class="shared-team-box rounded-md border border-stone-100 p-3 dark:border-stone-800">
-                  <p class="text-xs font-black text-stone-500 dark:text-stone-400">ทีม B</p>
+                  <p class="text-xs font-black text-stone-500 dark:text-stone-400">{{ uiText('ทีม B') }}</p>
                   <p class="shared-team-name mt-1 text-lg font-black">{{ teamText(match, 'B') }}</p>
                 </div>
               </div>
@@ -586,332 +693,6 @@ function tvContentStyle() {
 .queue-fade-leave-active { transition: opacity 0.65s ease; }
 .queue-fade-enter-from,
 .queue-fade-leave-to { opacity: 0; }
-
-.match-start-showcase {
-  background: rgb(39 39 42 / 72%);
-  backdrop-filter: blur(5px) saturate(0.72);
-  color: #fff;
-  font-family: 'Arial Black', Arial, sans-serif;
-  isolation: isolate;
-}
-
-.match-start-showcase::before,
-.match-start-showcase::after {
-  position: absolute;
-  inset: -30%;
-  content: '';
-  pointer-events: none;
-}
-
-.match-start-showcase::before {
-  background: repeating-conic-gradient(from 20deg, rgb(255 255 255 / 7%) 0deg 1.2deg, transparent 1.2deg 12deg);
-  mask-image: radial-gradient(circle, #000 0 38%, transparent 70%);
-  animation: showcase-rays-spin 12s linear infinite;
-}
-
-.match-start-showcase::after {
-  background: linear-gradient(90deg, transparent 0 40%, rgb(255 255 255 / 13%) 49%, rgb(255 255 255 / 36%) 50%, rgb(255 255 255 / 13%) 51%, transparent 60% 100%);
-  transform: skewX(-18deg) translateX(-85%);
-  animation: showcase-flash-sweep 1.15s 0.25s ease-out both;
-}
-
-.match-showcase-rays {
-  position: absolute;
-  inset: 0;
-  background:
-    linear-gradient(105deg, transparent 0 44%, rgb(255 255 255 / 10%) 49%, transparent 54%),
-    linear-gradient(75deg, transparent 0 44%, rgb(255 255 255 / 7%) 49%, transparent 54%);
-  animation: showcase-energy 2.2s ease-in-out infinite alternate;
-}
-
-.match-showcase-arena {
-  position: absolute;
-  right: 6%;
-  bottom: -20%;
-  left: 6%;
-  height: 52%;
-  border: 2px solid rgb(255 255 255 / 13%);
-  background:
-    linear-gradient(90deg, transparent 49.7%, rgb(255 255 255 / 18%) 50%, transparent 50.3%),
-    linear-gradient(rgb(255 255 255 / 12%) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(255 255 255 / 12%) 1px, transparent 1px),
-    rgb(63 63 70 / 14%);
-  background-size: 100% 100%, 52px 52px, 52px 52px, 100% 100%;
-  box-shadow: 0 0 60px rgb(255 255 255 / 8%);
-  transform: perspective(680px) rotateX(62deg);
-}
-
-.match-showcase-heading {
-  animation: showcase-title-drop 0.55s cubic-bezier(0.18, 0.9, 0.2, 1.1) both;
-}
-
-.match-showcase-kicker {
-  color: #86efac;
-  font-size: clamp(0.78rem, 1vw, 1rem);
-  font-weight: 1000;
-  letter-spacing: 0.38em;
-  text-shadow: 0 0 18px rgb(74 222 128 / 70%);
-}
-
-.match-showcase-heading h2 {
-  margin-top: 0.15rem;
-  font-size: clamp(2rem, 4.8vw, 4.4rem);
-  font-weight: 1000;
-  letter-spacing: 0.055em;
-  line-height: 1;
-  text-shadow: 0 8px 30px rgb(0 0 0 / 65%);
-}
-
-.match-showcase-court {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  margin-top: 0.7rem;
-  border: 1px solid rgb(255 255 255 / 24%);
-  border-radius: 999px;
-  background: rgb(0 0 0 / 34%);
-  padding: 0.42rem 1rem;
-  color: #fef3c7;
-  font-size: clamp(0.95rem, 1.3vw, 1.2rem);
-  font-weight: 900;
-  letter-spacing: 0.075em;
-  backdrop-filter: blur(8px);
-}
-
-.match-showcase-lineup {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: center;
-  gap: clamp(1rem, 3vw, 3.2rem);
-  margin-top: clamp(1.5rem, 4vh, 3rem);
-}
-
-.match-showcase-team {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: clamp(0.7rem, 1.4vw, 1.2rem);
-}
-
-.match-showcase-lineup--singles .match-showcase-team {
-  grid-template-columns: minmax(0, min(15rem, 100%));
-  justify-content: center;
-}
-
-.match-showcase-lineup--singles .match-showcase-player {
-  width: min(15rem, 100%);
-  justify-self: center;
-}
-
-.match-showcase-player {
-  position: relative;
-  display: flex;
-  min-width: 0;
-  min-height: clamp(15rem, 34vh, 20rem);
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  overflow: hidden;
-  border: 1px solid rgb(255 255 255 / 22%);
-  border-radius: 1.15rem 1.15rem 0.45rem 0.45rem;
-  padding: 0;
-  box-shadow: 0 22px 55px rgb(0 0 0 / 48%);
-  animation-duration: 0.72s;
-  animation-delay: calc(0.2s + var(--player-delay));
-  animation-timing-function: cubic-bezier(0.16, 0.9, 0.22, 1.08);
-  animation-fill-mode: both;
-}
-
-.match-showcase-player--a {
-  background: linear-gradient(155deg, rgb(14 165 233 / 46%), rgb(8 47 73 / 88%) 62%, rgb(2 20 31 / 96%));
-  animation-name: showcase-card-from-left;
-}
-
-.match-showcase-player--b {
-  background: linear-gradient(155deg, rgb(245 158 11 / 46%), rgb(120 53 15 / 88%) 62%, rgb(35 20 3 / 96%));
-  animation-name: showcase-card-from-right;
-}
-
-.match-showcase-player::before {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(120deg, transparent 15%, rgb(255 255 255 / 18%) 48%, transparent 65%);
-  content: '';
-  z-index: 4;
-  transform: translateX(-120%);
-  animation: showcase-card-shine 1.5s calc(0.65s + var(--player-delay)) ease-out both;
-}
-
-.match-showcase-portrait {
-  position: absolute;
-  inset: 0;
-  display: block;
-}
-
-.match-showcase-portrait::after {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, transparent 35%, rgb(0 0 0 / 18%) 58%, rgb(0 0 0 / 92%) 100%);
-  content: '';
-}
-
-.match-showcase-portrait-image {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center 22%;
-}
-
-.match-showcase-portrait-fallback {
-  display: grid;
-  width: 100%;
-  height: 100%;
-  place-items: center;
-  background:
-    radial-gradient(circle at 50% 38%, rgb(255 255 255 / 20%), transparent 24%),
-    linear-gradient(145deg, rgb(255 255 255 / 8%), rgb(0 0 0 / 26%));
-  color: rgb(255 255 255 / 72%);
-}
-
-.match-showcase-nameplate {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  z-index: 3;
-  display: grid;
-  gap: 0.2rem;
-  padding: 2.8rem 0.8rem 1rem;
-  background: linear-gradient(180deg, transparent, rgb(0 0 0 / 88%));
-  text-align: center;
-}
-
-.match-showcase-nameplate small {
-  color: rgb(255 255 255 / 62%);
-  font-family: 'Arial Black', Arial, sans-serif;
-  font-size: 0.68rem;
-  font-weight: 900;
-  letter-spacing: 0.18em;
-}
-
-.match-showcase-nameplate strong {
-  display: -webkit-box;
-  overflow: hidden;
-  color: #fff;
-  font-family: Arial, 'Noto Sans Thai', sans-serif;
-  font-size: clamp(1.15rem, 1.8vw, 1.7rem);
-  font-weight: 1000;
-  letter-spacing: 0.025em;
-  line-height: 1.1;
-  text-shadow: 0 3px 12px rgb(0 0 0 / 70%);
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.match-showcase-versus {
-  display: grid;
-  width: clamp(4.8rem, 7vw, 6.8rem);
-  aspect-ratio: 1;
-  place-items: center;
-  border: 2px solid rgb(255 255 255 / 34%);
-  border-radius: 999px;
-  background: radial-gradient(circle, #fff 0 4%, #fbbf24 5% 16%, #b45309 48%, #301603 72%);
-  box-shadow: 0 0 0 8px rgb(255 255 255 / 5%), 0 0 42px rgb(251 191 36 / 58%);
-  animation: showcase-vs-pop 0.55s 0.7s cubic-bezier(0.15, 1.25, 0.35, 1) both;
-}
-
-.match-showcase-versus span {
-  font-size: clamp(1.7rem, 3vw, 2.8rem);
-  font-style: italic;
-  font-weight: 1000;
-  letter-spacing: 0.035em;
-  text-shadow: 0 4px 12px rgb(0 0 0 / 70%);
-}
-
-.match-showcase-status {
-  margin-top: clamp(1rem, 3vh, 2rem);
-  color: rgb(255 255 255 / 75%);
-  font-size: clamp(0.9rem, 1.1vw, 1.1rem);
-  font-weight: 900;
-  letter-spacing: 0.24em;
-  text-align: center;
-  animation: showcase-status-pulse 0.8s 1.1s ease-in-out infinite alternate;
-}
-
-.match-showcase-enter-active { animation: showcase-screen-in 0.38s ease-out both; }
-.match-showcase-leave-active { animation: showcase-screen-out 0.82s ease-in both; }
-.match-showcase-leave-active .match-showcase-heading { animation: showcase-title-rise 0.58s ease-in both; }
-.match-showcase-leave-active .match-showcase-player--a { animation: showcase-card-to-left 0.72s cubic-bezier(0.55, 0, 0.85, 0.35) both; }
-.match-showcase-leave-active .match-showcase-player--b { animation: showcase-card-to-right 0.72s cubic-bezier(0.55, 0, 0.85, 0.35) both; }
-.match-showcase-leave-active .match-showcase-versus { animation: showcase-vs-away 0.55s 0.08s ease-in both; }
-.match-showcase-leave-active .match-showcase-status { animation: showcase-status-away 0.35s ease-in both; }
-
-@keyframes showcase-screen-in {
-  from { opacity: 0; transform: scale(1.06); filter: brightness(1.8); }
-  to { opacity: 1; transform: scale(1); filter: brightness(1); }
-}
-@keyframes showcase-screen-out {
-  from { opacity: 1; filter: brightness(1); }
-  72% { opacity: 1; filter: brightness(1); }
-  to { opacity: 0; filter: brightness(1.8); }
-}
-@keyframes showcase-title-drop {
-  from { opacity: 0; transform: translateY(-24px) scale(1.08); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-@keyframes showcase-card-from-left {
-  from { opacity: 0; transform: translateX(-72vw) rotateY(42deg) scale(0.8); }
-  72% { opacity: 1; transform: translateX(2.5%) rotateY(-2deg) scale(1.025); }
-  to { opacity: 1; transform: translateX(0) rotateY(0) scale(1); }
-}
-@keyframes showcase-card-from-right {
-  from { opacity: 0; transform: translateX(72vw) rotateY(-42deg) scale(0.8); }
-  72% { opacity: 1; transform: translateX(-2.5%) rotateY(2deg) scale(1.025); }
-  to { opacity: 1; transform: translateX(0) rotateY(0) scale(1); }
-}
-@keyframes showcase-title-rise {
-  from { opacity: 1; transform: translateY(0) scale(1); }
-  to { opacity: 0; transform: translateY(-24px) scale(1.08); }
-}
-@keyframes showcase-card-to-left {
-  from { opacity: 1; transform: translateX(0) rotateY(0) scale(1); }
-  28% { opacity: 1; transform: translateX(2.5%) rotateY(-2deg) scale(1.025); }
-  to { opacity: 0; transform: translateX(-72vw) rotateY(42deg) scale(0.8); }
-}
-@keyframes showcase-card-to-right {
-  from { opacity: 1; transform: translateX(0) rotateY(0) scale(1); }
-  28% { opacity: 1; transform: translateX(-2.5%) rotateY(2deg) scale(1.025); }
-  to { opacity: 0; transform: translateX(72vw) rotateY(-42deg) scale(0.8); }
-}
-@keyframes showcase-vs-away {
-  from { opacity: 1; transform: scale(1) rotate(0); filter: blur(0); }
-  to { opacity: 0; transform: scale(2.4) rotate(-16deg); filter: blur(8px); }
-}
-@keyframes showcase-status-away {
-  from { opacity: 1; }
-  to { opacity: 0; }
-}
-@keyframes showcase-vs-pop {
-  from { opacity: 0; transform: scale(2.4) rotate(-16deg); filter: blur(8px); }
-  to { opacity: 1; transform: scale(1) rotate(0); filter: blur(0); }
-}
-@keyframes showcase-card-shine {
-  from { transform: translateX(-120%); }
-  to { transform: translateX(140%); }
-}
-@keyframes showcase-flash-sweep {
-  from { opacity: 0; transform: skewX(-18deg) translateX(-85%); }
-  28% { opacity: 1; }
-  to { opacity: 0; transform: skewX(-18deg) translateX(85%); }
-}
-@keyframes showcase-rays-spin { to { transform: rotate(360deg); } }
-@keyframes showcase-energy {
-  from { opacity: 0.35; transform: scale(0.96); }
-  to { opacity: 0.78; transform: scale(1.04); }
-}
-@keyframes showcase-status-pulse {
-  from { opacity: 0.45; }
-  to { opacity: 1; text-shadow: 0 0 16px rgb(255 255 255 / 55%); }
-}
 
 .shared-fight-entry {
   animation: fight-card-enter 0.58s cubic-bezier(0.22, 0.78, 0.25, 1) both;
@@ -1005,16 +786,7 @@ function tvContentStyle() {
   .shared-next-fight-row::after,
   .queue-bout-leave-active,
   .live-start-enter-active,
-  .live-start-enter-active::after,
-  .match-start-showcase,
-  .match-start-showcase::before,
-  .match-start-showcase::after,
-  .match-showcase-rays,
-  .match-showcase-heading,
-  .match-showcase-player,
-  .match-showcase-player::before,
-  .match-showcase-versus,
-  .match-showcase-status {
+  .live-start-enter-active::after {
     animation: none !important;
   }
   .queue-bout-move,
@@ -1566,7 +1338,8 @@ function tvContentStyle() {
 }
 .shared-flight-header h1 { font-size: clamp(1.3rem, 1.8vw, 1.65rem) !important; font-weight: 800; }
 .shared-flight-header > div:first-child p { font-size: clamp(0.95rem, 1.15vw, 1.1rem) !important; font-weight: 600; }
-.shared-flight-stats p:first-child { font-size: 0.82rem !important; font-weight: 700; }
+.shared-flight-stats > div { padding-inline: clamp(0px, 5vw - 2.8rem, 1rem); }
+.shared-flight-stats p:first-child { font-size: clamp(.67rem, 1.37vw, .82rem) !important; font-weight: 700; }
 .shared-flight-stats p:last-child { font-size: 1.45rem !important; font-weight: 800; }
 .shared-flight-columns { font-size: clamp(0.88rem, 1vw, 1rem) !important; font-weight: 700; }
 .shared-flight-section-label { font-size: 0.88rem !important; font-weight: 800; }
@@ -1612,8 +1385,6 @@ function tvContentStyle() {
 .shared-flight-board { background: var(--lm-bg, #f4f6f3) !important; color: var(--lm-ink, #1c3832) !important; border-color: var(--lm-border-strong, #cbd8d0) !important; box-shadow: none !important; }
 .shared-flight-header { background: var(--lm-card, #fff) !important; color: var(--lm-ink, #1c3832) !important; border-color: var(--lm-border-strong, #cbd8d0) !important; }
 .shared-flight-header p, .shared-flight-row > p:not(.shared-flight-team) { color: var(--lm-muted, #68766f) !important; }
-.shared-navbar-clock-segments { color: var(--lm-court-soft, #dceee5); }
-.shared-navbar-clock-time { color: var(--match-deep, #205c50); text-shadow: none; }
 .shared-flight-stats, .shared-flight-columns, .shared-flight-section > .shared-flight-section-label { background: var(--lm-bg-soft, #f0f4ee) !important; border-color: var(--lm-border, #e3e9e3) !important; color: var(--lm-muted, #68766f) !important; }
 .shared-flight-stats p:last-child { color: var(--lm-ink, #1c3832) !important; }
 .shared-flight-row, .shared-coupon-list, .shared-coupon-list > article { background: var(--lm-card, #fff) !important; border-color: var(--lm-border, #e3e9e3) !important; color: var(--lm-ink, #1c3832) !important; }

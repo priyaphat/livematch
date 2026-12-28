@@ -1,4 +1,5 @@
 <script setup>
+import { courtText, uiText, t } from '../i18n'
 import { computed, ref } from 'vue'
 import { Save } from '@lucide/vue'
 
@@ -66,53 +67,53 @@ function updateShuttleHour(hour, value) {
     <header class="match-page-heading">
       <div>
         <p class="text-sm font-semibold text-court-700 dark:text-court-300">liveShare</p>
-        <h1 class="mt-1 text-2xl font-black">ชั่วโมงเล่น</h1>
-        <p class="mt-1 text-sm font-semibold text-stone-500 dark:text-stone-400">เช็คสนามและสมาชิกเป็นรายชั่วโมง แล้วกดบันทึก</p>
+        <h1 class="mt-1 text-2xl font-black">{{ uiText('ชั่วโมงเล่น') }}</h1>
+        <p class="mt-1 text-sm font-semibold text-stone-500 dark:text-stone-400">{{ uiText('เช็คสนามและสมาชิกเป็นรายชั่วโมง แล้วกดบันทึก') }}</p>
       </div>
       <button class="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-court-500 px-4 font-black text-white disabled:cursor-not-allowed disabled:opacity-45" :disabled="isSessionReadOnly" @click="saveLiveShareHours">
         <Save class="h-4 w-4" />
-        Save
+        {{ t('บันทึก', 'Save') }}
       </button>
     </header>
 
     <div class="match-hours-kpis grid grid-cols-2 gap-3 lg:grid-cols-4">
       <article class="rounded-lg border border-stone-200 bg-white p-4 dark:border-stone-700 dark:bg-stone-900">
-        <p class="text-xs font-bold text-stone-500 dark:text-stone-400">ชั่วโมงสนาม</p>
+        <p class="text-xs font-bold text-stone-500 dark:text-stone-400">{{ uiText('ชั่วโมงสนาม') }}</p>
         <p class="mt-2 text-2xl font-black">{{ liveShareCourtHours }}</p>
       </article>
       <article class="rounded-lg border border-stone-200 bg-white p-4 dark:border-stone-700 dark:bg-stone-900">
-        <p class="text-xs font-bold text-stone-500 dark:text-stone-400">ชั่วโมงผู้เล่น</p>
+        <p class="text-xs font-bold text-stone-500 dark:text-stone-400">{{ uiText('ชั่วโมงผู้เล่น') }}</p>
         <p class="mt-2 text-2xl font-black">{{ liveSharePlayerHours }}</p>
       </article>
       <article class="rounded-lg border border-stone-200 bg-white p-4 dark:border-stone-700 dark:bg-stone-900">
-        <p class="text-xs font-bold text-stone-500 dark:text-stone-400">ค่าคอร์ด/ค่าสนาม</p>
+        <p class="text-xs font-bold text-stone-500 dark:text-stone-400">{{ uiText('ค่าคอร์ด/ค่าสนาม') }}</p>
         <p class="mt-2 text-2xl font-black">{{ money(liveShareCourtCost) }}</p>
       </article>
       <article class="rounded-lg border border-stone-200 bg-white p-4 dark:border-stone-700 dark:bg-stone-900">
-        <p class="text-xs font-bold text-stone-500 dark:text-stone-400">รวมจ่าย</p>
+        <p class="text-xs font-bold text-stone-500 dark:text-stone-400">{{ uiText('รวมจ่าย') }}</p>
         <p class="mt-2 text-2xl font-black">{{ money(liveShareTotalCost) }}</p>
-        <p class="mt-1 text-xs font-semibold text-stone-500 dark:text-stone-400">ลูกแบด {{ liveShareShuttleCount }} ลูก / {{ money(liveShareShuttleCost) }} · session {{ money(liveShareSessionCost) }}</p>
+        <p class="mt-1 text-xs font-semibold text-stone-500 dark:text-stone-400">{{ uiText('ลูกแบด') }} {{ liveShareShuttleCount }} {{ uiText('ลูก /') }} {{ money(liveShareShuttleCost) }} · session {{ money(liveShareSessionCost) }}</p>
       </article>
     </div>
 
     <section class="match-hours-matrix">
       <div class="flex items-center justify-between gap-3 border-b border-stone-200 bg-paper-100 p-3 dark:border-stone-800 dark:bg-stone-800">
-        <h2 class="font-black">สนามรายชั่วโมง</h2>
+        <h2 class="font-black">{{ uiText('สนามรายชั่วโมง') }}</h2>
         <button class="h-9 rounded-md border border-stone-200 bg-white px-3 text-sm font-black disabled:cursor-not-allowed disabled:opacity-45 dark:border-stone-700 dark:bg-stone-900" :disabled="isSessionReadOnly" @click="addHourColumn">
-          + ชั่วโมง
+          {{ uiText('+ ชั่วโมง') }}
         </button>
       </div>
       <div class="overflow-x-auto">
         <table class="w-full min-w-[36rem] border-collapse text-sm">
           <thead>
             <tr class="bg-paper-100 text-left text-xs font-black text-stone-500 dark:bg-stone-800 dark:text-stone-300">
-              <th class="sticky left-0 z-10 bg-paper-100 p-3 dark:bg-stone-800">สนาม</th>
+              <th class="sticky left-0 z-10 bg-paper-100 p-3 dark:bg-stone-800">{{ uiText('สนาม') }}</th>
               <th v-for="hour in hours" :key="hour" class="w-16 p-3 text-center">{{ hour }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="court in state.settings.courtNames" :key="court" class="border-t border-stone-100 dark:border-stone-800">
-              <th class="sticky left-0 z-10 bg-white p-3 text-left font-black dark:bg-stone-900">{{ court }}</th>
+              <th class="sticky left-0 z-10 bg-white p-3 text-left font-black dark:bg-stone-900">{{ courtText(court) }}</th>
               <td v-for="hour in hours" :key="hour" class="p-2 text-center">
                 <input :checked="hasHour('court', court, hour)" type="checkbox" class="h-5 w-5" :disabled="isSessionReadOnly" @change="toggleHour('court', court, hour)" />
               </td>
@@ -124,19 +125,19 @@ function updateShuttleHour(hour, value) {
 
     <section class="match-hours-matrix">
       <div class="border-b border-stone-200 bg-paper-100 p-3 dark:border-stone-800 dark:bg-stone-800">
-        <h2 class="font-black">ลูกแบดรายชั่วโมง</h2>
+        <h2 class="font-black">{{ uiText('ลูกแบดรายชั่วโมง') }}</h2>
       </div>
       <div class="overflow-x-auto">
         <table class="w-full min-w-[36rem] border-collapse text-sm">
           <thead>
             <tr class="bg-paper-100 text-left text-xs font-black text-stone-500 dark:bg-stone-800 dark:text-stone-300">
-              <th class="sticky left-0 z-10 bg-paper-100 p-3 dark:bg-stone-800">ลูกแบด</th>
+              <th class="sticky left-0 z-10 bg-paper-100 p-3 dark:bg-stone-800">{{ uiText('ลูกแบด') }}</th>
               <th v-for="hour in hours" :key="hour" class="w-20 p-3 text-center">{{ hour }}</th>
             </tr>
           </thead>
           <tbody>
             <tr class="border-t border-stone-100 dark:border-stone-800">
-              <th class="sticky left-0 z-10 bg-white p-3 text-left font-black dark:bg-stone-900">จำนวนลูก</th>
+              <th class="sticky left-0 z-10 bg-white p-3 text-left font-black dark:bg-stone-900">{{ uiText('จำนวนลูก') }}</th>
               <td v-for="hour in hours" :key="hour" class="p-2 text-center">
                 <input
                   :value="shuttleForHour(hour)"
@@ -156,15 +157,15 @@ function updateShuttleHour(hour, value) {
 
     <section class="match-hours-matrix">
       <div class="border-b border-stone-200 bg-paper-100 p-3 dark:border-stone-800 dark:bg-stone-800">
-        <h2 class="font-black">สมาชิกเป็นรายชั่วโมง</h2>
+        <h2 class="font-black">{{ uiText('สมาชิกเป็นรายชั่วโมง') }}</h2>
       </div>
       <div class="overflow-x-auto">
         <table class="w-full min-w-[42rem] border-collapse text-sm">
           <thead>
             <tr class="bg-paper-100 text-left text-xs font-black text-stone-500 dark:bg-stone-800 dark:text-stone-300">
-              <th class="sticky left-0 z-10 bg-paper-100 p-3 dark:bg-stone-800">ชื่อสมาชิก</th>
+              <th class="sticky left-0 z-10 bg-paper-100 p-3 dark:bg-stone-800">{{ uiText('ชื่อสมาชิก') }}</th>
               <th v-for="hour in hours" :key="hour" class="w-16 p-3 text-center">{{ hour }}</th>
-              <th class="w-28 p-3 text-right">รายคนละ</th>
+              <th class="w-28 p-3 text-right">{{ uiText('รายคนละ') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -175,7 +176,7 @@ function updateShuttleHour(hour, value) {
               </td>
               <td class="p-3 text-right font-black text-court-700 dark:text-court-300">
                 {{ money(playerCost(player)) }}
-                <span class="block text-[11px] font-bold text-stone-500">{{ playerLiveShareHours(player.id) }} ชม.</span>
+                <span class="block text-[11px] font-bold text-stone-500">{{ playerLiveShareHours(player.id) }} {{ uiText('ชม.') }}</span>
               </td>
             </tr>
           </tbody>

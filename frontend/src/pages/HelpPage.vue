@@ -1,4 +1,5 @@
 <script setup>
+import { uiText } from '../i18n'
 import { computed } from 'vue'
 import { BookOpen, CheckCircle2, Clock3, History, Link, ListChecks, Play, Settings, Share2, Shuffle, Users } from '@lucide/vue'
 
@@ -39,7 +40,7 @@ const liveMatchSteps = [
     points: [
       'ใช้คู่รักเพื่อบังคับให้สมาชิก 2 คนอยู่ทีมเดียวกันเสมอ',
       'เปิดคูปองระดับมือ/สิทธิ์สุ่ม แล้วเลือกคนที่พร้อมเล่นพร้อมระดับมือ',
-      'กด Random เพื่อให้ระบบจับคู่จากคนที่พร้อมและยังไม่อยู่ในคิวหรือในสนาม',
+      'กดสุ่มคู่เพื่อให้ระบบจับคู่จากคนที่พร้อมและยังไม่อยู่ในคิวหรือในสนาม',
       'ระบบให้คนที่เล่นน้อยกว่าได้โอกาสก่อน และจับคู่ระดับมือเดียวกันเป็นหลัก',
       'ตรวจคู่ที่สุ่มได้ แล้วกดยืนยันเพื่อส่งเกมไปหน้า รอคิว หรือยกเลิกถ้ายังไม่ใช้'
     ]
@@ -129,7 +130,7 @@ const liveShareSteps = [
       'ในส่วนลูกแบดรายชั่วโมง ให้ใส่จำนวนลูกแบดที่ใช้จริงของชั่วโมงนั้น',
       'ในส่วนสมาชิกรายชั่วโมง ให้ติ๊กสมาชิกที่เล่นในชั่วโมงนั้นเท่านั้น',
       'ถ้ามีชั่วโมงเพิ่ม ให้กด + ชั่วโมง เพื่อเพิ่มคอลัมน์ชั่วโมงถัดไป',
-      'หลังแก้ข้อมูลสนาม สมาชิก หรือลูกแบด ให้กด Save ทุกครั้งเพื่อบันทึก'
+      'หลังแก้ข้อมูลสนาม สมาชิก หรือลูกแบด ให้กดบันทึกทุกครั้งเพื่อบันทึก'
     ]
   },
   {
@@ -161,7 +162,7 @@ const liveShareSteps = [
       'LiveShare ใช้ประวัติเป็นพื้นที่ดูข้อมูลย้อนหลังของ session',
       'ลิงก์สมาชิกและ QR สมาชิกใช้ให้ผู้เล่นตรวจยอดค่าใช้จ่ายรายคน',
       'ผู้เล่นเปิดลิงก์ได้โดยไม่ต้อง login และแก้ข้อมูลไม่ได้',
-      'ถ้ามีการแก้ชั่วโมงเล่น ให้กด Save แล้วให้ผู้เล่น refresh หน้าที่แชร์เพื่อดูยอดล่าสุด'
+      'ถ้ามีการแก้ชั่วโมงเล่น ให้กดบันทึกแล้วให้ผู้เล่นรีเฟรช หน้าที่แชร์เพื่อดูยอดล่าสุด'
     ]
   },
   {
@@ -171,7 +172,7 @@ const liveShareSteps = [
       'LiveShare ใช้เงื่อนไข read-only เหมือน LiveMatch',
       'ครบ 3 วันจะเปิดดูย้อนหลังได้อย่างเดียว',
       'สร้างเกิน 1 วันและ active players ทุกคนจ่ายครบแล้ว จะเปิดดูอย่างเดียว',
-      'เมื่อ read-only แล้ว ชั่วโมงเล่นจะถูก disable ทั้งหมดและกด Save ไม่ได้',
+      'เมื่อเปิดดูได้อย่างเดียว จะไม่สามารถแก้ไขหรือบันทึกชั่วโมงเล่นได้',
       'ถ้าจะเล่นต่อหรือแก้รอบใหม่ ให้สร้าง session ใหม่'
     ]
   }
@@ -194,8 +195,8 @@ const subtitle = computed(() => props.isLiveShare
         </span>
         <div class="min-w-0">
           <p class="text-sm font-bold text-court-700 dark:text-court-300">{{ state.session.name }}</p>
-          <h1 class="mt-1 text-2xl font-black leading-tight sm:text-3xl">{{ title }}</h1>
-          <p class="mt-2 text-sm font-semibold leading-6 text-stone-600 dark:text-stone-300">{{ subtitle }}</p>
+          <h1 class="mt-1 text-2xl font-black leading-tight sm:text-3xl">{{ uiText(title) }}</h1>
+          <p class="mt-2 text-sm font-semibold leading-6 text-stone-600 dark:text-stone-300">{{ uiText(subtitle) }}</p>
         </div>
       </div>
     </header>
@@ -211,11 +212,11 @@ const subtitle = computed(() => props.isLiveShare
             <component :is="step.icon" class="h-5 w-5" />
           </span>
           <div class="min-w-0">
-            <h2 class="text-lg font-black">{{ step.title }}</h2>
+            <h2 class="text-lg font-black">{{ uiText(step.title) }}</h2>
             <ul class="mt-3 grid gap-2 text-sm font-semibold leading-6 text-stone-600 dark:text-stone-300">
               <li v-for="point in step.points" :key="point" class="flex gap-2">
                 <span class="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-court-500"></span>
-                <span>{{ point }}</span>
+                <span>{{ uiText(point) }}</span>
               </li>
             </ul>
           </div>

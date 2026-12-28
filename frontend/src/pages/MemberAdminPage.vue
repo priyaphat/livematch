@@ -1,4 +1,5 @@
 <script setup>
+import ListImage from '../components/ListImage.vue'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { BarChart3, CalendarDays, CreditCard, Download, Eye, History, ImagePlus, Link, Pencil, Plus, RefreshCw, Search, Trash2, UserRound, Users, X } from '@lucide/vue'
 import AdminWorkspace from '../components/AdminWorkspace.vue'
@@ -272,7 +273,7 @@ onUnmounted(() => { clearTimeout(searchTimer); clearTimeout(managerSearchTimer) 
               <thead><tr><th>ชื่อสมาชิก</th><th>เบอร์โทร</th><th>ประเภท</th><th>สถานะ</th><th class="text-right">จัดการ</th></tr></thead>
               <tbody>
                 <tr v-for="item in state.items" :key="item.id">
-                  <td><div class="workspace-person"><span class="workspace-person-avatar"><img v-if="item.avatarUrl" :src="item.avatarUrl" alt="" /><span v-else>{{ memberInitial(item) }}</span></span><div class="min-w-0"><span class="workspace-person-name">{{ item.name }}</span><span class="workspace-person-email" :title="item.email || ''">{{ item.email || '—' }}</span></div></div></td>
+                  <td><div class="workspace-person"><span class="workspace-person-avatar"><ListImage v-if="item.avatarUrl" :src="item.avatarUrl" alt="" /><span v-else>{{ memberInitial(item) }}</span></span><div class="min-w-0"><span class="workspace-person-name">{{ item.name }}</span><span class="workspace-person-email" :title="item.email || ''">{{ item.email || '—' }}</span></div></div></td>
                   <td class="whitespace-nowrap tabular-nums">{{ item.phone }}</td>
                   <td>{{ memberTypeName(item) }}</td>
                   <td><span class="workspace-status" :class="{'workspace-status-active':item.active}">{{ item.active ? 'ใช้งาน' : 'ปิดใช้งาน' }}</span></td>
@@ -284,7 +285,7 @@ onUnmounted(() => { clearTimeout(searchTimer); clearTimeout(managerSearchTimer) 
           </div>
           <div class="workspace-mobile-list">
             <article v-for="item in state.items" :key="item.id" class="workspace-mobile-member" data-i18n-ignore>
-              <div class="workspace-person"><span class="workspace-person-avatar"><img v-if="item.avatarUrl" :src="item.avatarUrl" alt="" /><span v-else>{{ memberInitial(item) }}</span></span><div class="min-w-0"><span class="workspace-person-name">{{ item.name }}</span><span class="workspace-person-email">{{ item.phone }} · {{ memberTypeName(item) }}</span><span v-if="item.email" class="workspace-person-email">{{ item.email }}</span></div></div>
+              <div class="workspace-person"><span class="workspace-person-avatar"><ListImage v-if="item.avatarUrl" :src="item.avatarUrl" alt="" /><span v-else>{{ memberInitial(item) }}</span></span><div class="min-w-0"><span class="workspace-person-name">{{ item.name }}</span><span class="workspace-person-email">{{ item.phone }} · {{ memberTypeName(item) }}</span><span v-if="item.email" class="workspace-person-email">{{ item.email }}</span></div></div>
               <span class="workspace-status" :class="{'workspace-status-active':item.active}">{{ item.active ? 'ใช้งาน' : 'ปิดใช้งาน' }}</span>
               <div class="workspace-row-actions"><button class="workspace-row-view" @click="openDetail(item)"><Eye :size="15" />ดูข้อมูล</button><button class="workspace-row-action" aria-label="แก้ไข" @click="openEdit(item)"><Pencil :size="15" /></button><button class="workspace-row-action workspace-row-action-danger" aria-label="ลบ" @click="confirmDelete=item"><Trash2 :size="15" /></button></div>
             </article>

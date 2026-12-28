@@ -78,7 +78,7 @@ try {
     (r) =>
       r.url().includes(route + '/random') && r.request().method() === 'POST',
   );
-  await page.getByRole('button', { name: 'Random', exact: true }).click();
+  await page.getByRole('button', { name: 'สุ่มคู่', exact: true }).click();
   assert((await response).ok());
   const after = await get();
   const newMatch = after.pending.find(

@@ -1,4 +1,5 @@
 import { nextTick, ref, watch } from 'vue'
+import { matchPhrases } from './matchPhrases'
 
 const storageKey = 'livematch.language'
 
@@ -23,12 +24,23 @@ export function t(th, en) {
 }
 
 export function levelText(level) {
+  if (isEnglish()) {
+    if (level === 'เบา') return 'Light'
+    if (level === 'กลาง') return 'Medium'
+    if (level === 'หนัก') return 'Heavy'
+  }
   const labels = {
     light: { th: 'เบา', en: 'Light' },
     middle: { th: 'กลาง', en: 'Medium' },
     heavy: { th: 'หนัก', en: 'Heavy' }
   }
   return labels[level]?.[language.value] || level
+}
+
+export function memberTypeText(name) {
+  if (name === 'สมาชิกทั่วไป') return t(name, 'Standard member')
+  if (name === 'สมาชิกชมรม') return t(name, 'Club member')
+  return name
 }
 
 const phrases = [
@@ -179,7 +191,7 @@ const phrases = [
   ['QR คิว', 'Queue QR'],
   ['QR แสดงคิว', 'Queue QR'],
   ['ยังไม่มีคู่ที่รอยืนยัน', 'No pairings awaiting confirmation'],
-  ['เลือกสิทธิ์สุ่มแล้วกด Random เพื่อสร้างคู่ก่อนส่งไปรอคิว', 'Select random eligibility, then press Random to create pairings before sending them to queue'],
+  ['เลือกสิทธิ์สุ่มแล้วกดสุ่มคู่เพื่อสร้างคู่ก่อนส่งไปรอคิว', 'Select random eligibility, then press Random to create pairings before sending them to queue'],
   ['ยกเลิกจับคู่', 'Cancel pairing'],
   ['ยืนยัน', 'Confirm'],
   ['เกมที่ยืนยันแล้ว รอเลือกสนามและเริ่มการแข่งขัน', 'Confirmed games waiting for court selection and start'],
@@ -269,7 +281,7 @@ const phrases = [
   ['เปิด/ปิดการแสดงสถานะจ่ายเงินในลิงก์แชร์ได้จากหน้านี้', 'Show or hide payment status on the shared link from this page'],
   ['ใช้คู่รักเพื่อบังคับให้สมาชิก 2 คนอยู่ทีมเดียวกันเสมอ', 'Use fixed pairs to keep two players on the same team'],
   ['เปิดคูปองระดับมือ/สิทธิ์สุ่ม แล้วเลือกคนที่พร้อมเล่นพร้อมระดับมือ', 'Enable skill coupons and random eligibility for players who are ready'],
-  ['กด Random เพื่อให้ระบบจับคู่จากคนที่พร้อมและยังไม่อยู่ในคิวหรือในสนาม', 'Press Random to pair ready players who are not queued or playing'],
+  ['กดสุ่มคู่เพื่อให้ระบบจับคู่จากคนที่พร้อมและยังไม่อยู่ในคิวหรือในสนาม', 'Press Random to pair ready players who are not queued or playing'],
   ['ระบบให้คนที่เล่นน้อยกว่าได้โอกาสก่อน และจับคู่ระดับมือเดียวกันเป็นหลัก', 'The system prioritizes players with fewer games and matches the same skill level first'],
   ['ตรวจคู่ที่สุ่มได้ แล้วกดยืนยันเพื่อส่งเกมไปหน้า รอคิว หรือยกเลิกถ้ายังไม่ใช้', 'Review randomized pairs, then confirm them to the queue or cancel them'],
   ['เลือกสนามว่างให้แต่ละเกมก่อนเริ่มการแข่งขัน', 'Select an available court before starting each match'],
@@ -308,7 +320,7 @@ const phrases = [
   ['ในส่วนลูกแบดรายชั่วโมง ให้ใส่จำนวนลูกแบดที่ใช้จริงของชั่วโมงนั้น', 'In Shuttles by hour, enter the actual shuttle count for each hour'],
   ['ในส่วนสมาชิกรายชั่วโมง ให้ติ๊กสมาชิกที่เล่นในชั่วโมงนั้นเท่านั้น', 'In Players by hour, check only the players who played during that hour'],
   ['ถ้ามีชั่วโมงเพิ่ม ให้กด + ชั่วโมง เพื่อเพิ่มคอลัมน์ชั่วโมงถัดไป', 'Use + Hour to add the next hour column'],
-  ['หลังแก้ข้อมูลสนาม สมาชิก หรือลูกแบด ให้กด Save ทุกครั้งเพื่อบันทึก', 'Press Save after changing courts, players, or shuttles'],
+  ['หลังแก้ข้อมูลสนาม สมาชิก หรือลูกแบด ให้กดบันทึกทุกครั้งเพื่อบันทึก', 'Press Save after changing courts, players, or shuttles'],
   ['ระบบคำนวณแยกทีละชั่วโมง ไม่ใช่เอายอดรวมทั้งวันมาหารรวมกัน', 'Costs are calculated separately for each hour, not by splitting the whole-day total'],
   ['ค่าใช้จ่ายของชั่วโมงหนึ่ง = จำนวนสนามที่ติ๊กในชั่วโมงนั้น x ค่าสนามต่อชั่วโมง', 'Hourly cost equals checked courts multiplied by the hourly court fee'],
   ['บวกค่าลูกแบดของชั่วโมงนั้น = จำนวนลูกแบด x ค่าลูกแบด', 'Add hourly shuttle cost: shuttle quantity multiplied by shuttle fee'],
@@ -322,11 +334,11 @@ const phrases = [
   ['LiveShare ใช้ประวัติเป็นพื้นที่ดูข้อมูลย้อนหลังของ session', 'LiveShare history provides retrospective session information'],
   ['ลิงก์สมาชิกและ QR สมาชิกใช้ให้ผู้เล่นตรวจยอดค่าใช้จ่ายรายคน', 'The player link and QR let players review their individual costs'],
   ['ผู้เล่นเปิดลิงก์ได้โดยไม่ต้อง login และแก้ข้อมูลไม่ได้', 'Players can open the link without logging in and cannot edit data'],
-  ['ถ้ามีการแก้ชั่วโมงเล่น ให้กด Save แล้วให้ผู้เล่น refresh หน้าที่แชร์เพื่อดูยอดล่าสุด', 'After changing hours, save and ask players to refresh the shared page'],
+  ['ถ้ามีการแก้ชั่วโมงเล่น ให้กดบันทึกแล้วให้ผู้เล่นรีเฟรช หน้าที่แชร์เพื่อดูยอดล่าสุด', 'After changing hours, save and ask players to refresh the shared page'],
   ['LiveShare ใช้เงื่อนไข read-only เหมือน LiveMatch', 'LiveShare uses the same read-only rules as LiveMatch'],
   ['ครบ 3 วันจะเปิดดูย้อนหลังได้อย่างเดียว', 'After three days the session is view-only'],
   ['สร้างเกิน 1 วันและ active players ทุกคนจ่ายครบแล้ว จะเปิดดูอย่างเดียว', 'After one day the session is view-only when all active players have paid'],
-  ['เมื่อ read-only แล้ว ชั่วโมงเล่นจะถูก disable ทั้งหมดและกด Save ไม่ได้', 'All hourly controls and Save are disabled in read-only mode'],
+  ['เมื่อเปิดดูได้อย่างเดียว จะไม่สามารถแก้ไขหรือบันทึกชั่วโมงเล่นได้', 'All hourly controls and Save are disabled in read-only mode'],
   ['ถ้าจะเล่นต่อหรือแก้รอบใหม่ ให้สร้าง session ใหม่', 'Create a new session to continue or start another round'],
   ['ติดต่อแอดมิน / แจ้งปัญหา', 'Contact admin / Report a problem'],
   ['ติดต่อแอดมิน', 'Contact admin'],
@@ -486,6 +498,22 @@ const phrases = [
 ]
 
 const thToEn = new Map(phrases)
+// Match translates explicit interface labels at render time, never whole DOM nodes.
+// Keep the legacy translator separate for surfaces that still use it.
+export function uiText(label) {
+  if (!isEnglish() || typeof label !== 'string') return label
+  if (label.startsWith('คะแนนเซตที่ ') || label.startsWith('กรุณากรอกคะแนนเซตที่ ')) {
+    return label.replace(/^กรุณากรอกคะแนนเซตที่ (\d+) ให้ครบ$/, 'Enter both scores for set $1.')
+      .replace(/^คะแนนเซตที่ (\d+) ต้องเป็นจำนวนเต็ม 0–99$/, 'Set $1 scores must be integers from 0 to 99.')
+      .replace(/^คะแนนเซตที่ (\d+) ห้ามเท่ากัน$/, 'Set $1 cannot end in a tie.')
+  }
+  if (/^\d+–\d+ เซต$/.test(label)) return label.replace('เซต', 'sets')
+  return Object.prototype.hasOwnProperty.call(matchPhrases, label) ? matchPhrases[label] : thToEn.get(label) ?? label
+}
+
+export function courtText(court) {
+  return isEnglish() && typeof court === 'string' ? court.replace(/^สนาม\s*(\d+)$/, 'Court $1') : court
+}
 const enToTh = new Map(phrases.map(([th, en]) => [en, th]))
 
 function phraseMap() {

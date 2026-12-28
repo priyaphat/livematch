@@ -1,3 +1,4 @@
+import { ListImage } from '../../ListImage';
 import { showTournamentMatchCode, tournamentMatchLabel, tournamentTeamLabel } from '../../utils/tournamentMatchDisplay';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -77,7 +78,7 @@ const VenuePlayerPortraits: React.FC<{
       <div className="flex -space-x-2 lg:-space-x-2.5">
         {people.slice(0, 2).map((person, index) => (
           person.photoUrl ? (
-            <img
+            <ListImage
               key={`${person.name}-${index}`}
               src={person.photoUrl}
               alt={person.name}
@@ -719,7 +720,7 @@ export const PublicLiveScoreView: React.FC = () => {
                     <td className="px-3 py-3">
                       {player.photoUrl ? (
                         <button type="button" onClick={() => setRosterImagePreview({ url: player.photoUrl!, alt: athleteName })} className="group relative block" title="กดดูรูปขนาดใหญ่">
-                          <img src={player.photoUrl} alt={athleteName} loading="lazy" className="h-12 w-12 rounded-lg border border-current/15 object-cover transition group-hover:scale-105" />
+                          <ListImage src={player.photoUrl} alt={athleteName} loading="lazy" className="h-12 w-12 rounded-lg border border-current/15 object-cover transition group-hover:scale-105" />
                           <span className="sr-only">ดูรูป {athleteName}</span>
                         </button>
                       ) : (
@@ -732,7 +733,7 @@ export const PublicLiveScoreView: React.FC = () => {
                       <div className="flex min-w-[150px] items-center gap-2">
                         {team.teamLogoUrl ? (
                           <button type="button" onClick={() => setRosterImagePreview({ url: team.teamLogoUrl!, alt: `โลโก้ ${team.teamName}` })} title="กดดูโลโก้ขนาดใหญ่">
-                            <img src={team.teamLogoUrl} alt={`โลโก้ ${team.teamName}`} loading="lazy" className="h-8 w-8 rounded-lg border border-current/15 object-cover" />
+                            <ListImage src={team.teamLogoUrl} alt={`โลโก้ ${team.teamName}`} loading="lazy" className="h-8 w-8 rounded-lg border border-current/15 object-cover" />
                           </button>
                         ) : <TeamLogoBadge teamName={team.teamName} size="xs" />}
                         <div><div className="font-semibold">{team.teamName}</div>{team.waitingList && <span className="text-[10px] font-bold text-[#B7791F]">Waiting List</span>}</div>

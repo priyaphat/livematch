@@ -1,3 +1,4 @@
+import { ListImage } from '../ListImage';
 import React, { useEffect, useMemo, useState } from 'react';
 import { usePos } from '../context/PosContext';
 import { formatCurrency, formatThaiTime } from '../utils/formatters';
@@ -321,7 +322,7 @@ export const DashboardView: React.FC = () => {
                   className="bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800/80 rounded-2xl p-3 flex items-center justify-between gap-3 hover:border-slate-400 dark:hover:border-slate-700 transition-colors"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <img
+                    <ListImage
                       src={prod.imageData || DEFAULT_PRODUCT_IMAGE}
                       alt={prod.name}
                       referrerPolicy="no-referrer"

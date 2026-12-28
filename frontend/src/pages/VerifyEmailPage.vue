@@ -1,4 +1,5 @@
 <script setup>
+import { uiText } from '../i18n'
 import { CheckCircle2, Loader2, MailCheck, XCircle } from '@lucide/vue'
 
 defineProps(['verifyEmail'])
@@ -20,21 +21,21 @@ defineProps(['verifyEmail'])
 
         <p class="mt-5 text-sm font-black uppercase tracking-[0.14em] text-court-700 dark:text-court-300">LiveMatch</p>
         <h1 class="mt-2 text-2xl font-black leading-tight sm:text-3xl">
-          <span v-if="verifyEmail.status === 'success'">ยืนยันอีเมลสำเร็จ</span>
-          <span v-else-if="verifyEmail.status === 'error'">ยืนยันอีเมลไม่สำเร็จ</span>
-          <span v-else>กำลังยืนยันอีเมล</span>
+          <span v-if="verifyEmail.status === 'success'">{{ uiText('ยืนยันอีเมลสำเร็จ') }}</span>
+          <span v-else-if="verifyEmail.status === 'error'">{{ uiText('ยืนยันอีเมลไม่สำเร็จ') }}</span>
+          <span v-else>{{ uiText('กำลังยืนยันอีเมล') }}</span>
         </h1>
 
         <p class="mt-3 text-base font-semibold leading-7 text-stone-600 dark:text-stone-300">
-          {{ verifyEmail.message }}
+          {{ uiText(verifyEmail.message) }}
         </p>
 
         <div class="mt-6 grid gap-2 sm:grid-cols-2">
           <a href="/" class="inline-flex h-12 items-center justify-center rounded-md bg-stone-900 px-5 font-bold text-white transition hover:bg-stone-800 dark:bg-white dark:text-stone-900">
-            ไปหน้าเข้าสู่ระบบ
+            {{ uiText('ไปหน้าเข้าสู่ระบบ') }}
           </a>
           <a href="/?mode=register" class="inline-flex h-12 items-center justify-center rounded-md border border-stone-200 px-5 font-bold transition hover:bg-paper-100 dark:border-stone-700 dark:hover:bg-stone-800">
-            สมัครใหม่
+            {{ uiText('สมัครใหม่') }}
           </a>
         </div>
       </article>

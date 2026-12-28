@@ -1,4 +1,5 @@
 <script setup>
+import { courtText, uiText, t, memberTypeText, levelText } from '../i18n'
 import { computed, ref, watch } from 'vue'
 import QRCode from 'qrcode'
 import { ArrowDown, ArrowUp, Check, Copy, Download, Pencil, Play, Plus, QrCode, Save, Search, Trash2, X } from '@lucide/vue'
@@ -335,7 +336,7 @@ watch(() => props.forms.newPlayerPhone, (phone) => {
   memberSearchTimer = setTimeout(async () => {
     try {
       if (Date.now() < memberSearchBlockedUntil) {
-        memberSearchError.value = `ค้นหาได้อีกครั้งใน ${Math.ceil((memberSearchBlockedUntil - Date.now()) / 1000)} วินาที`
+        memberSearchError.value = `${t('ค้นหาได้อีกครั้งใน ', 'Search again in ')}${Math.ceil((memberSearchBlockedUntil - Date.now()) / 1000)}${t(' วินาที', ' seconds')}`
         return
       }
       const parameter = isPhoneLookup.value
@@ -372,22 +373,22 @@ function memberAlreadyInMatch(member) {
 
 async function withdrawPlayer(player) {
   if (Number(player.games || 0) >= 1) return
-  if (!window.confirm(`ยืนยันให้ ${player.name} ถอนตัวโดยไม่คิดเงิน?\nประวัติเกมที่ยกเลิกจะยังคงอยู่`)) return
-  const note = window.prompt('หมายเหตุการถอนตัว', 'ไม่ได้เล่น')
+  if (!window.confirm(`${t('ยืนยันให้ ', 'Withdraw ')}${player.name}${t(' ถอนตัวโดยไม่คิดเงิน?\nประวัติเกมที่ยกเลิกจะยังคงอยู่', ' at no charge?\nCancelled games will stay in history.')}`)) return
+  const note = window.prompt(uiText('หมายเหตุการถอนตัว'), 'ไม่ได้เล่น')
   if (note === null) return
   await props.withdrawPlayer(player, note.trim() || 'ถอนตัวโดยผู้ดูแล')
 }
 
 async function restoreWithdrawnPlayer(player) {
-  if (!window.confirm(`คืน ${player.name} กลับเข้าสู่รายชื่อผู้เล่น?`)) return
+  if (!window.confirm(`${t('คืน ', 'Restore ')}${player.name}${t(' กลับเข้าสู่รายชื่อผู้เล่น?', ' to the roster?')}`)) return
   await props.restoreWithdrawnPlayer(player)
 }
 
 function withdrawnMeta(player) {
   const at = player.withdrawnAt
-    ? new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Bangkok' }).format(new Date(player.withdrawnAt))
+    ? new Intl.DateTimeFormat(t('th-TH', 'en-GB'), { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Bangkok' }).format(new Date(player.withdrawnAt))
     : ''
-  return [at, player.withdrawnBy ? `โดย ${player.withdrawnBy}` : ''].filter(Boolean).join(' · ')
+  return [at, player.withdrawnBy ? `${t('โดย ', 'by ')}${player.withdrawnBy}` : ''].filter(Boolean).join(' · ')
 }
 
 async function selectMember(member) {
@@ -424,13 +425,13 @@ function openCreateMemberModal() {
 
 function matchHistoryTooltip(match) {
   return [
-    `เกม #${match.matchId} · ${match.result}`,
-    `ทีม: ${match.team || '-'}`,
-    `พบ: ${match.opponent || '-'}`,
-    `สนาม: ${match.court || '-'} · ระดับ: ${match.level || '-'}`,
-    `เวลา: ${match.startedAt || '-'}${match.endedAt ? ` ถึง ${match.endedAt}` : ''}`,
-    `ลูกแบด: ${match.shuttles || 0} ลูก`,
-    match.note ? `หมายเหตุ: ${match.note}` : '',
+    `${t('เกม #', 'Game #')}${match.matchId} · ${uiText(match.result)}`,
+    `${t('ทีม: ', 'Team: ')}${match.team || '-'}`,
+    `${t('พบ: ', 'Against: ')}${match.opponent || '-'}`,
+    `${t('สนาม: ', 'Court: ')}${courtText(match.court) || '-'}${t(' · ระดับ: ', ' · Level: ')}${levelText(match.level) || '-'}`,
+    `${t('เวลา: ', 'Time: ')}${match.startedAt || '-'}${match.endedAt ? `${t(' ถึง ', ' to ')}${match.endedAt}` : ''}`,
+    `${t('ลูกแบด: ', 'Shuttles: ')}${match.shuttles || 0}${t(' ลูก', ' shuttles')}`,
+    match.note ? `${t('หมายเหตุ: ', 'Note: ')}${match.note}` : '',
   ].filter(Boolean).join('\n')
 }
 
@@ -476,8 +477,8 @@ async function exportExcel() {
 <template>
   <section class="match-page match-page-players grid gap-4">
     <header class="match-page-heading">
-      <div><p class="match-section-kicker">{{ state.session?.name || 'Session' }}</p><h1>สมาชิกใน Session</h1><p class="match-heading-detail">เพิ่มผู้เล่น ตรวจยอดค่าใช้จ่ายและชำระเงิน</p></div>
-      <div class="match-heading-count"><strong>{{ state.players.filter(player => player.active).length }}</strong> คนที่เข้าร่วม</div>
+      <div><p class="match-section-kicker">{{ state.session?.name || 'Session' }}</p><h1>{{ uiText('สมาชิกใน Session') }}</h1><p class="match-heading-detail">{{ uiText('เพิ่มผู้เล่น ตรวจยอดค่าใช้จ่ายและชำระเงิน') }}</p></div>
+      <div class="match-heading-count"><strong>{{ state.players.filter(player => player.active).length }}</strong> {{ uiText('คนที่เข้าร่วม') }}</div>
     </header>
     <div data-testid="member-combobox-row" class="match-member-entry grid gap-3 rounded-lg border border-stone-200 bg-white p-4 dark:border-stone-700 dark:bg-stone-900 md:grid-cols-[1fr_auto]">
       <div class="relative">
@@ -487,18 +488,18 @@ async function exportExcel() {
             inputmode="text"
             autocomplete="off"
             role="combobox"
-            aria-label="ชื่อขาจรหรือค้นหาสมาชิกด้วยชื่อหรือเบอร์โทร"
+            :aria-label="uiText('ชื่อขาจรหรือค้นหาสมาชิกด้วยชื่อหรือเบอร์โทร')"
             :aria-expanded="memberDropdownOpen"
             aria-controls="new-player-member-options"
             class="h-11 w-full rounded-md border border-stone-200 bg-paper-50 px-3 pr-10 outline-none transition focus:border-court-500 dark:border-stone-700 dark:bg-stone-800"
-            placeholder="พิมพ์ชื่อหรือเบอร์สมาชิกเพื่อค้นหาตั้งแต่ตัวแรก"
+            :placeholder="uiText('พิมพ์ชื่อหรือเบอร์สมาชิกเพื่อค้นหาตั้งแต่ตัวแรก')"
             :disabled="isSessionReadOnly"
             @focus="memberDropdownOpen = isMemberLookup"
             @blur="closeMemberDropdownLater"
             @keydown.esc="memberDropdownOpen = false"
             @keydown.enter.prevent="addPlayerFromEntry"
           />
-          <span v-if="memberLoading" class="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin rounded-full border-2 border-court-500 border-t-transparent" aria-label="กำลังค้นหา" />
+          <span v-if="memberLoading" class="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin rounded-full border-2 border-court-500 border-t-transparent" :aria-label="uiText('กำลังค้นหา')" />
         </div>
         <div
           v-if="memberDropdownOpen"
@@ -506,7 +507,7 @@ async function exportExcel() {
           role="listbox"
           class="absolute inset-x-0 top-full z-40 mt-1 max-h-64 overflow-auto rounded-md border border-stone-200 bg-white p-1 shadow-lg dark:border-stone-700 dark:bg-stone-900"
         >
-          <p v-if="memberLoading" class="px-3 py-3 text-sm font-semibold text-stone-500">กำลังค้นหาสมาชิก...</p>
+          <p v-if="memberLoading" class="px-3 py-3 text-sm font-semibold text-stone-500">{{ uiText('กำลังค้นหาสมาชิก...') }}</p>
           <template v-else>
             <button
               v-for="member in memberOptions"
@@ -520,25 +521,25 @@ async function exportExcel() {
               @click="selectMember(member)"
             >
               <span><b class="block">{{ member.name }}</b><small class="text-stone-500">{{ member.phone }}</small></span>
-              <span v-if="memberAlreadyInMatch(member)" class="shrink-0 text-xs font-black text-stone-500">อยู่ใน Match แล้ว</span>
+              <span v-if="memberAlreadyInMatch(member)" class="shrink-0 text-xs font-black text-stone-500">{{ uiText('อยู่ใน Match แล้ว') }}</span>
               <span v-else-if="addingMemberId === member.id" class="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-court-500 border-t-transparent" />
               <Check v-else-if="forms.newPlayerMemberId === member.id" class="h-4 w-4 shrink-0 text-court-600" />
             </button>
           </template>
-          <p v-if="!memberLoading && memberSearchError" class="px-3 py-3 text-sm font-bold text-red-600">{{ memberSearchError }}</p>
+          <p v-if="!memberLoading && memberSearchError" class="px-3 py-3 text-sm font-bold text-red-600">{{ uiText(memberSearchError) }}</p>
           <div v-else-if="!memberLoading && memberSearchCompleted === memberSearchKey" class="p-2">
-            <p v-if="!memberOptions.length" class="px-1 pb-2 text-sm font-semibold text-stone-500">{{ isPhoneLookup ? 'ไม่พบสมาชิกจากเบอร์นี้' : props.state.session?.allowMatchGuestEntry ? 'ไม่พบสมาชิกจากชื่อนี้ สามารถเพิ่มเป็นสมาชิกใหม่หรือขาจรได้' : 'ไม่พบสมาชิกจากชื่อนี้ กรุณาเพิ่มเป็นสมาชิกใหม่ก่อน' }}</p>
-            <p v-else-if="isNameLookup" class="px-1 pb-2 text-sm font-semibold text-stone-500">หากไม่ใช่คนในรายชื่อ สามารถเพิ่มสมาชิกใหม่ด้วยชื่อซ้ำได้</p>
-            <button v-if="canCreateMissingMember" type="button" class="flex h-10 w-full items-center justify-center gap-2 rounded-md bg-court-500 px-3 text-sm font-black text-white" @mousedown.prevent @click="openCreateMemberModal"><Plus class="h-4 w-4" />เพิ่มสมาชิกใหม่</button>
+            <p v-if="!memberOptions.length" class="px-1 pb-2 text-sm font-semibold text-stone-500">{{ isPhoneLookup ? uiText('ไม่พบสมาชิกจากเบอร์นี้') : props.state.session?.allowMatchGuestEntry ? uiText('ไม่พบสมาชิกจากชื่อนี้ สามารถเพิ่มเป็นสมาชิกใหม่หรือขาจรได้') : uiText('ไม่พบสมาชิกจากชื่อนี้ กรุณาเพิ่มเป็นสมาชิกใหม่ก่อน') }}</p>
+            <p v-else-if="isNameLookup" class="px-1 pb-2 text-sm font-semibold text-stone-500">{{ uiText('หากไม่ใช่คนในรายชื่อ สามารถเพิ่มสมาชิกใหม่ด้วยชื่อซ้ำได้') }}</p>
+            <button v-if="canCreateMissingMember" type="button" class="flex h-10 w-full items-center justify-center gap-2 rounded-md bg-court-500 px-3 text-sm font-black text-white" @mousedown.prevent @click="openCreateMemberModal"><Plus class="h-4 w-4" />{{ uiText('เพิ่มสมาชิกใหม่') }}</button>
           </div>
         </div>
       </div>
       <button class="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-court-500 px-4 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45" :disabled="!canAddPlayer" @click="addPlayerFromEntry">
         <Plus class="h-4 w-4" />
-        เพิ่ม
+        {{ uiText('เพิ่ม') }}
       </button>
       <p class="text-xs font-medium text-stone-500 md:col-span-2">
-        {{ state.session?.allowMatchGuestEntry ? 'พิมพ์ชื่อแล้วกด Enter เพื่อเพิ่มขาจรได้' : 'ปิดการเพิ่มขาจรอยู่ ต้องเลือกหรือสร้างสมาชิกก่อน' }}
+        {{ state.session?.allowMatchGuestEntry ? uiText('พิมพ์ชื่อแล้วกด Enter เพื่อเพิ่มขาจรได้') : uiText('ปิดการเพิ่มขาจรอยู่ ต้องเลือกหรือสร้างสมาชิกก่อน') }}
       </p>
     </div>
 
@@ -546,21 +547,21 @@ async function exportExcel() {
       <div class="grid gap-2 text-sm">
         <label class="flex items-center gap-2">
           <input v-model="state.settings.showPaymentOnShare" type="checkbox" :disabled="isSessionReadOnly" @change="saveSettings" />
-          แสดงสถานะจ่ายเงินในลิงก์แชร์
+          {{ uiText('แสดงสถานะจ่ายเงินในลิงก์แชร์') }}
         </label>
         <label class="flex items-center gap-2">
           <input v-model="state.settings.showTotalOnShare" type="checkbox" :disabled="isSessionReadOnly" @change="saveSettings" />
-          แสดงยอดรวมในลิงก์แชร์
+          {{ uiText('แสดงยอดรวมในลิงก์แชร์') }}
         </label>
       </div>
       <div class="match-member-share-actions">
         <button class="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-stone-900 px-4 text-sm font-semibold text-white dark:bg-white dark:text-stone-900" @click="sharePlayers">
           <Copy class="h-4 w-4" />
-          คัดลอกลิงก์สมาชิก
+          {{ uiText('คัดลอกลิงก์สมาชิก') }}
         </button>
         <button class="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-court-500 px-4 text-sm font-semibold text-white" @click="openPlayersQr">
           <QrCode class="h-4 w-4" />
-          QR ลิงก์สมาชิก
+          {{ uiText('QR ลิงก์สมาชิก') }}
         </button>
         <button
           class="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-court-200 bg-court-500/10 px-4 text-sm font-semibold text-court-700 disabled:cursor-wait disabled:opacity-60 dark:border-court-900/60 dark:text-court-300 sm:col-span-2"
@@ -569,7 +570,7 @@ async function exportExcel() {
           @click="exportExcel"
         >
           <Download class="h-4 w-4" />
-          {{ exportLoading ? 'กำลังสร้าง Excel...' : 'Export Excel' }}
+          {{ exportLoading ? uiText('กำลังสร้าง Excel...') : 'Export Excel' }}
         </button>
       </div>
       <input
@@ -578,53 +579,53 @@ async function exportExcel() {
         readonly
         class="h-10 rounded-md border border-stone-200 bg-paper-50 px-3 text-xs text-stone-500 dark:border-stone-700 dark:bg-stone-800"
       />
-      <p v-if="forms.shareStatus" class="text-sm font-semibold text-court-700 dark:text-court-500">{{ forms.shareStatus }}</p>
-      <p v-if="exportError" class="text-sm font-semibold text-rose-700 dark:text-rose-300">{{ exportError }}</p>
+      <p v-if="forms.shareStatus" class="text-sm font-semibold text-court-700 dark:text-court-500">{{ uiText(forms.shareStatus) }}</p>
+      <p v-if="exportError" class="text-sm font-semibold text-rose-700 dark:text-rose-300">{{ uiText(exportError) }}</p>
     </div>
 
     <div class="match-member-list overflow-hidden rounded-lg border border-stone-200 bg-white dark:border-stone-700 dark:bg-stone-900">
       <div class="grid gap-3 border-b border-stone-200 bg-paper-100 p-3 dark:border-stone-800 dark:bg-stone-800 lg:grid-cols-[1fr_auto_auto]">
         <label class="flex h-11 items-center gap-2 rounded-md border border-stone-200 bg-white px-3 dark:border-stone-700 dark:bg-stone-900">
           <Search class="h-4 w-4 text-court-600" />
-          <input v-model="forms.playerSearch" class="min-w-0 flex-1 bg-transparent outline-none" placeholder="ค้นหาชื่อหรือเลขสมาชิก" />
+          <input v-model="forms.playerSearch" class="min-w-0 flex-1 bg-transparent outline-none" :placeholder="uiText('ค้นหาชื่อหรือเลขสมาชิก')" />
         </label>
         <select v-model="forms.playerPaymentFilter" class="h-11 rounded-md border border-stone-200 bg-white px-3 font-bold dark:border-stone-700 dark:bg-stone-900">
-          <option value="all">ทั้งหมด</option>
-          <option value="paid">ชำระครบ</option>
-          <option value="unpaid">มียอดค้าง</option>
+          <option value="all">{{ uiText('ทั้งหมด') }}</option>
+          <option value="paid">{{ uiText('ชำระครบ') }}</option>
+          <option value="unpaid">{{ uiText('มียอดค้าง') }}</option>
         </select>
         <select v-model.number="forms.playerPageSize" class="h-11 rounded-md border border-stone-200 bg-white px-3 dark:border-stone-700 dark:bg-stone-900">
-          <option :value="8">8 แถว</option>
-          <option :value="16">16 แถว</option>
-          <option :value="32">32 แถว</option>
+          <option :value="8">{{ uiText('8 แถว') }}</option>
+          <option :value="16">{{ uiText('16 แถว') }}</option>
+          <option :value="32">{{ uiText('32 แถว') }}</option>
         </select>
       </div>
 
       <div class="grid grid-cols-[1fr_4rem_4rem_6rem] gap-2 border-b border-stone-200 bg-paper-100 p-3 text-sm font-black text-stone-600 dark:border-stone-800 dark:bg-stone-800 dark:text-stone-200" role="row">
         <span role="columnheader" :aria-sort="playerSortAria('name')">
-          <button class="flex w-full items-center gap-1 text-left" type="button" aria-label="เรียงตามชื่อ" @click="changePlayerSort('name')">
-            ชื่อ<ArrowDown v-if="playerSortKey === 'name' && playerSortDirection === 'asc'" class="h-3.5 w-3.5" /><ArrowUp v-else-if="playerSortKey === 'name'" class="h-3.5 w-3.5" />
+          <button class="flex w-full items-center gap-1 text-left" type="button" :aria-label="uiText('เรียงตามชื่อ')" @click="changePlayerSort('name')">
+            {{ uiText('ชื่อ') }}<ArrowDown v-if="playerSortKey === 'name' && playerSortDirection === 'asc'" class="h-3.5 w-3.5" /><ArrowUp v-else-if="playerSortKey === 'name'" class="h-3.5 w-3.5" />
           </button>
         </span>
         <span role="columnheader" :aria-sort="playerSortAria('games')" class="text-right">
-          <button class="flex w-full items-center justify-end gap-1" type="button" aria-label="เรียงตามจำนวนเกม" @click="changePlayerSort('games')">
-            เกม<ArrowDown v-if="playerSortKey === 'games' && playerSortDirection === 'asc'" class="h-3.5 w-3.5" /><ArrowUp v-else-if="playerSortKey === 'games'" class="h-3.5 w-3.5" />
+          <button class="flex w-full items-center justify-end gap-1" type="button" :aria-label="uiText('เรียงตามจำนวนเกม')" @click="changePlayerSort('games')">
+            {{ uiText('เกม') }}<ArrowDown v-if="playerSortKey === 'games' && playerSortDirection === 'asc'" class="h-3.5 w-3.5" /><ArrowUp v-else-if="playerSortKey === 'games'" class="h-3.5 w-3.5" />
           </button>
         </span>
         <span role="columnheader" :aria-sort="playerSortAria('shuttles')" class="text-right">
-          <button class="flex w-full items-center justify-end gap-1" type="button" aria-label="เรียงตามจำนวนลูก" @click="changePlayerSort('shuttles')">
-            ลูก<ArrowDown v-if="playerSortKey === 'shuttles' && playerSortDirection === 'asc'" class="h-3.5 w-3.5" /><ArrowUp v-else-if="playerSortKey === 'shuttles'" class="h-3.5 w-3.5" />
+          <button class="flex w-full items-center justify-end gap-1" type="button" :aria-label="uiText('เรียงตามจำนวนลูก')" @click="changePlayerSort('shuttles')">
+            {{ uiText('ลูก') }}<ArrowDown v-if="playerSortKey === 'shuttles' && playerSortDirection === 'asc'" class="h-3.5 w-3.5" /><ArrowUp v-else-if="playerSortKey === 'shuttles'" class="h-3.5 w-3.5" />
           </button>
         </span>
         <span role="columnheader" :aria-sort="playerSortAria('cost')" class="text-right">
-          <button class="flex w-full items-center justify-end gap-1" type="button" aria-label="เรียงตามค่าใช้จ่าย" @click="changePlayerSort('cost')">
-            ค่าใช้จ่าย<ArrowDown v-if="playerSortKey === 'cost' && playerSortDirection === 'asc'" class="h-3.5 w-3.5" /><ArrowUp v-else-if="playerSortKey === 'cost'" class="h-3.5 w-3.5" />
+          <button class="flex w-full items-center justify-end gap-1" type="button" :aria-label="uiText('เรียงตามค่าใช้จ่าย')" @click="changePlayerSort('cost')">
+            {{ uiText('ค่าใช้จ่าย') }}<ArrowDown v-if="playerSortKey === 'cost' && playerSortDirection === 'asc'" class="h-3.5 w-3.5" /><ArrowUp v-else-if="playerSortKey === 'cost'" class="h-3.5 w-3.5" />
           </button>
         </span>
       </div>
 
       <div v-if="!pagedPlayers.length" class="p-4 text-sm text-stone-500">
-        ไม่พบสมาชิก
+        {{ uiText('ไม่พบสมาชิก') }}
       </div>
 
       <article
@@ -635,38 +636,38 @@ async function exportExcel() {
         @click="forms.selectedPlayerId = player.id"
       >
         <div class="grid grid-cols-[1fr_4rem_4rem_6rem] items-baseline gap-2">
-          <span class="flex min-w-0 flex-wrap items-center gap-1.5 text-base font-black"><span class="tabular-nums text-stone-500 dark:text-stone-400">#{{ player.id }}</span><span class="truncate">{{ player.name }}</span><span v-if="player.libero" class="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-black text-sky-700 dark:bg-sky-900/50 dark:text-sky-200">ริโบโร่</span><small v-if="state.settings?.showWaitTimePlayers && playerWaitMinutes(player) !== null" class="font-bold tabular-nums text-court-600 dark:text-court-300">· {{ playerWaitMinutes(player) }} นาที</small><span v-if="player.memberTypeName || player.clubMember" class="rounded bg-court-500/10 px-1.5 py-0.5 text-xs text-court-700 dark:text-court-300">{{ player.memberTypeName || 'สมาชิกชมรม' }}</span></span>
+          <span class="flex min-w-0 flex-wrap items-center gap-1.5 text-base font-black"><span class="tabular-nums text-stone-500 dark:text-stone-400">#{{ player.id }}</span><span class="truncate">{{ player.name }}</span><span v-if="player.libero" class="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-black text-sky-700 dark:bg-sky-900/50 dark:text-sky-200">{{ uiText('ริโบโร่') }}</span><small v-if="state.settings?.showWaitTimePlayers && playerWaitMinutes(player) !== null" class="font-bold tabular-nums text-court-600 dark:text-court-300">· {{ playerWaitMinutes(player) }} {{ uiText('นาที') }}</small><span v-if="player.memberTypeName || player.clubMember" class="rounded bg-court-500/10 px-1.5 py-0.5 text-xs text-court-700 dark:text-court-300">{{ memberTypeText(player.memberTypeName) || uiText('สมาชิกชมรม') }}</span></span>
           <span class="text-right font-bold">{{ player.games }}</span>
           <span class="text-right font-bold">{{ player.shuttles }}</span>
           <span class="text-right font-black tabular-nums text-court-700 dark:text-court-300">{{ money(playerCost(player)) }}</span>
         </div>
         <div class="mt-2 flex flex-wrap items-start justify-between gap-3 text-sm">
           <div class="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-            <span class="font-semibold text-stone-600 dark:text-stone-300">ค่าใช้จ่าย {{ money(playerCost(player)) }}</span>
-            <span v-if="settledCost(player) > 0" class="font-semibold text-court-700 dark:text-court-300">ชำระแล้ว {{ money(settledCost(player)) }}</span>
-            <span v-if="!player.paid && settledCost(player) > 0 && outstandingCost(player) <= 0" class="rounded bg-sky-50 px-2 py-1 text-xs font-black text-sky-700 dark:bg-sky-950/30 dark:text-sky-300">กลับมาเล่นแล้ว · ยังไม่มียอดเพิ่ม</span>
-            <span class="font-semibold text-stone-600 dark:text-stone-300">ชนะ {{ player.wins || 0 }} · เสมอ {{ player.draws || 0 }} · แพ้ {{ player.losses || 0 }}</span>
+            <span class="font-semibold text-stone-600 dark:text-stone-300">{{ uiText('ค่าใช้จ่าย') }} {{ money(playerCost(player)) }}</span>
+            <span v-if="settledCost(player) > 0" class="font-semibold text-court-700 dark:text-court-300">{{ uiText('ชำระแล้ว') }} {{ money(settledCost(player)) }}</span>
+            <span v-if="!player.paid && settledCost(player) > 0 && outstandingCost(player) <= 0" class="rounded bg-sky-50 px-2 py-1 text-xs font-black text-sky-700 dark:bg-sky-950/30 dark:text-sky-300">{{ uiText('กลับมาเล่นแล้ว · ยังไม่มียอดเพิ่ม') }}</span>
+            <span class="font-semibold text-stone-600 dark:text-stone-300">{{ uiText('ชนะ') }} {{ player.wins || 0 }} {{ uiText('· เสมอ') }} {{ player.draws || 0 }} {{ uiText('· แพ้') }} {{ player.losses || 0 }}</span>
           </div>
           <div class="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2" data-testid="player-actions">
             <button
               v-if="!player.memberId"
               class="inline-flex h-8 items-center gap-1 rounded-md border border-court-200 bg-court-500/10 px-2 text-xs font-bold text-court-700 dark:border-court-900/60 dark:text-court-300"
               :disabled="isSessionReadOnly"
-              aria-label="แก้ไขสมาชิก"
+              :aria-label="uiText('แก้ไขสมาชิก')"
               @click.stop="openEditPlayer(player)"
             >
               <Pencil class="h-3.5 w-3.5" />
-              แก้ไข
+              {{ uiText('แก้ไข') }}
             </button>
             <button
               v-if="Number(player.games || 0) === 0"
               class="inline-flex h-8 items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 text-xs font-bold text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/20 dark:text-rose-300"
               :disabled="isSessionReadOnly"
-              aria-label="ถอนตัวโดยไม่คิดเงิน"
+              :aria-label="uiText('ถอนตัวโดยไม่คิดเงิน')"
               data-testid="withdraw-player"
               @click.stop="withdrawPlayer(player)"
             >
-              <X class="h-3.5 w-3.5" /> ถอนตัว
+              <X class="h-3.5 w-3.5" /> {{ uiText('ถอนตัว') }}
             </button>
             <button
               class="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-bold"
@@ -675,7 +676,7 @@ async function exportExcel() {
               @click.stop="openPaymentModal(player)"
             >
               <Check v-if="player.paid" class="h-3.5 w-3.5" />
-              {{ player.paid ? (player.memberId ? 'ชำระแล้ว' : 'ยกเลิกการชำระ') : settledCost(player) > 0 ? (outstandingCost(player) > 0 ? 'ชำระยอดเพิ่ม' : 'ยังไม่มียอดเพิ่ม') : 'ชำระเงิน' }}
+              {{ player.paid ? (player.memberId ? uiText('ชำระแล้ว') : uiText('ยกเลิกการชำระ')) : settledCost(player) > 0 ? (outstandingCost(player) > 0 ? uiText('ชำระยอดเพิ่ม') : uiText('ยังไม่มียอดเพิ่ม')) : uiText('ชำระเงิน') }}
             </button>
             <button
               v-if="player.paid"
@@ -684,7 +685,7 @@ async function exportExcel() {
               :disabled="isSessionReadOnly"
               @click.stop="openResumeConfirmation(player)"
             >
-              <Play class="h-3.5 w-3.5" /> กลับมาเล่น
+              <Play class="h-3.5 w-3.5" /> {{ uiText('กลับมาเล่น') }}
             </button>
           </div>
         </div>
@@ -692,11 +693,11 @@ async function exportExcel() {
 
       <div class="flex items-center justify-between gap-3 border-t border-stone-200 p-3 text-sm dark:border-stone-800">
         <button class="h-9 rounded-md border border-stone-200 px-3 font-bold disabled:opacity-40 dark:border-stone-700" :disabled="forms.playerPage <= 1" @click="forms.playerPage--">
-          ก่อนหน้า
+          {{ uiText('ก่อนหน้า') }}
         </button>
-        <span class="font-bold">หน้า {{ forms.playerPage }} / {{ totalPages }}</span>
+        <span class="font-bold">{{ uiText('หน้า') }} {{ forms.playerPage }} / {{ totalPages }}</span>
         <button class="h-9 rounded-md border border-stone-200 px-3 font-bold disabled:opacity-40 dark:border-stone-700" :disabled="forms.playerPage >= totalPages" @click="forms.playerPage++">
-          ถัดไป
+          {{ uiText('ถัดไป') }}
         </button>
       </div>
     </div>
@@ -713,25 +714,25 @@ async function exportExcel() {
         <div class="flex items-start justify-between gap-3 border-b border-stone-100 p-4 dark:border-stone-800">
           <div>
             <p class="text-xs font-black uppercase tracking-wider text-court-600 dark:text-court-300">{{ paymentPlayer.name }}</p>
-            <h2 id="player-payment-title" class="mt-1 text-xl font-black">{{ paymentPlayer.paid ? 'ยกเลิกการชำระเงิน' : 'รายละเอียดการชำระเงิน' }}</h2>
+            <h2 id="player-payment-title" class="mt-1 text-xl font-black">{{ paymentPlayer.paid ? uiText('ยกเลิกการชำระเงิน') : uiText('รายละเอียดการชำระเงิน') }}</h2>
           </div>
-          <button class="grid h-9 w-9 place-items-center rounded-md hover:bg-stone-100 disabled:opacity-40 dark:hover:bg-stone-800" aria-label="ปิด" :disabled="paymentSaving" @click="closePaymentModal">
+          <button class="grid h-9 w-9 place-items-center rounded-md hover:bg-stone-100 disabled:opacity-40 dark:hover:bg-stone-800" :aria-label="uiText('ปิด')" :disabled="paymentSaving" @click="closePaymentModal">
             <X class="h-4 w-4" />
           </button>
         </div>
 
         <div class="max-h-[60vh] overflow-y-auto p-4">
           <template v-if="paymentPlayer.paid">
-            <p class="rounded-lg bg-rose-50 p-4 text-sm font-bold text-rose-800 dark:bg-rose-950/25 dark:text-rose-200">ต้องการยกเลิกสถานะชำระเงินของ {{ paymentPlayer.name }} ใช่หรือไม่</p>
+            <p class="rounded-lg bg-rose-50 p-4 text-sm font-bold text-rose-800 dark:bg-rose-950/25 dark:text-rose-200">{{ uiText('ต้องการยกเลิกสถานะชำระเงินของ') }} {{ paymentPlayer.name }} {{ uiText('ใช่หรือไม่') }}</p>
           </template>
           <template v-else>
-            <div v-if="paymentLoading" class="rounded-lg bg-paper-100 p-5 text-center text-sm font-bold text-stone-500 dark:bg-stone-800">กำลังคำนวณค่าใช้จ่ายล่าสุด...</div>
+            <div v-if="paymentLoading" class="rounded-lg bg-paper-100 p-5 text-center text-sm font-bold text-stone-500 dark:bg-stone-800">{{ uiText('กำลังคำนวณค่าใช้จ่ายล่าสุด...') }}</div>
             <div v-else-if="paymentSummary" class="grid gap-2">
               <div v-for="item in paymentSummary.items" :key="item.key" class="rounded-lg bg-paper-100 p-3 dark:bg-stone-800">
                 <div class="flex items-start justify-between gap-3">
                   <div class="min-w-0">
-                    <p class="font-black">{{ item.label }}</p>
-                    <p v-if="item.description" class="mt-0.5 text-xs font-semibold text-stone-500 dark:text-stone-400">{{ item.description }}</p>
+                    <p class="font-black">{{ uiText(item.label) }}</p>
+                    <p v-if="item.description" class="mt-0.5 text-xs font-semibold text-stone-500 dark:text-stone-400">{{ uiText(item.description) }}</p>
                     <p v-if="item.quantity > 1" class="mt-0.5 text-xs font-semibold text-stone-500 dark:text-stone-400">{{ item.quantity }} × {{ money(item.unitAmountThb) }}</p>
                   </div>
                   <p class="shrink-0 font-black tabular-nums">{{ money(item.amountThb) }}</p>
@@ -739,26 +740,26 @@ async function exportExcel() {
                 <div v-if="item.details?.length" class="mt-3 grid gap-1.5 border-t border-stone-200 pt-2 dark:border-stone-700" data-testid="shuttle-brand-details">
                   <div v-for="detail in item.details" :key="detail.key" class="flex items-center justify-between gap-3 text-sm">
                     <span class="font-bold">↳ {{ detail.label }}</span>
-                    <span class="shrink-0 text-xs font-semibold text-stone-500">{{ detail.quantity }} ลูก × {{ money(detail.unitAmountThb) }}</span>
+                    <span class="shrink-0 text-xs font-semibold text-stone-500">{{ detail.quantity }} {{ uiText('ลูก ×') }} {{ money(detail.unitAmountThb) }}</span>
                   </div>
                 </div>
               </div>
               <div v-if="combinedShuttleBreakdown?.details?.length" class="rounded-lg bg-paper-100 p-3 dark:bg-stone-800">
                 <div class="flex items-center justify-between gap-3">
-                  <p class="font-black">{{ combinedShuttleBreakdown.label }}</p>
+                  <p class="font-black">{{ uiText(combinedShuttleBreakdown.label) }}</p>
                   <p class="font-black tabular-nums">{{ money(combinedShuttleBreakdown.amountThb) }}</p>
                 </div>
                 <div class="mt-3 grid gap-1.5 border-t border-stone-200 pt-2 dark:border-stone-700" data-testid="shuttle-brand-details">
                   <div v-for="detail in combinedShuttleBreakdown.details" :key="detail.key" class="flex items-center justify-between gap-3 text-sm">
                     <span class="font-bold">↳ {{ detail.label }}</span>
-                    <span class="shrink-0 text-xs font-semibold text-stone-500">{{ detail.quantity }} ลูก × {{ money(detail.unitAmountThb) }}</span>
+                    <span class="shrink-0 text-xs font-semibold text-stone-500">{{ detail.quantity }} {{ uiText('ลูก ×') }} {{ money(detail.unitAmountThb) }}</span>
                   </div>
                 </div>
               </div>
               <section v-if="paymentSummary.matchHistory?.length" class="mt-2 rounded-lg border border-stone-200 p-3 dark:border-stone-700" data-testid="payment-match-history">
                 <div class="flex items-center justify-between gap-3">
-                  <h3 class="font-black">ประวัติการเล่นแบบย่อ</h3>
-                  <span class="text-xs font-semibold text-stone-500">วางเมาส์เพื่อดูรายละเอียด</span>
+                  <h3 class="font-black">{{ uiText('ประวัติการเล่นแบบย่อ') }}</h3>
+                  <span class="text-xs font-semibold text-stone-500">{{ uiText('วางเมาส์เพื่อดูรายละเอียด') }}</span>
                 </div>
                 <div class="mt-2 grid gap-1.5">
                   <div
@@ -768,72 +769,72 @@ async function exportExcel() {
                     tabindex="0"
                     :title="matchHistoryTooltip(match)"
                   >
-                    <span class="min-w-0 truncate font-bold">เกม #{{ match.matchId }} · {{ match.court || 'ไม่ระบุสนาม' }}</span>
-                    <span class="shrink-0 rounded px-2 py-0.5 text-xs font-black" :class="match.result === 'ชนะ' ? 'bg-green-100 text-green-700 dark:bg-green-950/40 dark:text-green-300' : match.result === 'แพ้' ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' : 'bg-stone-200 text-stone-700 dark:bg-stone-700 dark:text-stone-200'">{{ match.result }}</span>
+                    <span class="min-w-0 truncate font-bold">{{ uiText('เกม #') }}{{ match.matchId }} · {{ courtText(match.court) || uiText('ไม่ระบุสนาม') }}</span>
+                    <span class="shrink-0 rounded px-2 py-0.5 text-xs font-black" :class="match.result === 'ชนะ' ? 'bg-green-100 text-green-700 dark:bg-green-950/40 dark:text-green-300' : match.result === 'แพ้' ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' : 'bg-stone-200 text-stone-700 dark:bg-stone-700 dark:text-stone-200'">{{ uiText(match.result) }}</span>
                     <div class="pointer-events-none invisible absolute bottom-full left-0 z-40 mb-2 w-72 rounded-lg bg-stone-950 p-3 text-xs font-semibold leading-5 text-white opacity-0 shadow-xl transition group-hover:visible group-hover:opacity-100 group-focus:visible group-focus:opacity-100">
-                      <p class="font-black">เกม #{{ match.matchId }} · {{ match.result }}</p>
-                      <p>ทีม: {{ match.team || '-' }}</p>
-                      <p>พบ: {{ match.opponent || '-' }}</p>
-                      <p>สนาม: {{ match.court || '-' }} · ระดับ: {{ match.level || '-' }}</p>
-                      <p>เวลา: {{ match.startedAt || '-' }}<template v-if="match.endedAt"> ถึง {{ match.endedAt }}</template></p>
-                      <p>ลูกแบด: {{ match.shuttles || 0 }} ลูก</p>
-                      <p v-if="match.note">หมายเหตุ: {{ match.note }}</p>
+                      <p class="font-black">{{ uiText('เกม #') }}{{ match.matchId }} · {{ uiText(match.result) }}</p>
+                      <p>{{ uiText('ทีม:') }} {{ match.team || '-' }}</p>
+                      <p>{{ uiText('พบ:') }} {{ match.opponent || '-' }}</p>
+                      <p>{{ uiText('สนาม:') }} {{ courtText(match.court) || '-' }} {{ uiText('· ระดับ:') }} {{ levelText(match.level) || '-' }}</p>
+                      <p>{{ uiText('เวลา:') }} {{ match.startedAt || '-' }}<template v-if="match.endedAt"> {{ uiText('ถึง') }} {{ match.endedAt }}</template></p>
+                      <p>{{ uiText('ลูกแบด:') }} {{ match.shuttles || 0 }} {{ uiText('ลูก') }}</p>
+                      <p v-if="match.note">{{ uiText('หมายเหตุ:') }} {{ match.note }}</p>
                     </div>
                   </div>
                 </div>
               </section>
               <div v-if="Number(paymentSummary.settledAmountSatang || 0) > 0" class="mt-2 grid gap-1 rounded-lg bg-court-50 p-3 text-sm dark:bg-court-950/20">
-                <div class="flex justify-between gap-3"><span>ยอด Match ปัจจุบัน</span><b>{{ money(paymentSummary.fullTotalThb) }}</b></div>
-                <div class="flex justify-between gap-3 text-court-700 dark:text-court-300"><span>ยอด Match ที่ชำระแล้ว</span><b>− {{ money(paymentSummary.settledAmountThb) }}</b></div>
-                <div class="flex justify-between gap-3 border-t border-court-200 pt-1 font-black dark:border-court-900"><span>ยอด Match เพิ่ม</span><b>{{ money(paymentSummary.matchTotalThb ?? paymentSummary.totalThb) }}</b></div>
+                <div class="flex justify-between gap-3"><span>{{ uiText('ยอด Match ปัจจุบัน') }}</span><b>{{ money(paymentSummary.fullTotalThb) }}</b></div>
+                <div class="flex justify-between gap-3 text-court-700 dark:text-court-300"><span>{{ uiText('ยอด Match ที่ชำระแล้ว') }}</span><b>− {{ money(paymentSummary.settledAmountThb) }}</b></div>
+                <div class="flex justify-between gap-3 border-t border-court-200 pt-1 font-black dark:border-court-900"><span>{{ uiText('ยอด Match เพิ่ม') }}</span><b>{{ money(paymentSummary.matchTotalThb ?? paymentSummary.totalThb) }}</b></div>
               </div>
               <div class="mt-2 flex items-center justify-between border-t border-stone-200 pt-4 text-lg font-black dark:border-stone-700">
-                <span>ยอดรวม</span>
+                <span>{{ uiText('ยอดรวม') }}</span>
                 <span class="text-court-700 dark:text-court-300">{{ money(paymentSummary.totalThb) }}</span>
               </div>
               <div v-if="paymentSummary.posEnabled" class="mt-2 grid gap-2 rounded-lg bg-sky-50 p-3 text-sm dark:bg-sky-950/30">
-                <div class="flex justify-between"><span>ยอด Match ทั้งหมด</span><b>{{ money(paymentSummary.matchTotalThb) }}</b></div>
-                <div class="flex justify-between"><span>ยอดสินค้า POS</span><b>{{ money(paymentSummary.posTotalThb) }}</b></div>
+                <div class="flex justify-between"><span>{{ uiText('ยอด Match ทั้งหมด') }}</span><b>{{ money(paymentSummary.matchTotalThb) }}</b></div>
+                <div class="flex justify-between"><span>{{ uiText('ยอดสินค้า POS') }}</span><b>{{ money(paymentSummary.posTotalThb) }}</b></div>
               </div>
               <fieldset class="mt-2 grid gap-2 text-sm font-black">
-                <legend class="mb-1">ช่องทางชำระ</legend>
+                <legend class="mb-1">{{ uiText('ช่องทางชำระ') }}</legend>
                 <div class="grid grid-cols-2 gap-2">
-                  <label class="flex h-11 items-center gap-2 rounded-lg border px-3" :class="paymentMethod === 'cash' ? 'border-court-500 bg-court-500/10' : 'border-stone-200 dark:border-stone-700'"><input v-model="paymentMethod" type="radio" value="cash" /> เงินสด</label>
-                  <label class="flex h-11 items-center gap-2 rounded-lg border px-3" :class="paymentMethod === 'promptpay' ? 'border-court-500 bg-court-500/10' : 'border-stone-200 dark:border-stone-700'"><input v-model="paymentMethod" type="radio" value="promptpay" /> สแกน</label>
+                  <label class="flex h-11 items-center gap-2 rounded-lg border px-3" :class="paymentMethod === 'cash' ? 'border-court-500 bg-court-500/10' : 'border-stone-200 dark:border-stone-700'"><input v-model="paymentMethod" type="radio" value="cash" /> {{ uiText('เงินสด') }}</label>
+                  <label class="flex h-11 items-center gap-2 rounded-lg border px-3" :class="paymentMethod === 'promptpay' ? 'border-court-500 bg-court-500/10' : 'border-stone-200 dark:border-stone-700'"><input v-model="paymentMethod" type="radio" value="promptpay" /> {{ uiText('สแกน') }}</label>
                 </div>
               </fieldset>
-              <div v-if="paymentMethod==='promptpay'" class="mt-2 grid place-items-center rounded-lg bg-paper-100 p-3 dark:bg-stone-800"><img v-if="paymentQr" :src="paymentQr" alt="Match PromptPay QR" class="h-44 w-44 rounded bg-white p-1" /><p v-else class="text-center text-sm font-bold text-stone-500">บันทึกเป็นการชำระแบบสแกน · ยังไม่ได้ตั้งค่า PromptPay QR</p></div>
-              <p class="text-xs font-semibold text-stone-500">คำนวณใหม่จากข้อมูลล่าสุดของระบบก่อนแสดงรายการนี้</p>
+              <div v-if="paymentMethod==='promptpay'" class="mt-2 grid place-items-center rounded-lg bg-paper-100 p-3 dark:bg-stone-800"><img v-if="paymentQr" :src="paymentQr" alt="Match PromptPay QR" class="h-44 w-44 rounded bg-white p-1" /><p v-else class="text-center text-sm font-bold text-stone-500">{{ uiText('บันทึกเป็นการชำระแบบสแกน · ยังไม่ได้ตั้งค่า PromptPay QR') }}</p></div>
+              <p class="text-xs font-semibold text-stone-500">{{ uiText('คำนวณใหม่จากข้อมูลล่าสุดของระบบก่อนแสดงรายการนี้') }}</p>
             </div>
           </template>
-          <p v-if="paymentError" class="mt-3 rounded-lg bg-rose-50 p-3 text-sm font-bold text-rose-700 dark:bg-rose-950/30 dark:text-rose-200">{{ paymentError }}</p>
+          <p v-if="paymentError" class="mt-3 rounded-lg bg-rose-50 p-3 text-sm font-bold text-rose-700 dark:bg-rose-950/30 dark:text-rose-200">{{ uiText(paymentError) }}</p>
         </div>
 
         <div class="grid grid-cols-2 gap-2 border-t border-stone-100 p-4 dark:border-stone-800">
-          <button class="h-11 rounded-md border border-stone-200 font-bold disabled:opacity-40 dark:border-stone-700" :disabled="paymentSaving" @click="closePaymentModal">{{ paymentPlayer.paid ? 'ยกเลิก' : 'ปิด' }}</button>
+          <button class="h-11 rounded-md border border-stone-200 font-bold disabled:opacity-40 dark:border-stone-700" :disabled="paymentSaving" @click="closePaymentModal">{{ paymentPlayer.paid ? uiText('ยกเลิก') : uiText('ปิด') }}</button>
           <button
             class="h-11 rounded-md font-black text-white disabled:cursor-not-allowed disabled:opacity-40"
             :class="paymentPlayer.paid ? 'bg-rose-600' : 'bg-court-500'"
             :disabled="paymentSaving || paymentLoading || (!paymentPlayer.paid && !paymentSummary)"
             @click="requestPaymentConfirmation"
           >
-            {{ paymentSaving ? 'กำลังบันทึก...' : paymentPlayer.paid ? 'ตกลง' : 'ชำระ' }}
+            {{ paymentSaving ? uiText('กำลังบันทึก...') : paymentPlayer.paid ? uiText('ตกลง') : uiText('ชำระ') }}
           </button>
         </div>
       </div>
     </div>
 
     <section v-if="withdrawnPlayers.length" class="rounded-lg border border-stone-200 bg-white p-4 dark:border-stone-700 dark:bg-stone-900" data-testid="withdrawn-players">
-      <h2 class="font-black">ผู้เล่นที่ถอนตัว</h2>
-      <p class="mt-1 text-xs font-semibold text-stone-500">เก็บไว้เป็นประวัติ แต่ไม่ถูกนำไปคิดค่าใช้จ่ายหรือแสดงเป็นบิลค้าง POS</p>
+      <h2 class="font-black">{{ uiText('ผู้เล่นที่ถอนตัว') }}</h2>
+      <p class="mt-1 text-xs font-semibold text-stone-500">{{ uiText('เก็บไว้เป็นประวัติ แต่ไม่ถูกนำไปคิดค่าใช้จ่ายหรือแสดงเป็นบิลค้าง POS') }}</p>
       <div class="mt-3 divide-y divide-stone-100 dark:divide-stone-800">
         <div v-for="player in withdrawnPlayers" :key="player.id" class="flex items-center justify-between gap-3 py-3">
           <div class="min-w-0">
             <p class="truncate font-black">#{{ player.id }} {{ player.name }}</p>
-            <p class="text-xs font-semibold text-stone-500">{{ player.withdrawalNote || 'ถอนตัวโดยผู้ดูแล' }}</p>
+            <p class="text-xs font-semibold text-stone-500">{{ player.withdrawalNote || uiText('ถอนตัวโดยผู้ดูแล') }}</p>
             <p v-if="withdrawnMeta(player)" class="mt-0.5 text-xs text-stone-400">{{ withdrawnMeta(player) }}</p>
           </div>
-          <button type="button" class="h-9 shrink-0 rounded-md border border-court-200 px-3 text-xs font-black text-court-700 disabled:opacity-40 dark:border-court-900 dark:text-court-300" :disabled="isSessionReadOnly" @click="restoreWithdrawnPlayer(player)">คืนสถานะ</button>
+          <button type="button" class="h-9 shrink-0 rounded-md border border-court-200 px-3 text-xs font-black text-court-700 disabled:opacity-40 dark:border-court-900 dark:text-court-300" :disabled="isSessionReadOnly" @click="restoreWithdrawnPlayer(player)">{{ uiText('คืนสถานะ') }}</button>
         </div>
       </div>
     </section>
@@ -847,14 +848,16 @@ async function exportExcel() {
       @click.self="paymentConfirmOpen = false"
     >
       <div class="w-full max-w-sm rounded-lg border border-stone-200 bg-white p-5 shadow-soft dark:border-stone-700 dark:bg-stone-900">
-        <p class="text-xs font-black uppercase tracking-wider" :class="paymentPlayer.paid ? 'text-rose-600' : 'text-court-600 dark:text-court-300'">กรุณายืนยัน</p>
-        <h2 id="payment-confirm-title" class="mt-1 text-xl font-black">{{ paymentPlayer.paid ? 'ยกเลิกการชำระเงิน?' : 'ยืนยันการชำระเงิน?' }}</h2>
+        <p class="text-xs font-black uppercase tracking-wider" :class="paymentPlayer.paid ? 'text-rose-600' : 'text-court-600 dark:text-court-300'">{{ uiText('กรุณายืนยัน') }}</p>
+        <h2 id="payment-confirm-title" class="mt-1 text-xl font-black">{{ paymentPlayer.paid ? uiText('ยกเลิกการชำระเงิน?') : uiText('ยืนยันการชำระเงิน?') }}</h2>
         <p class="mt-3 text-sm font-semibold text-stone-600 dark:text-stone-300">
-          {{ paymentPlayer.paid ? `ต้องการยกเลิกสถานะชำระเงินของ ${paymentPlayer.name} ใช่หรือไม่` : `ยืนยันว่าได้รับชำระเงินจาก ${paymentPlayer.name} แล้วใช่หรือไม่` }}
+          {{ paymentPlayer.paid
+            ? t(`ต้องการยกเลิกสถานะชำระเงินของ ${paymentPlayer.name} ใช่หรือไม่`, `Reverse the payment for ${paymentPlayer.name}?`)
+            : t(`ยืนยันว่าได้รับชำระเงินจาก ${paymentPlayer.name} แล้วใช่หรือไม่`, `Confirm payment from ${paymentPlayer.name}?`) }}
         </p>
         <div class="mt-5 grid grid-cols-2 gap-2">
-          <button type="button" class="h-11 rounded-md border border-stone-200 font-black dark:border-stone-700" @click="paymentConfirmOpen = false">ไม่</button>
-          <button type="button" class="h-11 rounded-md font-black text-white" :class="paymentPlayer.paid ? 'bg-rose-600' : 'bg-court-500'" @click="confirmPaymentChange">ใช่</button>
+          <button type="button" class="h-11 rounded-md border border-stone-200 font-black dark:border-stone-700" @click="paymentConfirmOpen = false">{{ uiText('ไม่') }}</button>
+          <button type="button" class="h-11 rounded-md font-black text-white" :class="paymentPlayer.paid ? 'bg-rose-600' : 'bg-court-500'" @click="confirmPaymentChange">{{ uiText('ใช่') }}</button>
         </div>
       </div>
     </div>
@@ -868,16 +871,16 @@ async function exportExcel() {
       @click.self="closeResumeConfirmation"
     >
       <div class="w-full max-w-sm rounded-lg border border-stone-200 bg-white p-5 shadow-soft dark:border-stone-700 dark:bg-stone-900">
-        <p class="text-xs font-black uppercase tracking-wider text-court-600 dark:text-court-300">กรุณายืนยัน</p>
-        <h2 id="resume-player-title" class="mt-1 text-xl font-black">ให้กลับมาเล่นอีกครั้ง?</h2>
+        <p class="text-xs font-black uppercase tracking-wider text-court-600 dark:text-court-300">{{ uiText('กรุณายืนยัน') }}</p>
+        <h2 id="resume-player-title" class="mt-1 text-xl font-black">{{ uiText('ให้กลับมาเล่นอีกครั้ง?') }}</h2>
         <p class="mt-3 text-sm font-semibold text-stone-600 dark:text-stone-300">
-          {{ resumePlayerTarget.name }} จะกลับเข้าสู่รายชื่อผู้เล่น โดยยอดที่ชำระแล้วจะยังคงเดิม และคิดเฉพาะค่าใช้จ่ายที่เพิ่มขึ้น
+          {{ resumePlayerTarget.name }} {{ uiText('จะกลับเข้าสู่รายชื่อผู้เล่น โดยยอดที่ชำระแล้วจะยังคงเดิม และคิดเฉพาะค่าใช้จ่ายที่เพิ่มขึ้น') }}
         </p>
-        <p class="mt-2 text-xs font-semibold text-stone-500">ระบบจะปิดสิทธิ์สุ่มไว้ก่อน กรุณาเปิดอีกครั้งเมื่อต้องการจัดลงสนาม</p>
-        <p v-if="resumeError" class="mt-3 rounded-lg bg-rose-50 p-3 text-sm font-bold text-rose-700 dark:bg-rose-950/30 dark:text-rose-200">{{ resumeError }}</p>
+        <p class="mt-2 text-xs font-semibold text-stone-500">{{ uiText('ระบบจะปิดสิทธิ์สุ่มไว้ก่อน กรุณาเปิดอีกครั้งเมื่อต้องการจัดลงสนาม') }}</p>
+        <p v-if="resumeError" class="mt-3 rounded-lg bg-rose-50 p-3 text-sm font-bold text-rose-700 dark:bg-rose-950/30 dark:text-rose-200">{{ uiText(resumeError) }}</p>
         <div class="mt-5 grid grid-cols-2 gap-2">
-          <button type="button" class="h-11 rounded-md border border-stone-200 font-black disabled:opacity-40 dark:border-stone-700" :disabled="resumeSaving" @click="closeResumeConfirmation">ไม่</button>
-          <button type="button" class="h-11 rounded-md bg-court-600 font-black text-white disabled:opacity-40" :disabled="resumeSaving" @click="confirmResumePlayer">{{ resumeSaving ? 'กำลังบันทึก...' : 'ใช่' }}</button>
+          <button type="button" class="h-11 rounded-md border border-stone-200 font-black disabled:opacity-40 dark:border-stone-700" :disabled="resumeSaving" @click="closeResumeConfirmation">{{ uiText('ไม่') }}</button>
+          <button type="button" class="h-11 rounded-md bg-court-600 font-black text-white disabled:opacity-40" :disabled="resumeSaving" @click="confirmResumePlayer">{{ resumeSaving ? uiText('กำลังบันทึก...') : uiText('ใช่') }}</button>
         </div>
       </div>
     </div>
@@ -887,46 +890,46 @@ async function exportExcel() {
       class="match-dialog-backdrop fixed inset-0 z-50 grid place-items-end bg-stone-950/45 p-3 sm:place-items-center"
       role="dialog"
       aria-modal="true"
-      aria-label="แก้ไข"
+      :aria-label="uiText('แก้ไข')"
       @click.self="closeEditPlayer"
     >
       <div class="w-full max-w-md rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900">
         <div class="flex items-start justify-between gap-3">
           <div>
-            <p class="text-sm font-semibold text-court-600 dark:text-court-300">สมาชิก #{{ editingPlayer.id }}</p>
-            <h2 class="mt-1 text-xl font-black">แก้ไข</h2>
+            <p class="text-sm font-semibold text-court-600 dark:text-court-300">{{ uiText('สมาชิก #') }}{{ editingPlayer.id }}</p>
+            <h2 class="mt-1 text-xl font-black">{{ uiText('แก้ไข') }}</h2>
           </div>
-          <button class="grid h-9 w-9 place-items-center rounded-md hover:bg-stone-100 dark:hover:bg-stone-800" aria-label="ปิด" @click="closeEditPlayer">
+          <button class="grid h-9 w-9 place-items-center rounded-md hover:bg-stone-100 dark:hover:bg-stone-800" :aria-label="uiText('ปิด')" @click="closeEditPlayer">
             <X class="h-4 w-4" />
           </button>
         </div>
 
         <label class="mt-4 grid gap-2 text-sm font-bold">
-          ชื่อสมาชิก
+          {{ uiText('ชื่อสมาชิก') }}
           <input
             v-model="editingName"
             class="h-11 rounded-md border border-stone-200 bg-paper-50 px-3 text-base font-black outline-none focus:border-court-500 dark:border-stone-700 dark:bg-stone-800"
             :disabled="isSessionReadOnly || Boolean(editingPlayer.memberId)"
-            aria-label="แก้ชื่อสมาชิก"
+            :aria-label="uiText('แก้ชื่อสมาชิก')"
             @keyup.enter="saveEditPlayer"
           />
         </label>
 
         <label class="mt-3 grid gap-2 text-sm font-bold" :class="editingPlayer.memberId ? 'opacity-60' : ''">
-          ผูกสมาชิกด้วยเบอร์โทร
-          <input v-model="editingPhone" inputmode="tel" class="h-11 rounded-md border border-stone-200 bg-paper-50 px-3 dark:border-stone-700 dark:bg-stone-800" :disabled="isSessionReadOnly || Boolean(editingPlayer.memberId)" :placeholder="editingPlayer.memberId ? 'จัดการข้อมูลที่ระบบสมาชิก' : 'พิมพ์เบอร์เพื่อค้นหาตั้งแต่ตัวแรก'" @input="searchEditingMember" />
+          {{ uiText('ผูกสมาชิกด้วยเบอร์โทร') }}
+          <input v-model="editingPhone" inputmode="tel" class="h-11 rounded-md border border-stone-200 bg-paper-50 px-3 dark:border-stone-700 dark:bg-stone-800" :disabled="isSessionReadOnly || Boolean(editingPlayer.memberId)" :placeholder="editingPlayer.memberId ? uiText('จัดการข้อมูลที่ระบบสมาชิก') : uiText('พิมพ์เบอร์เพื่อค้นหาตั้งแต่ตัวแรก')" @input="searchEditingMember" />
         </label>
         <select v-if="editingMemberOptions.length && !editingPlayer.memberId" v-model="editingMemberId" class="mt-2 h-11 w-full rounded-md border border-stone-200 bg-paper-50 px-3 dark:border-stone-700 dark:bg-stone-800" @change="selectEditingMember">
-          <option value="">ไม่ผูกสมาชิก</option>
+          <option value="">{{ uiText('ไม่ผูกสมาชิก') }}</option>
           <option v-for="member in editingMemberOptions" :key="member.id" :value="member.id">{{ member.phone }} · {{ member.name }}</option>
         </select>
-        <p v-else-if="editingMemberId" class="mt-2 rounded-md bg-court-500/10 p-3 text-xs font-bold text-court-700 dark:text-court-300">เชื่อมกับระบบสมาชิกแล้ว ชื่อและเบอร์โทรต้องแก้ไขจากระบบสมาชิกเท่านั้น</p>
-        <label v-if="!editingPlayer.memberId" class="mt-3 grid gap-2 text-sm font-bold">ประเภทสมาชิก<select v-model="editingMemberTypeId" class="h-11 rounded-md border border-stone-200 bg-paper-50 px-3 dark:border-stone-700 dark:bg-stone-800"><option v-for="type in (state.memberTypes || []).filter(type => type.active || type.id === editingMemberTypeId)" :key="type.id" :value="type.id">{{ type.name }}</option></select></label>
+        <p v-else-if="editingMemberId" class="mt-2 rounded-md bg-court-500/10 p-3 text-xs font-bold text-court-700 dark:text-court-300">{{ uiText('เชื่อมกับระบบสมาชิกแล้ว ชื่อและเบอร์โทรต้องแก้ไขจากระบบสมาชิกเท่านั้น') }}</p>
+        <label v-if="!editingPlayer.memberId" class="mt-3 grid gap-2 text-sm font-bold">{{ uiText('ประเภทสมาชิก') }}<select v-model="editingMemberTypeId" class="h-11 rounded-md border border-stone-200 bg-paper-50 px-3 dark:border-stone-700 dark:bg-stone-800"><option v-for="type in (state.memberTypes || []).filter(type => type.active || type.id === editingMemberTypeId)" :key="type.id" :value="type.id">{{ memberTypeText(type.name) }}</option></select></label>
 
         <div class="mt-4 grid gap-2 sm:grid-cols-2">
           <button v-if="!editingPlayer.memberId" class="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-court-500 px-4 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-45" :disabled="isSessionReadOnly" @click="saveEditPlayer">
             <Save class="h-4 w-4" />
-            บันทึกชื่อ
+            {{ uiText('บันทึกชื่อ') }}
           </button>
           <button
             class="inline-flex h-11 items-center justify-center gap-2 rounded-md border border-rose-200 bg-rose-50 px-4 text-sm font-bold text-rose-700 disabled:cursor-not-allowed disabled:opacity-45 dark:border-rose-900/60 dark:bg-rose-950/20 dark:text-rose-300"
@@ -935,34 +938,34 @@ async function exportExcel() {
             @click="deleteEditPlayer"
           >
             <Trash2 class="h-4 w-4" />
-            ลบชื่อ
+            {{ uiText('ลบชื่อ') }}
           </button>
         </div>
         <p v-if="deleteBlockReasons.length" class="mt-3 rounded-md bg-amber-50 p-3 text-sm font-bold text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
-          ลบไม่ได้: {{ deleteBlockReasons.join(', ') }}
+          {{ uiText('ลบไม่ได้:') }} {{ deleteBlockReasons.map(uiText).join(', ') }}
         </p>
       </div>
     </div>
     <div v-if="showCreateMember" class="match-dialog-backdrop fixed inset-0 z-[60] grid place-items-center bg-black/50 p-3" @click.self="showCreateMember=false">
       <form class="w-full max-w-md rounded-lg bg-white p-4 dark:bg-stone-900" @submit.prevent="createAndSelectMember">
-        <h2 class="text-xl font-black">เพิ่มสมาชิกใหม่</h2>
+        <h2 class="text-xl font-black">{{ uiText('เพิ่มสมาชิกใหม่') }}</h2>
         <div class="mt-3 grid gap-3">
-          <input v-model="newMemberName" required aria-label="ชื่อสมาชิกใหม่" placeholder="ชื่อ" class="h-11 rounded-md border bg-transparent px-3" />
-          <p class="rounded-md bg-amber-50 px-3 py-2 text-sm font-bold text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">** ชื่อซ้ำจะมีผลตอนเรียกชื่อ</p>
+          <input v-model="newMemberName" required :aria-label="uiText('ชื่อสมาชิกใหม่')" :placeholder="uiText('ชื่อ')" class="h-11 rounded-md border bg-transparent px-3" />
+          <p class="rounded-md bg-amber-50 px-3 py-2 text-sm font-bold text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">{{ uiText('** ชื่อซ้ำจะมีผลตอนเรียกชื่อ') }}</p>
           <div class="grid gap-1">
-            <input v-model="newMemberPhone" required inputmode="tel" autocomplete="tel" aria-label="เบอร์โทรสมาชิกใหม่" placeholder="เบอร์โทร 10 หลัก" class="h-11 rounded-md border bg-transparent px-3" />
-            <p class="text-xs font-semibold" :class="newMemberPhoneDigits.length > 0 && newMemberPhoneDigits.length !== 10 ? 'text-red-600' : 'text-stone-500'">กรอกเบอร์โทรให้ครบ 10 หลัก</p>
+            <input v-model="newMemberPhone" required inputmode="tel" autocomplete="tel" :aria-label="uiText('เบอร์โทรสมาชิกใหม่')" :placeholder="uiText('เบอร์โทร 10 หลัก')" class="h-11 rounded-md border bg-transparent px-3" />
+            <p class="text-xs font-semibold" :class="newMemberPhoneDigits.length > 0 && newMemberPhoneDigits.length !== 10 ? 'text-red-600' : 'text-stone-500'">{{ uiText('กรอกเบอร์โทรให้ครบ 10 หลัก') }}</p>
           </div>
           <div class="relative">
-            <select v-model="newMemberType" aria-label="ประเภทสมาชิก" class="h-11 w-full appearance-none rounded-md border bg-transparent px-3 pr-10">
-              <option v-for="type in (state.memberTypes || []).filter(type => type.active)" :key="type.id" :value="type.id">{{ type.name }}</option>
+            <select v-model="newMemberType" :aria-label="uiText('ประเภทสมาชิก')" class="h-11 w-full appearance-none rounded-md border bg-transparent px-3 pr-10">
+              <option v-for="type in (state.memberTypes || []).filter(type => type.active)" :key="type.id" :value="type.id">{{ memberTypeText(type.name) }}</option>
             </select>
             <ArrowDown class="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-500" aria-hidden="true" />
           </div>
-          <p v-if="createMemberError" class="rounded-md bg-red-50 p-3 text-sm font-bold text-red-700 dark:bg-red-950/40 dark:text-red-200">{{ createMemberError }}</p>
+          <p v-if="createMemberError" class="rounded-md bg-red-50 p-3 text-sm font-bold text-red-700 dark:bg-red-950/40 dark:text-red-200">{{ uiText(createMemberError) }}</p>
           <div class="grid grid-cols-2 gap-2">
-            <button type="button" class="h-11 rounded-md border" :disabled="createMemberSaving" @click="showCreateMember=false">ยกเลิก</button>
-            <button class="h-11 rounded-md bg-court-500 font-black text-white disabled:cursor-not-allowed disabled:opacity-45" :disabled="!canSubmitNewMember">{{ createMemberSaving ? 'กำลังเพิ่ม...' : 'เพิ่มสมาชิก' }}</button>
+            <button type="button" class="h-11 rounded-md border" :disabled="createMemberSaving" @click="showCreateMember=false">{{ uiText('ยกเลิก') }}</button>
+            <button class="h-11 rounded-md bg-court-500 font-black text-white disabled:cursor-not-allowed disabled:opacity-45" :disabled="!canSubmitNewMember">{{ createMemberSaving ? uiText('กำลังเพิ่ม...') : uiText('เพิ่มสมาชิก') }}</button>
           </div>
         </div>
       </form>

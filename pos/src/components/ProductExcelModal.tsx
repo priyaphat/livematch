@@ -116,8 +116,8 @@ export function ProductExcelModal({
     permissions.product_pricing &&
     permissions.view_costs;
   const canExport = permissions.products;
-  const byBarcode = new Map(
-    products.filter((p) => p.barcode).map((p) => [barcodeKey(p.barcode!), p]),
+  const byBarcode = new Map<string, POSProductRecord>(
+    products.filter((p) => p.barcode).map((p) => [barcodeKey(p.barcode!), p] as const),
   );
   const categoryName = (id: string) =>
     categories.find((c) => c.id === id)?.name || id;

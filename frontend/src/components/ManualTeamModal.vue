@@ -1,4 +1,5 @@
 <script setup>
+import { levelText, courtText, uiText, t } from '../i18n'
 import { computed, reactive, ref } from 'vue'
 import { Check, Users, X } from '@lucide/vue'
 import { useWaitClock, waitMinutes } from '../waitTime'
@@ -39,19 +40,19 @@ function optionsFor(slot) {
 }
 
 function optionLabel(player) {
-  const couponLabel = player.coupon ? ` · ${player.level || '-'}` : ''
+  const couponLabel = player.coupon ? ` · ${levelText(player.level) || '-'}` : ''
   const hasPlayer = (match) => [match.a1, match.a2, match.b1, match.b2].map(Number).includes(Number(player.id))
   const liveMatch = (props.state.live || []).find(hasPlayer)
   const pendingCount = (props.state.pending || []).filter(hasPlayer).length
   const queueCount = (props.state.queue || []).filter(hasPlayer).length
   const liberoStatuses = []
-  if (liveMatch) liberoStatuses.push(liveMatch.court && liveMatch.court !== '-' ? `กำลังแข่ง ${liveMatch.court}` : 'กำลังแข่ง')
+  if (liveMatch) liberoStatuses.push(liveMatch.court && liveMatch.court !== '-' ? `${t('กำลังแข่ง ', 'Playing on ')}${courtText(liveMatch.court)}` : uiText('กำลังแข่ง'))
   if (pendingCount) liberoStatuses.push(`Pending ${pendingCount}`)
-  if (queueCount) liberoStatuses.push(`รอคิว ${queueCount}`)
-  const liberoLabel = player.libero ? ` · ริโบโร่${liberoStatuses.length ? ` · ${liberoStatuses.join(' · ')}` : ''}` : ''
+  if (queueCount) liberoStatuses.push(`${t('รอคิว ', 'Queued: ')}${queueCount}`)
+  const liberoLabel = player.libero ? `${t(' · ริโบโร่', ' · Libero')}${liberoStatuses.length ? ` · ${liberoStatuses.join(' · ')}` : ''}` : ''
   const minutes = props.state.settings?.showWaitTimePairing ? waitMinutes(player.waitStartedAt, waitClock.value) : null
-  const waitLabel = minutes === null ? '' : ` · ${minutes} นาที`
-  return `#${player.id} ${player.name}${liberoLabel}${waitLabel}${couponLabel} · ${player.games || 0} เกม`
+  const waitLabel = minutes === null ? '' : ` · ${minutes}${t(' นาที', ' min')}`
+  return `#${player.id} ${player.name}${liberoLabel}${waitLabel}${couponLabel} · ${player.games || 0} ${t('เกม', player.games === 1 ? 'game' : 'games')}`
 }
 
 async function submit() {
@@ -82,53 +83,53 @@ async function submit() {
         <div>
           <div class="flex items-center gap-2 text-court-700 dark:text-court-300">
             <Users class="h-5 w-5" />
-            <p class="text-sm font-black">จัดทีมด้วยตัวเอง</p>
+            <p class="text-sm font-black">{{ uiText('จัดทีมด้วยตัวเอง') }}</p>
           </div>
-          <h2 class="mt-1 text-xl font-black">สร้างทีมแบบอิสระ</h2>
-          <p class="mt-1 text-sm font-semibold text-stone-500 dark:text-stone-400">เลือกการแข่งขันแบบ 1 ต่อ 1 หรือ 2 ต่อ 2 เท่านั้น</p>
+          <h2 class="mt-1 text-xl font-black">{{ uiText('สร้างทีมแบบอิสระ') }}</h2>
+          <p class="mt-1 text-sm font-semibold text-stone-500 dark:text-stone-400">{{ uiText('เลือกการแข่งขันแบบ 1 ต่อ 1 หรือ 2 ต่อ 2 เท่านั้น') }}</p>
         </div>
-        <button class="grid h-10 w-10 shrink-0 place-items-center rounded-md border border-stone-200 dark:border-stone-700" aria-label="ปิด" @click="emit('close')">
+        <button class="grid h-10 w-10 shrink-0 place-items-center rounded-md border border-stone-200 dark:border-stone-700" :aria-label="uiText('ปิด')" @click="emit('close')">
           <X class="h-4 w-4" />
         </button>
       </header>
 
       <form class="grid max-h-[72vh] gap-4 overflow-y-auto p-4 sm:p-5" @submit.prevent="submit">
-        <div class="grid grid-cols-2 overflow-hidden rounded-lg border border-stone-200 dark:border-stone-700" aria-label="รูปแบบการแข่งขัน">
-          <button type="button" class="h-11 border-r border-stone-200 text-sm font-black transition dark:border-stone-700" :class="matchFormat === 'singles' ? 'bg-court-600 text-white' : 'bg-paper-50 text-stone-600 dark:bg-stone-800 dark:text-stone-300'" @click="setMatchFormat('singles')">1 ต่อ 1</button>
-          <button type="button" class="h-11 text-sm font-black transition" :class="matchFormat === 'doubles' ? 'bg-court-600 text-white' : 'bg-paper-50 text-stone-600 dark:bg-stone-800 dark:text-stone-300'" @click="setMatchFormat('doubles')">2 ต่อ 2</button>
+        <div class="grid grid-cols-2 overflow-hidden rounded-lg border border-stone-200 dark:border-stone-700" :aria-label="uiText('รูปแบบการแข่งขัน')">
+          <button type="button" class="h-11 border-r border-stone-200 text-sm font-black transition dark:border-stone-700" :class="matchFormat === 'singles' ? 'bg-court-600 text-white' : 'bg-paper-50 text-stone-600 dark:bg-stone-800 dark:text-stone-300'" @click="setMatchFormat('singles')">{{ uiText('1 ต่อ 1') }}</button>
+          <button type="button" class="h-11 text-sm font-black transition" :class="matchFormat === 'doubles' ? 'bg-court-600 text-white' : 'bg-paper-50 text-stone-600 dark:bg-stone-800 dark:text-stone-300'" @click="setMatchFormat('doubles')">{{ uiText('2 ต่อ 2') }}</button>
         </div>
         <div class="grid gap-3 sm:grid-cols-2">
           <fieldset class="grid gap-3 rounded-lg border border-court-200 bg-court-50/60 p-3 dark:border-court-900/60 dark:bg-court-950/20">
-            <legend class="px-1 text-sm font-black text-court-700 dark:text-court-300">ทีม A</legend>
+            <legend class="px-1 text-sm font-black text-court-700 dark:text-court-300">{{ uiText('ทีม A') }}</legend>
             <label class="grid gap-1.5 text-sm font-bold">
               <span>A1</span>
               <select v-model="selected.a1" class="h-11 w-full rounded-md border border-stone-300 bg-white px-3 font-semibold outline-none focus:border-court-500 focus:ring-2 focus:ring-court-500/20 dark:border-stone-700 dark:bg-stone-950">
-                <option value="">เลือกผู้เล่น A1</option>
+                <option value="">{{ uiText('เลือกผู้เล่น A1') }}</option>
                 <option v-for="player in optionsFor('a1')" :key="player.id" :value="player.id">{{ optionLabel(player) }}</option>
               </select>
             </label>
             <label v-if="matchFormat === 'doubles'" class="grid gap-1.5 text-sm font-bold">
               <span>A2</span>
               <select v-model="selected.a2" class="h-11 w-full rounded-md border border-stone-300 bg-white px-3 font-semibold outline-none focus:border-court-500 focus:ring-2 focus:ring-court-500/20 dark:border-stone-700 dark:bg-stone-950">
-                <option value="">เลือกผู้เล่น A2</option>
+                <option value="">{{ uiText('เลือกผู้เล่น A2') }}</option>
                 <option v-for="player in optionsFor('a2')" :key="player.id" :value="player.id">{{ optionLabel(player) }}</option>
               </select>
             </label>
           </fieldset>
 
           <fieldset class="grid gap-3 rounded-lg border border-sky-200 bg-sky-50/60 p-3 dark:border-sky-900/60 dark:bg-sky-950/20">
-            <legend class="px-1 text-sm font-black text-sky-700 dark:text-sky-300">ทีม B</legend>
+            <legend class="px-1 text-sm font-black text-sky-700 dark:text-sky-300">{{ uiText('ทีม B') }}</legend>
             <label class="grid gap-1.5 text-sm font-bold">
               <span>B1</span>
               <select v-model="selected.b1" class="h-11 w-full rounded-md border border-stone-300 bg-white px-3 font-semibold outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 dark:border-stone-700 dark:bg-stone-950">
-                <option value="">เลือกผู้เล่น B1</option>
+                <option value="">{{ uiText('เลือกผู้เล่น B1') }}</option>
                 <option v-for="player in optionsFor('b1')" :key="player.id" :value="player.id">{{ optionLabel(player) }}</option>
               </select>
             </label>
             <label v-if="matchFormat === 'doubles'" class="grid gap-1.5 text-sm font-bold">
               <span>B2</span>
               <select v-model="selected.b2" class="h-11 w-full rounded-md border border-stone-300 bg-white px-3 font-semibold outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 dark:border-stone-700 dark:bg-stone-950">
-                <option value="">เลือกผู้เล่น B2</option>
+                <option value="">{{ uiText('เลือกผู้เล่น B2') }}</option>
                 <option v-for="player in optionsFor('b2')" :key="player.id" :value="player.id">{{ optionLabel(player) }}</option>
               </select>
             </label>
@@ -136,21 +137,21 @@ async function submit() {
         </div>
 
         <label class="grid gap-1.5 text-sm font-bold">
-          <span>ระดับมือของเกม</span>
+          <span>{{ uiText('ระดับมือของเกม') }}</span>
           <select v-model="level" class="h-11 rounded-md border border-stone-300 bg-white px-3 font-semibold outline-none focus:border-court-500 focus:ring-2 focus:ring-court-500/20 dark:border-stone-700 dark:bg-stone-950">
-            <option v-for="item in state.settings.levels" :key="item" :value="item">{{ item }}</option>
+            <option v-for="item in state.settings.levels" :key="item" :value="item">{{ levelText(item) }}</option>
           </select>
         </label>
 
-        <p class="rounded-md bg-stone-100 px-3 py-2 text-xs font-semibold text-stone-600 dark:bg-stone-800 dark:text-stone-300">ผู้เล่นที่จ่ายแล้วหรืออยู่ในคิวจะไม่แสดง · ริโบโร่ที่กำลังแข่งยังเลือกเตรียมเกมถัดไปได้ แต่เริ่มเกมซ้อนไม่ได้ · คู่ที่กำหนดไว้ต้องเลือกมาด้วยกันและอยู่ทีมเดียวกัน</p>
-        <p v-if="players.length < 2" class="text-sm font-bold text-amber-700 dark:text-amber-300">ต้องมีผู้เล่นว่างอย่างน้อย 2 คน</p>
-        <p v-if="error" class="text-sm font-bold text-red-600 dark:text-red-400">{{ error }}</p>
+        <p class="rounded-md bg-stone-100 px-3 py-2 text-xs font-semibold text-stone-600 dark:bg-stone-800 dark:text-stone-300">{{ uiText('ผู้เล่นที่จ่ายแล้วหรืออยู่ในคิวจะไม่แสดง · ริโบโร่ที่กำลังแข่งยังเลือกเตรียมเกมถัดไปได้ แต่เริ่มเกมซ้อนไม่ได้ · คู่ที่กำหนดไว้ต้องเลือกมาด้วยกันและอยู่ทีมเดียวกัน') }}</p>
+        <p v-if="players.length < 2" class="text-sm font-bold text-amber-700 dark:text-amber-300">{{ uiText('ต้องมีผู้เล่นว่างอย่างน้อย 2 คน') }}</p>
+        <p v-if="error" class="text-sm font-bold text-red-600 dark:text-red-400">{{ uiText(error) }}</p>
 
         <footer class="grid grid-cols-2 gap-2 border-t border-stone-200 pt-4 dark:border-stone-700">
-          <button type="button" class="h-11 rounded-md border border-stone-300 font-bold dark:border-stone-700" @click="emit('close')">กลับ</button>
+          <button type="button" class="h-11 rounded-md border border-stone-300 font-bold dark:border-stone-700" @click="emit('close')">{{ uiText('กลับ') }}</button>
           <button type="submit" class="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-court-500 font-bold text-white disabled:cursor-not-allowed disabled:opacity-45" :disabled="!canSubmit">
             <Check class="h-4 w-4" />
-            {{ submitting ? 'กำลังสร้าง...' : 'สร้างทีม' }}
+            {{ submitting ? uiText('กำลังสร้าง...') : uiText('สร้างทีม') }}
           </button>
         </footer>
       </form>

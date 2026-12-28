@@ -5,6 +5,7 @@ export function installImageFallback() {
   document.addEventListener('error', (event) => {
     const image = event.target;
     if (!(image instanceof HTMLImageElement)) return;
+    if (image.hasAttribute('data-local-fallback')) return;
     if (image.src === fallback || image.currentSrc === fallback) return;
     image.dataset.imageUnavailable = 'true';
     image.title = 'ไม่พบไฟล์ภาพ กรุณาตรวจสอบหรืออัปโหลดใหม่';

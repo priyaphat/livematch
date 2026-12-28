@@ -1,3 +1,4 @@
+import { ListImage } from '../ListImage';
 import { ProductExcelModal } from './ProductExcelModal';
 import { FileSpreadsheet } from 'lucide-react';
 import { stagePOSImage } from '../api/auth';
@@ -797,7 +798,7 @@ export const ProductsView: React.FC<{ permissions: POSPermissions }> = ({ permis
                           {/* Name & Image */}
                           <td className="p-3.5">
                             <div className="flex items-center gap-3">
-                              <img
+                              <ListImage
                                 src={prod.image}
                                 alt={prod.name}
                                 referrerPolicy="no-referrer"

@@ -4950,6 +4950,19 @@ func (a *app) handlePublicTournamentRoutes(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, 403, map[string]string{"error": "ระบบจัดการแข่งขันถูกปิดใช้งาน", "code": "tournament_disabled"})
 		return
 	}
+	if strings.HasPrefix(path, "files/") && r.Method == http.MethodGet {
+		var access struct {
+			Config struct {
+				Enabled bool `json:"enabled"`
+			} `json:"publicViewConfig"`
+		}
+		if json.Unmarshal(settings, &access) != nil || !access.Config.Enabled {
+			writeJSON(w, 403, map[string]string{"error": "ผู้จัดปิดหน้า Public View", "code": "public_view_disabled"})
+			return
+		}
+		a.servePublicTournamentPoster(w, r, adminID, tid, strings.TrimPrefix(path, "files/"))
+		return
+	}
 	allTournamentSettings := map[string]any{}
 	_ = json.Unmarshal(settings, &allTournamentSettings)
 	publicTournament := scrubPublicTournamentSettings(allTournamentSettings)
@@ -5017,14 +5030,6 @@ func (a *app) handlePublicTournamentRoutes(w http.ResponseWriter, r *http.Reques
 		}
 		showUmpire, _ := publicConfig["showUmpireName"].(bool)
 		a.serveTournamentRealtime(w, r, &tournamentRealtimeSubscription{adminID: adminID, tournamentID: tid, public: true, publicQueueOnly: !showLive, compactPublic: r.URL.Query().Get("view") == "summary", showUmpire: showUmpire, channel: make(chan tournamentRealtimeEvent, 128)})
-		return
-	}
-	if strings.HasPrefix(path, "files/") && r.Method == http.MethodGet {
-		if !publicEnabled {
-			writeJSON(w, 403, map[string]string{"error": "ผู้จัดปิดหน้า Public View", "code": "public_view_disabled"})
-			return
-		}
-		a.servePublicTournamentPoster(w, r, adminID, tid, strings.TrimPrefix(path, "files/"))
 		return
 	}
 	if (path == "state" || path == "bootstrap" || path == "") && r.Method == http.MethodGet {
@@ -5645,6 +5650,9 @@ func (a *app) downloadTournamentFile(w http.ResponseWriter, r *http.Request, fil
 		w.Header().Add("Vary", "Cookie")
 		w.Header().Set("ETag", `"`+fileID+`"`)
 	}
+	if (kind == "player_photo" || kind == "team_logo" || kind == "tournament_logo") && serveThumbnail(w, r, file, w.Header().Get("ETag")) {
+		return
+	}
 	http.ServeContent(w, r, fileID+filepath.Ext(target), info.ModTime(), file)
 }
 
@@ -5683,6 +5691,9 @@ func (a *app) servePublicTournamentPoster(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Cache-Control", "private, max-age=300")
 	w.Header().Set("ETag", `"`+fileID+`"`)
 	w.Header().Set("Content-Disposition", `inline; filename="`+fileID+filepath.Ext(target)+`"`)
+	if (kind == "player_photo" || kind == "team_logo" || kind == "tournament_logo") && serveThumbnail(w, r, file, w.Header().Get("ETag")) {
+		return
+	}
 	http.ServeContent(w, r, fileID+filepath.Ext(target), info.ModTime(), file)
 }
 

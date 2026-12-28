@@ -1,4 +1,5 @@
 <script setup>
+import { courtText, uiText, t } from '../i18n'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { CreditCard, Download, Plus, Search, Trophy, X } from '@lucide/vue'
 import { exportHistoryExcel, exportPaymentHistoryExcel } from '../excelExport'
@@ -84,7 +85,7 @@ const formatAmount = (value) => {
 
 function winnerText(match) {
   if (!match.winner) return '-'
-  if (match.winner === 'draw') return 'เสมอ'
+  if (match.winner === 'draw') return uiText('เสมอ')
   return teamText(match, match.winner)
 }
 
@@ -252,8 +253,8 @@ async function exportExcel() {
   <section class="match-page match-page-history grid gap-3">
     <header class="match-page-heading">
       <div>
-        <p class="match-section-kicker">{{ state.session?.name || 'Session' }}</p><h1>ประวัติ</h1>
-        <p class="text-xs font-semibold text-stone-500 dark:text-stone-400">{{ activeTab === 'matches' ? historyView.total : compactMatch ? paymentPagination.total : filteredPaymentEvents.length }} รายการ</p>
+        <p class="match-section-kicker">{{ state.session?.name || 'Session' }}</p><h1>{{ uiText('ประวัติ') }}</h1>
+        <p class="text-xs font-semibold text-stone-500 dark:text-stone-400">{{ activeTab === 'matches' ? historyView.total : compactMatch ? paymentPagination.total : filteredPaymentEvents.length }} {{ uiText('รายการ') }}</p>
       </div>
       <button
         class="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-court-200 bg-court-500/10 px-4 text-sm font-bold text-court-700 disabled:cursor-wait disabled:opacity-60 dark:border-court-900/60 dark:text-court-300"
@@ -262,12 +263,12 @@ async function exportExcel() {
         @click="exportExcel"
       >
         <Download class="h-4 w-4" />
-        {{ exportLoading ? 'กำลังสร้าง Excel...' : 'Export Excel' }}
+        {{ exportLoading ? uiText('กำลังสร้าง Excel...') : 'Export Excel' }}
       </button>
-      <p v-if="exportError" class="w-full text-right text-xs font-bold text-rose-700 dark:text-rose-300">{{ exportError }}</p>
+      <p v-if="exportError" class="w-full text-right text-xs font-bold text-rose-700 dark:text-rose-300">{{ uiText(exportError) }}</p>
     </header>
 
-    <nav class="match-history-tabs grid grid-cols-2 gap-1" aria-label="ประเภทประวัติ">
+    <nav class="match-history-tabs grid grid-cols-2 gap-1" :aria-label="uiText('ประเภทประวัติ')">
       <button
         type="button"
         class="inline-flex h-11 items-center justify-center gap-2 rounded-md px-3 text-sm font-black transition"
@@ -275,7 +276,7 @@ async function exportExcel() {
          :aria-pressed="activeTab === 'matches'" @click="selectTab('matches')"
       >
         <Trophy class="h-4 w-4" />
-        ประวัติการแข่งขัน
+        {{ uiText('ประวัติการแข่งขัน') }}
       </button>
       <button
         type="button"
@@ -284,7 +285,7 @@ async function exportExcel() {
          :aria-pressed="activeTab === 'payments'" @click="selectTab('payments')"
       >
         <CreditCard class="h-4 w-4" />
-        ประวัติการชำระเงิน
+        {{ uiText('ประวัติการชำระเงิน') }}
       </button>
     </nav>
 
@@ -293,48 +294,48 @@ async function exportExcel() {
       <input
         v-model="historyNameFilter"
         type="search"
-        aria-label="กรองประวัติด้วยชื่อ"
-        placeholder="ค้นหาชื่อผู้เล่น..."
+        :aria-label="uiText('กรองประวัติด้วยชื่อ')"
+        :placeholder="uiText('ค้นหาชื่อผู้เล่น...')"
         class="h-11 w-full rounded-lg border border-stone-200 bg-white pl-10 pr-3 text-sm font-bold outline-none transition focus:border-court-500 focus:ring-2 focus:ring-court-500/15 dark:border-stone-700 dark:bg-stone-900"
       />
     </label>
 
     <div v-if="activeTab === 'payments'" class="overflow-hidden rounded-lg border border-stone-200 bg-white dark:border-stone-700 dark:bg-stone-900">
-      <p v-if="paymentLoading && !paymentEvents.length" class="p-5 text-center text-sm font-bold text-stone-500">กำลังโหลดประวัติการชำระเงิน...</p>
-      <p v-else-if="paymentError" class="p-5 text-center text-sm font-bold text-rose-700 dark:text-rose-300">{{ paymentError }}</p>
-      <p v-else-if="!filteredPaymentEvents.length" class="p-5 text-center text-sm font-bold text-stone-500">{{ paymentEvents.length ? 'ไม่พบชื่อที่ค้นหา' : 'ยังไม่มีประวัติการชำระเงิน' }}</p>
+      <p v-if="paymentLoading && !paymentEvents.length" class="p-5 text-center text-sm font-bold text-stone-500">{{ uiText('กำลังโหลดประวัติการชำระเงิน...') }}</p>
+      <p v-else-if="paymentError" class="p-5 text-center text-sm font-bold text-rose-700 dark:text-rose-300">{{ uiText(paymentError) }}</p>
+      <p v-else-if="!filteredPaymentEvents.length" class="p-5 text-center text-sm font-bold text-stone-500">{{ paymentEvents.length ? uiText('ไม่พบชื่อที่ค้นหา') : uiText('ยังไม่มีประวัติการชำระเงิน') }}</p>
       <div v-else class="divide-y divide-stone-100 dark:divide-stone-800">
 		<article v-for="event in filteredPaymentEvents" :key="event.id" data-testid="payment-history-item" class="grid cursor-pointer gap-2 p-4 hover:bg-paper-50 sm:grid-cols-[1fr_auto_auto] sm:items-center sm:gap-5 dark:hover:bg-stone-800/50" @click="openPaymentDetail(event)">
           <div class="min-w-0">
             <p class="truncate font-black">{{ event.playerName }}</p>
             <p class="mt-1 text-xs font-semibold text-stone-500 dark:text-stone-400">{{ event.createdAt }}</p>
-			<p class="mt-1 text-xs font-black text-stone-600 dark:text-stone-300">{{ event.paid ? (event.paymentMethod === 'promptpay' ? 'สแกน' : 'เงินสด') : '—' }} <span v-if="event.originSystem" class="ml-1 rounded px-1.5 py-0.5" :class="event.originSystem === 'pos' ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200' : 'bg-sky-100 text-sky-800 dark:bg-sky-950/40 dark:text-sky-200'">รับที่ {{ event.originSystem === 'pos' ? 'POS' : 'Match' }}</span></p>
+			<p class="mt-1 text-xs font-black text-stone-600 dark:text-stone-300">{{ event.paid ? (event.paymentMethod === 'promptpay' ? uiText('สแกน') : uiText('เงินสด')) : '—' }} <span v-if="event.originSystem" class="ml-1 rounded px-1.5 py-0.5" :class="event.originSystem === 'pos' ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200' : 'bg-sky-100 text-sky-800 dark:bg-sky-950/40 dark:text-sky-200'">{{ uiText('รับที่') }} {{ event.originSystem === 'pos' ? 'POS' : 'Match' }}</span></p>
           </div>
           <span class="w-fit rounded-md px-2 py-1 text-xs font-black" :class="event.paid ? 'bg-court-500/10 text-court-700 dark:text-court-300' : 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'">
-            {{ event.paid ? 'ชำระเงิน' : 'ยกเลิกการชำระเงิน' }}
+            {{ event.paid ? uiText('ชำระเงิน') : uiText('ยกเลิกการชำระเงิน') }}
           </span>
-		  <div class="text-right"><p class="font-black tabular-nums text-court-700 dark:text-court-300">฿{{ formatAmount(event.amount) }}</p><p v-if="event.matchTotalSatang !== undefined" class="mt-1 text-[10px] font-bold text-stone-400">Match ฿{{ formatAmount(Number(event.matchTotalSatang || 0) / 100) }} · POS ฿{{ formatAmount(Number(event.posTotalSatang || 0) / 100) }}</p></div>
+		  <div class="text-right"><p class="font-black tabular-nums text-court-700 dark:text-court-300">฿{{ formatAmount(event.amount) }}</p><p v-if="event.matchTotalSatang !== undefined" class="mt-1 text-[10px] font-bold text-stone-400">{{ uiText('Match ฿') }}{{ formatAmount(Number(event.matchTotalSatang || 0) / 100) }} {{ uiText('· POS ฿') }}{{ formatAmount(Number(event.posTotalSatang || 0) / 100) }}</p></div>
 		</article>
 	</div>
 
 	<div v-if="selectedPayment" class="match-dialog-backdrop fixed inset-0 z-[70] grid place-items-end bg-stone-950/50 p-3 sm:place-items-center" role="dialog" aria-modal="true" @click.self="selectedPayment = null">
 	  <div class="w-full max-w-lg overflow-hidden rounded-lg border border-stone-200 bg-white shadow-soft dark:border-stone-700 dark:bg-stone-900">
-		<div class="flex items-start justify-between border-b border-stone-100 p-4 dark:border-stone-800"><div><p class="text-xs font-black text-court-600">{{ selectedPayment.paymentId || selectedPayment.id }}</p><h2 class="mt-1 text-lg font-black">รายละเอียดการชำระเงิน · {{ selectedPayment.playerName }}</h2></div><button class="grid h-9 w-9 place-items-center rounded-md hover:bg-stone-100 dark:hover:bg-stone-800" @click="selectedPayment = null"><X class="h-4 w-4" /></button></div>
+		<div class="flex items-start justify-between border-b border-stone-100 p-4 dark:border-stone-800"><div><p class="text-xs font-black text-court-600">{{ selectedPayment.paymentId || selectedPayment.id }}</p><h2 class="mt-1 text-lg font-black">{{ uiText('รายละเอียดการชำระเงิน ·') }} {{ selectedPayment.playerName }}</h2></div><button class="grid h-9 w-9 place-items-center rounded-md hover:bg-stone-100 dark:hover:bg-stone-800" @click="selectedPayment = null"><X class="h-4 w-4" /></button></div>
 		<div class="max-h-[65vh] space-y-3 overflow-y-auto p-4">
-		  <p v-if="paymentDetailLoading" class="text-sm text-stone-500">กำลังโหลดรายละเอียด...</p>
-		  <p v-if="paymentDetailError" class="text-sm text-red-600">{{ paymentDetailError }}</p>
-		  <div class="grid grid-cols-3 gap-2 text-center text-sm"><div class="rounded-lg bg-paper-100 p-3 dark:bg-stone-800"><p class="text-xs font-bold text-stone-500">Match</p><b>฿{{ formatAmount(Number(selectedPayment.matchTotalSatang || 0) / 100) }}</b></div><div class="rounded-lg bg-paper-100 p-3 dark:bg-stone-800"><p class="text-xs font-bold text-stone-500">POS</p><b>฿{{ formatAmount(Number(selectedPayment.posTotalSatang || 0) / 100) }}</b></div><div class="rounded-lg bg-court-500/10 p-3"><p class="text-xs font-bold text-stone-500">รวม</p><b class="text-court-700">฿{{ formatAmount(selectedPayment.amount) }}</b></div></div>
-		  <section v-for="line in (selectedPayment.lines || [])" :key="`${line.sourceType}-${line.sourceId}`" class="rounded-lg border border-stone-200 p-3 dark:border-stone-700"><div class="flex items-center justify-between gap-3"><div><span class="rounded px-1.5 py-0.5 text-[10px] font-black" :class="line.sourceType === 'pos' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'">{{ line.sourceType.toUpperCase() }}</span><p class="mt-1 font-black">{{ line.label }}</p></div><b>฿{{ formatAmount(Number(line.amountSatang || 0) / 100) }}</b></div><div v-if="Array.isArray(line.snapshot?.items)" class="mt-2 grid gap-1 border-t border-stone-100 pt-2 text-xs dark:border-stone-800"><div v-for="(item, index) in line.snapshot.items" :key="index" class="flex justify-between gap-3"><span>{{ item.quantity || 1 }} × {{ item.name || item.productName || item.label || 'รายการ' }}</span><b>฿{{ formatAmount(Number(item.amountSatang ?? item.lineTotalSatang ?? 0) / 100) }}</b></div></div></section>
+		  <p v-if="paymentDetailLoading" class="text-sm text-stone-500">{{ uiText('กำลังโหลดรายละเอียด...') }}</p>
+		  <p v-if="paymentDetailError" class="text-sm text-red-600">{{ uiText(paymentDetailError) }}</p>
+		  <div class="grid grid-cols-3 gap-2 text-center text-sm"><div class="rounded-lg bg-paper-100 p-3 dark:bg-stone-800"><p class="text-xs font-bold text-stone-500">Match</p><b>฿{{ formatAmount(Number(selectedPayment.matchTotalSatang || 0) / 100) }}</b></div><div class="rounded-lg bg-paper-100 p-3 dark:bg-stone-800"><p class="text-xs font-bold text-stone-500">POS</p><b>฿{{ formatAmount(Number(selectedPayment.posTotalSatang || 0) / 100) }}</b></div><div class="rounded-lg bg-court-500/10 p-3"><p class="text-xs font-bold text-stone-500">{{ uiText('รวม') }}</p><b class="text-court-700">฿{{ formatAmount(selectedPayment.amount) }}</b></div></div>
+		  <section v-for="line in (selectedPayment.lines || [])" :key="`${line.sourceType}-${line.sourceId}`" class="rounded-lg border border-stone-200 p-3 dark:border-stone-700"><div class="flex items-center justify-between gap-3"><div><span class="rounded px-1.5 py-0.5 text-[10px] font-black" :class="line.sourceType === 'pos' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'">{{ line.sourceType.toUpperCase() }}</span><p class="mt-1 font-black">{{ line.label }}</p></div><b>฿{{ formatAmount(Number(line.amountSatang || 0) / 100) }}</b></div><div v-if="Array.isArray(line.snapshot?.items)" class="mt-2 grid gap-1 border-t border-stone-100 pt-2 text-xs dark:border-stone-800"><div v-for="(item, index) in line.snapshot.items" :key="index" class="flex justify-between gap-3"><span>{{ item.quantity || 1 }} × {{ item.name || item.productName || item.label || uiText('รายการ') }}</span><b>฿{{ formatAmount(Number(item.amountSatang ?? item.lineTotalSatang ?? 0) / 100) }}</b></div></div></section>
 		</div>
 	  </div>
 	</div>
     </div>
-    <nav v-if="activeTab === 'payments' && compactMatch && paymentPagination.totalPages > 1" class="flex items-center justify-between gap-3 rounded-lg border border-stone-200 bg-white p-3 dark:border-stone-700 dark:bg-stone-900" aria-label="เปลี่ยนหน้าประวัติการชำระเงิน">
-      <button class="rounded-md border px-4 py-2 font-bold disabled:opacity-40" :disabled="paymentLoading || paymentPagination.page <= 1" @click="loadPaymentEvents(true, paymentPagination.page - 1)">ก่อนหน้า</button>
-      <span class="text-sm font-black">หน้า {{ paymentPagination.page }} / {{ paymentPagination.totalPages }}</span>
-      <button class="rounded-md border px-4 py-2 font-bold disabled:opacity-40" :disabled="paymentLoading || paymentPagination.page >= paymentPagination.totalPages" @click="loadPaymentEvents(true, paymentPagination.page + 1)">ถัดไป</button>
+    <nav v-if="activeTab === 'payments' && compactMatch && paymentPagination.totalPages > 1" class="flex items-center justify-between gap-3 rounded-lg border border-stone-200 bg-white p-3 dark:border-stone-700 dark:bg-stone-900" :aria-label="uiText('เปลี่ยนหน้าประวัติการชำระเงิน')">
+      <button class="rounded-md border px-4 py-2 font-bold disabled:opacity-40" :disabled="paymentLoading || paymentPagination.page <= 1" @click="loadPaymentEvents(true, paymentPagination.page - 1)">{{ uiText('ก่อนหน้า') }}</button>
+      <span class="text-sm font-black">{{ uiText('หน้า') }} {{ paymentPagination.page }} / {{ paymentPagination.totalPages }}</span>
+      <button class="rounded-md border px-4 py-2 font-bold disabled:opacity-40" :disabled="paymentLoading || paymentPagination.page >= paymentPagination.totalPages" @click="loadPaymentEvents(true, paymentPagination.page + 1)">{{ uiText('ถัดไป') }}</button>
     </nav>
-    <p v-if="activeTab === 'matches' && !filteredHistory.length" class="rounded-lg border border-stone-200 bg-white p-5 text-center text-sm font-bold text-stone-500 dark:border-stone-700 dark:bg-stone-900">{{ sortedHistory.length ? 'ไม่พบชื่อที่ค้นหา' : 'ยังไม่มีประวัติการแข่งขัน' }}</p>
+    <p v-if="activeTab === 'matches' && !filteredHistory.length" class="rounded-lg border border-stone-200 bg-white p-5 text-center text-sm font-bold text-stone-500 dark:border-stone-700 dark:bg-stone-900">{{ sortedHistory.length ? uiText('ไม่พบชื่อที่ค้นหา') : uiText('ยังไม่มีประวัติการแข่งขัน') }}</p>
     <article
       v-for="match in filteredHistory"
       v-show="activeTab === 'matches'"
@@ -344,55 +345,55 @@ async function exportExcel() {
     >
       <div class="flex items-start justify-between gap-3 border-b border-stone-100 bg-paper-100 p-3 dark:border-stone-800 dark:bg-stone-800">
         <div>
-          <p class="text-xs font-bold text-stone-500 dark:text-stone-400">เกมที่</p>
+          <p class="text-xs font-bold text-stone-500 dark:text-stone-400">{{ uiText('เกมที่') }}</p>
           <h2 class="text-2xl font-black">{{ match.id }}</h2>
           <span
             class="mt-2 inline-flex rounded-md px-2 py-1 text-xs font-black"
             :class="isCancelled(match) ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' : 'bg-court-500/10 text-court-700 dark:text-court-300'"
           >
-            {{ isCancelled(match) ? 'สถานะ ยกเลิก' : 'สถานะ บันทึกผล' }}
+            {{ isCancelled(match) ? uiText('สถานะ ยกเลิก') : uiText('สถานะ บันทึกผล') }}
           </span>
           <span
             v-if="isCancelled(match) && match.shuttleReturned"
             class="ml-2 mt-2 inline-flex rounded-md bg-shuttle-400/20 px-2 py-1 text-xs font-black text-amber-800 dark:text-shuttle-400"
           >
-            คืนลูกแล้ว
+            {{ uiText('คืนลูกแล้ว') }}
             <span v-if="match.returnedShuttleNumber"> · {{ brandName(match.returnedShuttleBrandId) }} #{{ match.returnedShuttleNumber }}</span>
           </span>
         </div>
         <div class="text-right">
-          <p class="text-xs font-bold text-stone-500 dark:text-stone-400">สนาม</p>
-          <p class="font-black">{{ match.court }}</p>
+          <p class="text-xs font-bold text-stone-500 dark:text-stone-400">{{ uiText('สนาม') }}</p>
+          <p class="font-black">{{ courtText(match.court) }}</p>
         </div>
       </div>
 
       <div class="grid gap-3 p-3">
         <div class="grid gap-2 rounded-md border border-stone-100 p-3 dark:border-stone-800">
           <div class="flex items-center justify-between gap-3">
-            <span class="text-sm font-bold text-stone-500">ทีม A</span>
-            <span v-if="match.winner === 'A'" class="rounded-md bg-court-500/10 px-2 py-1 text-xs font-black text-court-700 dark:text-court-300">ชนะ</span>
-            <span v-else-if="match.winner === 'draw'" class="rounded-md bg-shuttle-400/20 px-2 py-1 text-xs font-black text-amber-800 dark:text-shuttle-400">เสมอ</span>
+            <span class="text-sm font-bold text-stone-500">{{ uiText('ทีม A') }}</span>
+            <span v-if="match.winner === 'A'" class="rounded-md bg-court-500/10 px-2 py-1 text-xs font-black text-court-700 dark:text-court-300">{{ uiText('ชนะ') }}</span>
+            <span v-else-if="match.winner === 'draw'" class="rounded-md bg-shuttle-400/20 px-2 py-1 text-xs font-black text-amber-800 dark:text-shuttle-400">{{ uiText('เสมอ') }}</span>
           </div>
           <p class="text-lg font-black">{{ teamText(match, 'A') }}</p>
         </div>
 
         <div class="grid gap-2 rounded-md border border-stone-100 p-3 dark:border-stone-800">
           <div class="flex items-center justify-between gap-3">
-            <span class="text-sm font-bold text-stone-500">ทีม B</span>
-            <span v-if="match.winner === 'B'" class="rounded-md bg-court-500/10 px-2 py-1 text-xs font-black text-court-700 dark:text-court-300">ชนะ</span>
-            <span v-else-if="match.winner === 'draw'" class="rounded-md bg-shuttle-400/20 px-2 py-1 text-xs font-black text-amber-800 dark:text-shuttle-400">เสมอ</span>
+            <span class="text-sm font-bold text-stone-500">{{ uiText('ทีม B') }}</span>
+            <span v-if="match.winner === 'B'" class="rounded-md bg-court-500/10 px-2 py-1 text-xs font-black text-court-700 dark:text-court-300">{{ uiText('ชนะ') }}</span>
+            <span v-else-if="match.winner === 'draw'" class="rounded-md bg-shuttle-400/20 px-2 py-1 text-xs font-black text-amber-800 dark:text-shuttle-400">{{ uiText('เสมอ') }}</span>
           </div>
           <p class="text-lg font-black">{{ teamText(match, 'B') }}</p>
         </div>
 
         <div v-if="match.scores?.length" class="rounded-md border border-court-200 bg-court-500/5 p-3 dark:border-court-900/60">
           <div class="flex items-center justify-between gap-3">
-            <p class="text-sm font-black">คะแนนรายเซต</p>
-            <span class="rounded-md bg-white px-2.5 py-1 text-xs font-black text-court-700 dark:bg-stone-900 dark:text-court-300">{{ matchScoreSummary(match.scores) }}</span>
+            <p class="text-sm font-black">{{ uiText('คะแนนรายเซต') }}</p>
+            <span class="rounded-md bg-white px-2.5 py-1 text-xs font-black text-court-700 dark:bg-stone-900 dark:text-court-300">{{ uiText(matchScoreSummary(match.scores)) }}</span>
           </div>
           <div class="mt-3 grid gap-2" :class="match.scores.length === 3 ? 'grid-cols-3' : 'grid-cols-2'">
             <div v-for="(score, index) in match.scores" :key="index" class="rounded-md bg-white p-2 text-center dark:bg-stone-900">
-              <p class="text-[11px] font-bold text-stone-500">เซต {{ index + 1 }}</p>
+              <p class="text-[11px] font-bold text-stone-500">{{ uiText('เซต') }} {{ index + 1 }}</p>
               <p class="mt-1 text-xl font-black tabular-nums">{{ score.a }}–{{ score.b }}</p>
             </div>
           </div>
@@ -400,20 +401,20 @@ async function exportExcel() {
 
         <div class="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
           <div class="rounded-md bg-paper-100 p-3 dark:bg-stone-800">
-            <p class="text-xs text-stone-500 dark:text-stone-400">เริ่ม</p>
+            <p class="text-xs text-stone-500 dark:text-stone-400">{{ uiText('เริ่ม') }}</p>
             <p class="font-black">{{ match.startedAt || '-' }}</p>
           </div>
           <div class="rounded-md bg-paper-100 p-3 dark:bg-stone-800">
-            <p class="text-xs text-stone-500 dark:text-stone-400">จบ</p>
+            <p class="text-xs text-stone-500 dark:text-stone-400">{{ uiText('จบ') }}</p>
             <p class="font-black">{{ match.endedAt || '-' }}</p>
           </div>
           <div class="rounded-md bg-paper-100 p-3 dark:bg-stone-800">
-            <p class="text-xs text-stone-500 dark:text-stone-400">ลูกแบด</p>
+            <p class="text-xs text-stone-500 dark:text-stone-400">{{ uiText('ลูกแบด') }}</p>
             <p class="font-black">{{ match.shuttles }}</p>
             <p v-if="shuttleSummary(match)" class="text-[11px] font-bold text-stone-500 dark:text-stone-400">{{ shuttleSummary(match) }}</p>
           </div>
           <div class="rounded-md bg-paper-100 p-3 dark:bg-stone-800">
-            <p class="text-xs text-stone-500 dark:text-stone-400">Sequence</p>
+            <p class="text-xs text-stone-500 dark:text-stone-400">{{ t('ลำดับ', 'Sequence') }}</p>
             <p class="font-black">{{ shuttleSequenceText(match) }}</p>
           </div>
         </div>
@@ -421,20 +422,20 @@ async function exportExcel() {
         <div class="rounded-md bg-paper-100 p-3 text-sm dark:bg-stone-800">
           <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <p class="text-xs text-stone-500 dark:text-stone-400">ผลการแข่งขัน / แก้ย้อนหลัง</p>
-              <p class="mt-1 font-bold">{{ isCancelled(match) ? 'ยกเลิกคิว' : winnerText(match) }}</p>
+              <p class="text-xs text-stone-500 dark:text-stone-400">{{ uiText('ผลการแข่งขัน / แก้ย้อนหลัง') }}</p>
+              <p class="mt-1 font-bold">{{ isCancelled(match) ? uiText('ยกเลิกคิว') : winnerText(match) }}</p>
             </div>
             <select
               :value="match.winner || ''"
               class="h-10 rounded-md border border-stone-200 bg-white px-3 text-sm font-bold disabled:opacity-60 dark:border-stone-700 dark:bg-stone-900"
               :disabled="isSessionReadOnly || isCancelled(match) || match.scores?.length"
-              aria-label="เปลี่ยนผลการแข่งขัน"
+              :aria-label="uiText('เปลี่ยนผลการแข่งขัน')"
               @change="updateHistoryWinner(match, $event.target.value)"
             >
-              <option value="">ไม่ระบุผล</option>
-              <option value="A">ทีม A ชนะ</option>
-              <option value="B">ทีม B ชนะ</option>
-              <option value="draw">เสมอ</option>
+              <option value="">{{ uiText('ไม่ระบุผล') }}</option>
+              <option value="A">{{ uiText('ทีม A ชนะ') }}</option>
+              <option value="B">{{ uiText('ทีม B ชนะ') }}</option>
+              <option value="draw">{{ uiText('เสมอ') }}</option>
             </select>
             <button
               type="button"
@@ -442,10 +443,10 @@ async function exportExcel() {
               :disabled="isSessionReadOnly || isCancelled(match)"
               @click="openResultEditor(match)"
             >
-              {{ match.scores?.length ? 'แก้คะแนน' : 'เพิ่มคะแนน' }}
+              {{ match.scores?.length ? uiText('แก้คะแนน') : uiText('เพิ่มคะแนน') }}
             </button>
           </div>
-          <p class="mt-1 text-xs font-black text-court-700 dark:text-court-300">สกอร์ {{ resultScoreText(match) }}</p>
+          <p class="mt-1 text-xs font-black text-court-700 dark:text-court-300">{{ uiText('สกอร์') }} {{ uiText(resultScoreText(match)) }}</p>
           <p v-if="match.note" class="mt-2 text-stone-600 dark:text-stone-300">{{ match.note }}</p>
         </div>
       </div>
@@ -454,46 +455,46 @@ async function exportExcel() {
     <nav
       v-if="activeTab === 'matches' && historyView.totalPages > 1"
       class="flex items-center justify-between gap-3 rounded-lg border border-stone-200 bg-white p-3 dark:border-stone-700 dark:bg-stone-900"
-      aria-label="เปลี่ยนหน้าประวัติการแข่งขัน"
+      :aria-label="uiText('เปลี่ยนหน้าประวัติการแข่งขัน')"
       data-testid="match-history-pagination"
     >
-      <button type="button" class="h-10 rounded-md border border-stone-200 px-4 text-sm font-black disabled:opacity-40 dark:border-stone-700" :disabled="historyView.page <= 1" @click="loadMatchHistory(historyView.page - 1, historyNameFilter)">ก่อนหน้า</button>
-      <span class="text-sm font-black">หน้า {{ historyView.page }} / {{ historyView.totalPages }}</span>
-      <button type="button" class="h-10 rounded-md border border-stone-200 px-4 text-sm font-black disabled:opacity-40 dark:border-stone-700" :disabled="historyView.page >= historyView.totalPages" @click="loadMatchHistory(historyView.page + 1, historyNameFilter)">ถัดไป</button>
+      <button type="button" class="h-10 rounded-md border border-stone-200 px-4 text-sm font-black disabled:opacity-40 dark:border-stone-700" :disabled="historyView.page <= 1" @click="loadMatchHistory(historyView.page - 1, historyNameFilter)">{{ uiText('ก่อนหน้า') }}</button>
+      <span class="text-sm font-black">{{ uiText('หน้า') }} {{ historyView.page }} / {{ historyView.totalPages }}</span>
+      <button type="button" class="h-10 rounded-md border border-stone-200 px-4 text-sm font-black disabled:opacity-40 dark:border-stone-700" :disabled="historyView.page >= historyView.totalPages" @click="loadMatchHistory(historyView.page + 1, historyNameFilter)">{{ uiText('ถัดไป') }}</button>
     </nav>
 
     <div v-if="editingMatch" class="match-dialog-backdrop fixed inset-0 z-50 grid place-items-end bg-black/50 p-3 sm:place-items-center" role="dialog" aria-modal="true" aria-labelledby="edit-match-score-title">
       <section class="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-lg bg-white p-4 shadow-2xl dark:bg-stone-900">
         <div class="flex items-start justify-between gap-3">
-          <div><p class="text-xs font-bold text-court-600">เกมที่ {{ editingMatch.id }}</p><h2 id="edit-match-score-title" class="mt-1 text-xl font-black">แก้คะแนนการแข่งขัน</h2></div>
-          <button class="grid h-10 w-10 place-items-center rounded-md border border-stone-200 dark:border-stone-700" aria-label="ปิดแก้คะแนน" @click="closeResultEditor"><X class="h-4 w-4" /></button>
+          <div><p class="text-xs font-bold text-court-600">{{ uiText('เกมที่') }} {{ editingMatch.id }}</p><h2 id="edit-match-score-title" class="mt-1 text-xl font-black">{{ uiText('แก้คะแนนการแข่งขัน') }}</h2></div>
+          <button class="grid h-10 w-10 place-items-center rounded-md border border-stone-200 dark:border-stone-700" :aria-label="uiText('ปิดแก้คะแนน')" @click="closeResultEditor"><X class="h-4 w-4" /></button>
         </div>
 
         <div class="mt-4 grid grid-cols-[3rem_1fr_1fr] items-start gap-2 text-center text-xs font-black text-stone-500">
-          <span class="pt-1">เซต</span>
-          <div class="min-w-0"><span>ทีม A</span><small class="mt-0.5 block break-words text-[10px] font-semibold leading-tight text-stone-400">{{ teamText(editingMatch, 'A') }}</small></div>
-          <div class="min-w-0"><span>ทีม B</span><small class="mt-0.5 block break-words text-[10px] font-semibold leading-tight text-stone-400">{{ teamText(editingMatch, 'B') }}</small></div>
+          <span class="pt-1">{{ uiText('เซต') }}</span>
+          <div class="min-w-0"><span>{{ uiText('ทีม A') }}</span><small class="mt-0.5 block break-words text-[10px] font-semibold leading-tight text-stone-400">{{ teamText(editingMatch, 'A') }}</small></div>
+          <div class="min-w-0"><span>{{ uiText('ทีม B') }}</span><small class="mt-0.5 block break-words text-[10px] font-semibold leading-tight text-stone-400">{{ teamText(editingMatch, 'B') }}</small></div>
         </div>
         <div v-for="(score, index) in editScores" :key="index" class="mt-2 grid grid-cols-[3rem_1fr_1fr] items-center gap-2">
           <span class="text-center font-black">{{ index + 1 }}</span>
-          <input v-model="score.a" type="number" min="0" max="99" step="1" inputmode="numeric" :aria-label="`แก้คะแนนทีม A เซต ${index + 1}`" class="h-12 min-w-0 rounded-md border border-stone-200 bg-paper-50 text-center text-xl font-black dark:border-stone-700 dark:bg-stone-800" @input="editError = ''" />
-          <input v-model="score.b" type="number" min="0" max="99" step="1" inputmode="numeric" :aria-label="`แก้คะแนนทีม B เซต ${index + 1}`" class="h-12 min-w-0 rounded-md border border-stone-200 bg-paper-50 text-center text-xl font-black dark:border-stone-700 dark:bg-stone-800" @input="editError = ''" />
+          <input v-model="score.a" type="number" min="0" max="99" step="1" inputmode="numeric" :aria-label="`${t('แก้คะแนนทีม A เซต ', 'Edit team A score, set ')}${index + 1}`" class="h-12 min-w-0 rounded-md border border-stone-200 bg-paper-50 text-center text-xl font-black dark:border-stone-700 dark:bg-stone-800" @input="editError = ''" />
+          <input v-model="score.b" type="number" min="0" max="99" step="1" inputmode="numeric" :aria-label="`${t('แก้คะแนนทีม B เซต ', 'Edit team B score, set ')}${index + 1}`" class="h-12 min-w-0 rounded-md border border-stone-200 bg-paper-50 text-center text-xl font-black dark:border-stone-700 dark:bg-stone-800" @input="editError = ''" />
         </div>
         <div class="mt-3 flex justify-end">
-          <button v-if="editScores.length < 3" class="inline-flex h-9 items-center gap-1 rounded-md border border-court-200 px-3 text-xs font-black text-court-700" @click="addEditSet"><Plus class="h-3.5 w-3.5" />เพิ่มเซตที่ 3</button>
-          <button v-else class="h-9 rounded-md border border-rose-200 px-3 text-xs font-black text-rose-700" @click="removeEditSet">ลบเซตที่ 3</button>
+          <button v-if="editScores.length < 3" class="inline-flex h-9 items-center gap-1 rounded-md border border-court-200 px-3 text-xs font-black text-court-700" @click="addEditSet"><Plus class="h-3.5 w-3.5" />{{ uiText('เพิ่มเซตที่ 3') }}</button>
+          <button v-else class="h-9 rounded-md border border-rose-200 px-3 text-xs font-black text-rose-700" @click="removeEditSet">{{ uiText('ลบเซตที่ 3') }}</button>
         </div>
 
         <div v-if="!editScores.some((score) => score.a !== '' || score.b !== '')" class="mt-4 grid gap-2">
-          <p class="text-xs font-bold text-stone-500">ไม่กรอกคะแนน — เลือกผลเอง</p>
+          <p class="text-xs font-bold text-stone-500">{{ uiText('ไม่กรอกคะแนน — เลือกผลเอง') }}</p>
           <select v-model="editWinner" class="h-11 rounded-md border border-stone-200 bg-paper-50 px-3 font-bold dark:border-stone-700 dark:bg-stone-800">
-            <option value="">ไม่ระบุผล</option><option value="A">ทีม A ชนะ</option><option value="B">ทีม B ชนะ</option><option value="draw">เสมอ</option>
+            <option value="">{{ uiText('ไม่ระบุผล') }}</option><option value="A">{{ uiText('ทีม A ชนะ') }}</option><option value="B">{{ uiText('ทีม B ชนะ') }}</option><option value="draw">{{ uiText('เสมอ') }}</option>
           </select>
         </div>
-        <p v-if="editError" class="mt-3 rounded-md bg-rose-50 px-3 py-2 text-sm font-bold text-rose-700 dark:bg-rose-950/30 dark:text-rose-300">{{ editError }}</p>
+        <p v-if="editError" class="mt-3 rounded-md bg-rose-50 px-3 py-2 text-sm font-bold text-rose-700 dark:bg-rose-950/30 dark:text-rose-300">{{ uiText(editError) }}</p>
         <div class="mt-5 grid grid-cols-2 gap-2">
-          <button class="h-11 rounded-md border border-stone-200 font-black dark:border-stone-700" @click="closeResultEditor">ยกเลิก</button>
-          <button class="h-11 rounded-md bg-court-500 font-black text-white disabled:opacity-50" :disabled="editSaving" @click="saveEditedResult">{{ editSaving ? 'กำลังบันทึก...' : 'บันทึกคะแนน' }}</button>
+          <button class="h-11 rounded-md border border-stone-200 font-black dark:border-stone-700" @click="closeResultEditor">{{ uiText('ยกเลิก') }}</button>
+          <button class="h-11 rounded-md bg-court-500 font-black text-white disabled:opacity-50" :disabled="editSaving" @click="saveEditedResult">{{ editSaving ? uiText('กำลังบันทึก...') : uiText('บันทึกคะแนน') }}</button>
         </div>
       </section>
     </div>

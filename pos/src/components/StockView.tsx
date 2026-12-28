@@ -1,3 +1,4 @@
+import { ListImage } from '../ListImage';
 import React, { useEffect, useState, useMemo } from 'react';
 import { usePos } from '../context/PosContext';
 import { Product, StockMovement, Supplier, StockBatchSummary } from '../types';
@@ -889,7 +890,7 @@ export const StockView: React.FC<{ permissions: POSPermissions }> = ({ permissio
                         <tr key={p.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                           <td className="p-3.5">
                             <div className="flex items-center gap-3">
-                              <img
+                              <ListImage
                                 src={p.image}
                                 alt={p.name}
                                 referrerPolicy="no-referrer"
@@ -1599,7 +1600,7 @@ export const StockView: React.FC<{ permissions: POSPermissions }> = ({ permissio
                                 : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600'
                             }`}
                           >
-                            <img
+                            <ListImage
                               src={prod.image}
                               alt={prod.name}
                               referrerPolicy="no-referrer"
@@ -1673,7 +1674,7 @@ export const StockView: React.FC<{ permissions: POSPermissions }> = ({ permissio
                             <span className="text-xs font-mono text-slate-400 dark:text-slate-500 w-5">
                               #{index + 1}
                             </span>
-                            <img
+                            <ListImage
                               src={item.product.image}
                               alt={item.product.name}
                               referrerPolicy="no-referrer"
@@ -2147,7 +2148,7 @@ export const StockView: React.FC<{ permissions: POSPermissions }> = ({ permissio
                   <div key={item.id} className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                     <div className="flex items-center gap-3 flex-1 min-w-0">
                       <span className="text-xs font-mono text-slate-400 dark:text-slate-500 w-5">#{index + 1}</span>
-                      <img src={productImage} alt={item.productName} className="w-11 h-11 rounded-xl object-cover bg-slate-100 dark:bg-slate-900 shrink-0 border border-slate-200 dark:border-slate-800" />
+                      <ListImage src={productImage} alt={item.productName} className="w-11 h-11 rounded-xl object-cover bg-slate-100 dark:bg-slate-900 shrink-0 border border-slate-200 dark:border-slate-800" />
                       <div className="min-w-0">
                         <h4 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">{item.productName}</h4>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">SKU: {item.productSku || '-'}</div>

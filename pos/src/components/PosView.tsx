@@ -1,3 +1,4 @@
+import { ListImage } from '../ListImage';
 import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { usePos } from "../context/PosContext";
 import { Product } from "../types";
@@ -689,7 +690,7 @@ export const PosView: React.FC = () => {
                     >
                       {/* Top Image & Badges */}
                       <div className="relative aspect-4/3 w-full rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-950 mb-2">
-                        <img
+                        <ListImage
                           src={product.image}
                           alt={product.name}
                           referrerPolicy="no-referrer"
@@ -889,7 +890,7 @@ export const PosView: React.FC = () => {
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2.5 flex-1 min-w-0">
-                        <img
+                        <ListImage
                           src={item.product.image}
                           alt={item.product.name}
                           referrerPolicy="no-referrer"

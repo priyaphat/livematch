@@ -21,12 +21,14 @@ import SettingsPage from './pages/SettingsPage.vue'
 import SharedPlayersPage from './pages/SharedPlayersPage.vue'
 import SharedQueuePage from './pages/SharedQueuePage.vue'
 import { applyStoredTheme } from './theme'
+import { setLanguage } from './i18n'
 
 vi.mock('qrcode', () => ({
   default: { toDataURL: vi.fn((value) => Promise.resolve(`data:image/png;base64,${btoa(value)}`)) }
 }))
 
 beforeEach(() => {
+  setLanguage('th')
   sessionStorage.removeItem('livematch_admin_navigation')
   window.history.replaceState({}, '', '/')
 })
@@ -210,6 +212,10 @@ describe('LiveMatch app', () => {
     expect(languageButton.exists()).toBe(true)
     await languageButton.trigger('click')
     expect(wrapper.text()).toContain('TH')
+    expect(wrapper.text()).toContain('Sign in')
+    await languageButton.trigger('click')
+    expect(wrapper.text()).toContain('เข้าสู่ระบบ')
+    wrapper.unmount()
   })
 
   it('restores and persists dark mode preference', async () => {
@@ -1525,7 +1531,7 @@ describe('LiveMatch app', () => {
     expect(forms.coupleAId).toBe(1)
   })
 
-  it('does not show a stale coupon level in the manual team modal', () => {
+  it('does not show a stale coupon level in the manual team modal', async () => {
     const wrapper = mount(ManualTeamModal, {
       props: {
         state: { settings: { levels: ['light', 'heavy'] } },
@@ -1539,11 +1545,19 @@ describe('LiveMatch app', () => {
 
     const optionText = wrapper.findAll('option').map((option) => option.text())
     expect(optionText).toContain('#1 Old coupon · 2 เกม')
-    expect(optionText).toContain('#2 Current coupon · light · 1 เกม')
+    expect(optionText).toContain('#2 Current coupon · เบา · 1 เกม')
     expect(wrapper.find('select').findAll('option').slice(1).map((option) => option.text())).toEqual([
       '#1 Old coupon · 2 เกม',
-      '#2 Current coupon · light · 1 เกม'
+      '#2 Current coupon · เบา · 1 เกม'
     ])
+    setLanguage('en')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('select').findAll('option').slice(1).map(option => option.text())).toEqual([
+      '#1 Old coupon · 2 games',
+      '#2 Current coupon · Light · 1 game'
+    ])
+    expect(wrapper.get('option[value="light"]').text()).toBe('Light')
+    wrapper.unmount()
   })
 
   it('shows a queued libero in manual team options with every current status', () => {
@@ -1869,7 +1883,7 @@ describe('LiveMatch app', () => {
     expect(wrapper.text()).toContain('แต้ม')
     expect(wrapper.text()).toContain('1.5')
     expect(wrapper.text()).toContain('เสมอ 1')
-    expect(wrapper.get('img[alt="รูป p1"]').attributes('src')).toBe('/api/member-avatar/m1?v=2')
+    expect(wrapper.get('img[alt="รูป p1"]').attributes('src')).toBe('/api/member-avatar/m1?v=2&thumb=1')
   })
 
   it('hides the shared players total when disabled', () => {
@@ -2381,6 +2395,13 @@ describe('LiveMatch app', () => {
     const button = wrapper.findAll('button').find((item) => item.text().includes('ประกาศชื่อ'))
     await button.trigger('click')
     expect(announce).toHaveBeenCalledWith(expect.objectContaining({ id: 9 }), 'สนาม 1')
+    setLanguage('en')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('select').text()).toContain('Court 1')
+    expect(announce).toHaveBeenCalledTimes(1)
+    await wrapper.findAll('button').find(item => item.text() === 'Call players').trigger('click')
+    expect(announce).toHaveBeenLastCalledWith(expect.objectContaining({ id: 9 }), 'สนาม 1')
+    wrapper.unmount()
   })
 
   it('shows dashboard game total after cancelled games are excluded', () => {
@@ -2684,15 +2705,15 @@ describe('LiveMatch app', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
 
     const stateRequestCount = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/sessions/test-session/state?view=queue')).length
-    const announcementRequestCount = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/sessions/test-session/queue-announcement')).length
+    const announcementRequestCount = () => fetchMock.mock.calls.filter(([url]) => String(url).includes('/api/sessions/test-session/queue-announcement?watch=')).length
 
     await vi.advanceTimersByTimeAsync(8999)
     expect(stateRequestCount()).toBe(1)
-    expect(announcementRequestCount()).toBe(8)
+    expect(announcementRequestCount()).toBe(9)
     await vi.advanceTimersByTimeAsync(1)
     await Promise.resolve()
     expect(stateRequestCount()).toBe(2)
-    expect(announcementRequestCount()).toBe(9)
+    expect(announcementRequestCount()).toBe(10)
 
     wrapper.unmount()
     const requestsBeforeUnmountWait = fetchMock.mock.calls.length
@@ -2734,6 +2755,10 @@ describe('LiveMatch app', () => {
 
   it('plays a five-second desktop player showcase when a queued match is announced', async () => {
     vi.useFakeTimers()
+    vi.stubGlobal('Image', class {
+      set src(url) { Promise.resolve().then(() => this.onload?.()) }
+      async decode() {}
+    })
     const queuedMatch = {
       id: 21,
       court: '-',
@@ -2776,9 +2801,9 @@ describe('LiveMatch app', () => {
     await flushPromises()
 
     const showcase = wrapper.get('[data-testid="match-start-showcase"]')
-    expect(showcase.text()).toContain('MATCH 21')
-    expect(showcase.text()).toContain('COURT 1')
-    expect(showcase.text()).toContain('PLEASE REPORT TO COURT')
+    expect(showcase.text()).toContain('เกมที่ 21')
+    expect(showcase.text()).toContain('สนาม 1')
+    expect(showcase.text()).toContain('กรุณาไปที่สนาม')
     expect(showcase.text()).toContain('Player 1')
     expect(showcase.text()).toContain('Player 4')
     expect(showcase.findAll('.match-showcase-player')).toHaveLength(4)
@@ -2793,7 +2818,96 @@ describe('LiveMatch app', () => {
     expect(wrapper.get('.shared-next-fight-row').text()).toContain('Player 1')
 
     wrapper.unmount()
+    vi.unstubAllGlobals()
     vi.useRealTimers()
+  })
+
+  it('waits for missing queue data, preserves names and orders consecutive announcements across language changes', async () => {
+    vi.useFakeTimers()
+    const state = reactive(sessionStatePayload('liveMatch'))
+    state.players = ['ประวัติ', 'Save', 'สมาชิก', 'Home'].map((name, i) => ({ id: i + 1, name }))
+    state.players[0].avatarUrl = '/unavailable.jpg'
+    const wrapper = mount(SharedQueuePage, {
+      props: { state, share: { loading: false }, playerName: id => state.players[id - 1].name, matchLevelLabel: () => 'A' }
+    })
+    const intro = () => wrapper.find('[data-testid="match-start-showcase"]')
+    try {
+      state.queueAnnouncement = { sequence: 1, matchId: 1, court: 'สนาม 2' }
+      await flushPromises()
+      expect(intro().exists()).toBe(false)
+      state.queue = [1, 2].map(id => ({ id, a1: 1, a2: 2, b1: 3, b2: 4 }))
+      await flushPromises()
+      expect(intro().exists()).toBe(false)
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(intro().text()).toContain('เกมที่ 1')
+      expect(intro().find('img').exists()).toBe(false)
+      expect(intro().findAll('.avatar').map(el => el.classes()[1])).toEqual(['A1', 'A2', 'B1', 'B2'])
+      await vi.advanceTimersByTimeAsync(2000)
+      setLanguage('en')
+      state.queueAnnouncement = { sequence: 2, matchId: 2, court: 'สนาม 3' }
+      await flushPromises()
+      expect(intro().text()).toContain('COURT 2')
+      expect(intro().findAll('.match-showcase-nameplate strong').map(el => el.text())).toEqual(state.players.map(p => p.name))
+      await vi.advanceTimersByTimeAsync(3899)
+      expect(intro().exists()).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(intro().text()).toContain('MATCH 2')
+      state.queue = [...state.queue]
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(intro().exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+      setLanguage('th')
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the same VS portraits until speech ends and ignores repeated playback snapshots', async () => {
+    vi.useFakeTimers()
+    const images = new Map()
+    vi.stubGlobal('Image', class {
+      set src(url) { images.set(url, this) }
+      async decode() {}
+    })
+    const state = reactive(sessionStatePayload('liveMatch'))
+    state.players = [{ id: 1, name: 'Ann', avatarUrl: '/photo.jpg' }, { id: 2, name: 'Bob' }]
+    const wrapper = mount(SharedQueuePage, {
+      props: { state, share: { loading: false }, playerName: id => state.players[id - 1].name, matchLevelLabel: () => 'A' }
+    })
+    const call = { sequence: 4, matchId: 3, slots: [1, 0, 2, 0], court: 'สนาม 3' }
+    const phase = async value => {
+      state.queuePlayback = { ...call, phase: value }
+      await flushPromises()
+    }
+    try {
+      await phase('preparing')
+      expect(wrapper.emitted('photos-ready')).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(2000)
+      await phase('playing')
+      expect(wrapper.findAll('.avatar')).toHaveLength(2)
+      for (const image of images.values()) await image.onload()
+      await vi.advanceTimersByTimeAsync(8000)
+      expect(wrapper.findAll('.avatar')).toHaveLength(2)
+      expect(wrapper.emitted('photos-ready')).toBeUndefined()
+      await phase('done')
+      await vi.advanceTimersByTimeAsync(400)
+      await phase('playing')
+      expect(wrapper.find('.match-start-showcase').exists()).toBe(false)
+      call.sequence++
+      await phase('preparing')
+      expect(wrapper.emitted('photos-ready')).toEqual([[5]])
+      await phase('playing')
+      expect(wrapper.findAll('.avatar')).toHaveLength(1)
+      await phase('done')
+      await vi.advanceTimersByTimeAsync(4999)
+      expect(wrapper.find('.match-start-showcase').exists()).toBe(true)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(wrapper.find('.match-start-showcase').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
   })
 
   it('centers the two player cards for a singles match showcase', async () => {

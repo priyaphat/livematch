@@ -69,7 +69,7 @@ async function getProfile() {
   return r.json();
 }
 async function openProfile() {
-  await page.getByRole('button', { name: 'Profile', exact: true }).click();
+  await page.getByRole('button', { name: 'โปรไฟล์', exact: true }).click();
   const d = page.getByRole('dialog', { name: 'โปรไฟล์แอดมิน' });
   await d.locator('fieldset:not([disabled])').waitFor();
   return d;
@@ -395,7 +395,7 @@ try {
     expected,
   );
   saved = saveResponse('/live-share-hours');
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'บันทึก', exact: true }).click();
   await ok(await saved);
   await page.reload();
   await page.locator('.match-page-live-share-hours').waitFor();

@@ -42,9 +42,9 @@ describe('AdminSupervisorPage feature cards', () => {
 
 	  await vi.waitFor(() => expect(refresh).toHaveBeenCalledWith(expect.objectContaining({ period: 'week' })))
 	  expect(filter.text()).not.toContain('ทั้งหมด')
-	  expect(filter.findAll('button').find((button) => button.text() === 'Week').classes()).toContain('bg-court-600')
+	  expect(filter.findAll('button').find((button) => button.text() === 'สัปดาห์').classes()).toContain('bg-court-600')
 
-	  const monthButton = filter.findAll('button').find((button) => button.text() === 'Month')
+	  const monthButton = filter.findAll('button').find((button) => button.text() === 'เดือน')
 	  await vi.waitFor(() => expect(monthButton.attributes('disabled')).toBeUndefined())
 	  await monthButton.trigger('click')
 	  expect(refresh).toHaveBeenCalledWith(expect.objectContaining({ period: 'month' }))

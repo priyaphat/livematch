@@ -1,4 +1,6 @@
 <script setup>
+import ListImage from '../components/ListImage.vue'
+import { toggleLanguage, uiText, t } from '../i18n'
 import { computed, ref } from 'vue'
 import { CheckCircle2, CircleDollarSign, Search, Shield, UserRound, UsersRound, XCircle } from '@lucide/vue'
 
@@ -83,11 +85,12 @@ function rankStyle(index) {
     <div class="mx-auto grid max-w-3xl gap-4">
       <div class="overflow-hidden rounded-lg border border-stone-200 bg-white shadow-soft dark:border-stone-700 dark:bg-stone-900">
         <div class="match-shared-player-header">
-          <p class="match-section-kicker">รายชื่อผู้เล่น</p>
+          <button type="button" class="float-right min-h-9 rounded-md border px-3 text-sm font-bold" :aria-label="t('Switch to English', 'เปลี่ยนเป็นภาษาไทย')" @click="toggleLanguage">{{ t('EN', 'TH') }}</button>
+          <p class="match-section-kicker">{{ uiText('รายชื่อผู้เล่น') }}</p>
           <div class="mt-2 flex items-end justify-between gap-3">
             <div class="min-w-0">
               <h1 class="truncate text-2xl font-black leading-tight">{{ state.session.name }}</h1>
-              <p class="match-heading-detail mt-1">รายชื่อสมาชิกและสรุปค่าใช้จ่าย</p>
+              <p class="match-heading-detail mt-1">{{ uiText('รายชื่อสมาชิกและสรุปค่าใช้จ่าย') }}</p>
             </div>
             <div class="match-shared-player-icon grid h-12 w-12 shrink-0 place-items-center rounded-lg">
               <UsersRound class="h-6 w-6" />
@@ -100,15 +103,15 @@ function rankStyle(index) {
           :class="share.showTotal ? 'grid-cols-3' : 'grid-cols-2'"
         >
           <div class="p-3">
-            <p class="text-[11px] font-bold text-stone-500 dark:text-stone-400">สมาชิก</p>
+            <p class="text-[11px] font-bold text-stone-500 dark:text-stone-400">{{ uiText('สมาชิก') }}</p>
             <p class="mt-1 text-xl font-black">{{ activePlayers.length }}</p>
           </div>
           <div class="p-3">
-            <p class="text-[11px] font-bold text-stone-500 dark:text-stone-400">เกมรวม</p>
+            <p class="text-[11px] font-bold text-stone-500 dark:text-stone-400">{{ uiText('เกมรวม') }}</p>
             <p class="mt-1 text-xl font-black">{{ activePlayers.reduce((sum, player) => sum + player.games, 0) }}</p>
           </div>
           <div v-if="share.showTotal" class="p-3">
-            <p class="text-[11px] font-bold text-stone-500 dark:text-stone-400">ยอดรวม</p>
+            <p class="text-[11px] font-bold text-stone-500 dark:text-stone-400">{{ uiText('ยอดรวม') }}</p>
             <p class="mt-1 truncate text-xl font-black">{{ money(totalCost) }}</p>
           </div>
         </div>
@@ -119,7 +122,7 @@ function rankStyle(index) {
             <input
               v-model="searchText"
               class="min-w-0 flex-1 bg-transparent text-base font-bold outline-none placeholder:text-stone-400"
-              placeholder="ค้นหาชื่อหรือเลขสมาชิก"
+              :placeholder="uiText('ค้นหาชื่อหรือเลขสมาชิก')"
             />
           </label>
 
@@ -131,7 +134,7 @@ function rankStyle(index) {
               :class="paymentFilter === tab.id ? 'bg-white text-stone-950 shadow-soft dark:bg-stone-950 dark:text-white' : 'text-stone-500 dark:text-stone-400'"
               @click="paymentFilter = tab.id"
             >
-              <span>{{ tab.label }}</span>
+              <span>{{ uiText(tab.label) }}</span>
               <span class="rounded bg-stone-900/10 px-1.5 py-0.5 text-[10px] dark:bg-white/10">{{ tab.count }}</span>
             </button>
           </div>
@@ -139,11 +142,11 @@ function rankStyle(index) {
       </div>
 
       <div v-if="share.loading" class="rounded-lg border border-stone-200 bg-white p-4 text-sm font-semibold text-stone-500 dark:border-stone-700 dark:bg-stone-900">
-        กำลังโหลดข้อมูล
+        {{ uiText('กำลังโหลดข้อมูล') }}
       </div>
 
       <div v-else-if="share.error" class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
-        {{ share.error }}
+        {{ uiText(share.error) }}
       </div>
 
       <div v-else class="match-shared-player-list overflow-hidden rounded-lg border border-stone-200 bg-white dark:border-stone-700 dark:bg-stone-900">
@@ -151,17 +154,17 @@ function rankStyle(index) {
           class="grid grid-cols-[minmax(0,1fr)_3.25rem_3.25rem_3.25rem] items-center gap-2 border-b border-stone-200 bg-paper-100 px-3 py-2 text-xs font-black text-stone-500 dark:border-stone-800 dark:bg-stone-800 dark:text-stone-300"
           :class="share.showPayment ? 'sm:grid-cols-[minmax(0,1fr)_4.25rem_4.25rem_4.25rem_8rem]' : 'sm:grid-cols-[minmax(0,1fr)_4.25rem_4.25rem_4.25rem]'"
         >
-          <span>ชื่อ</span>
-          <span class="text-right">แต้ม</span>
-          <span class="text-right">เกม</span>
-          <span class="text-right">ลูก</span>
-          <span v-if="share.showPayment" class="hidden text-right sm:block">สถานะ</span>
+          <span>{{ uiText('ชื่อ') }}</span>
+          <span class="text-right">{{ uiText('แต้ม') }}</span>
+          <span class="text-right">{{ uiText('เกม') }}</span>
+          <span class="text-right">{{ uiText('ลูก') }}</span>
+          <span v-if="share.showPayment" class="hidden text-right sm:block">{{ uiText('สถานะ') }}</span>
         </div>
 
         <div v-if="!filteredPlayers.length" class="grid place-items-center gap-2 px-4 py-10 text-center">
           <Search class="h-8 w-8 text-stone-300 dark:text-stone-600" />
           <p class="text-sm font-bold text-stone-500 dark:text-stone-400">
-            {{ activePlayers.length ? 'ไม่พบรายชื่อที่ค้นหา' : 'ยังไม่มีสมาชิก' }}
+            {{ activePlayers.length ? uiText('ไม่พบรายชื่อที่ค้นหา') : uiText('ยังไม่มีสมาชิก') }}
           </p>
         </div>
 
@@ -181,7 +184,7 @@ function rankStyle(index) {
                   v-if="rankStyle(index)"
                   class="relative grid shrink-0 place-items-center overflow-hidden rounded-lg"
                   :class="[rankStyle(index).wrap, rankStyle(index).effect]"
-                  :title="`อันดับ ${index + 1}`"
+                  :title="`${t('อันดับ ', 'Rank ')}${index + 1}`"
                 >
                   <Shield :class="rankStyle(index).icon" />
                   <span class="absolute font-black leading-none" :class="rankStyle(index).label">{{ index + 1 }}</span>
@@ -193,13 +196,13 @@ function rankStyle(index) {
                   {{ player.id }}
                 </span>
                 <span class="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-full bg-court-500/10 text-court-700 ring-2 ring-white dark:ring-stone-900">
-                  <img v-if="player.avatarUrl" :src="player.avatarUrl" :alt="`รูป ${player.name}`" class="h-full w-full object-cover" loading="lazy" />
+                  <ListImage v-if="player.avatarUrl" :src="player.avatarUrl" :alt="`${t('รูป ', 'Photo of ')}${player.name}`" class="h-full w-full object-cover" />
                   <UserRound v-else class="h-5 w-5" />
                 </span>
                 <span class="min-w-0">
                   <span class="block truncate text-base font-black">{{ player.name }}</span>
                   <span class="block truncate text-xs font-bold text-court-700 dark:text-court-300">
-                    ชนะ {{ player.wins || 0 }} · เสมอ {{ player.draws || 0 }} · แพ้ {{ player.losses || 0 }}
+                    {{ uiText('ชนะ') }} {{ player.wins || 0 }} {{ uiText('· เสมอ') }} {{ player.draws || 0 }} {{ uiText('· แพ้') }} {{ player.losses || 0 }}
                   </span>
                 </span>
               </div>
@@ -214,7 +217,7 @@ function rankStyle(index) {
               >
                 <CheckCircle2 v-if="paymentComplete(player)" class="h-4 w-4" />
                 <XCircle v-else class="h-4 w-4" />
-                {{ paymentComplete(player) ? (player.paid ? 'จ่ายแล้ว' : 'ยังไม่มียอดเพิ่ม') : 'ค้างจ่าย' }}
+                {{ paymentComplete(player) ? (player.paid ? uiText('จ่ายแล้ว') : uiText('ยังไม่มียอดเพิ่ม')) : uiText('ค้างจ่าย') }}
               </span>
             </span>
           </div>
@@ -222,10 +225,10 @@ function rankStyle(index) {
           <div class="mt-2 flex flex-wrap items-center justify-between gap-2 pl-10">
             <span class="inline-flex items-center gap-1.5 text-sm font-bold text-stone-600 dark:text-stone-300">
               <CircleDollarSign class="h-4 w-4 text-court-700 dark:text-court-400" />
-              ค่าใช้จ่าย {{ money(playerCost(player)) }}
+              {{ uiText('ค่าใช้จ่าย') }} {{ money(playerCost(player)) }}
             </span>
             <span class="text-sm font-bold text-stone-600 dark:text-stone-300">
-              อันดับ {{ index + 1 }} · สกอร์ {{ playerScore(player) }} แต้ม
+              {{ uiText('อันดับ') }} {{ index + 1 }} {{ uiText('· สกอร์') }} {{ playerScore(player) }} {{ uiText('แต้ม') }}
             </span>
             <span
               v-if="share.showPayment"
@@ -234,7 +237,7 @@ function rankStyle(index) {
             >
               <CheckCircle2 v-if="paymentComplete(player)" class="h-4 w-4" />
               <XCircle v-else class="h-4 w-4" />
-              {{ paymentComplete(player) ? (player.paid ? 'จ่ายแล้ว' : 'ยังไม่มียอดเพิ่ม') : 'ค้างจ่าย' }}
+              {{ paymentComplete(player) ? (player.paid ? uiText('จ่ายแล้ว') : uiText('ยังไม่มียอดเพิ่ม')) : uiText('ค้างจ่าย') }}
             </span>
           </div>
         </div>

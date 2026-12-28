@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 342 238">
+  <defs>
+    <linearGradient id="edge">
+      <stop stop-color="#ff3711"/><stop offset=".24" stop-color="#ffbf50"/><stop offset=".5" stop-color="#fff"/>
+      <stop offset=".68" stop-color="#7ffaff"/><stop offset="1" stop-color="#0088fc"/>
+    </linearGradient>
+    <linearGradient id="alloy" x2=".12" y2="1">
+      <stop stop-color="#fff"/><stop offset=".21" stop-color="#fff"/><stop offset=".43" stop-color="#8ba3c1"/>
+      <stop offset=".47" stop-color="#526782"/><stop offset=".48" stop-color="#faffff"/>
+      <stop offset=".52" stop-color="#bbcce3"/><stop offset=".72" stop-color="#f8ffff"/>
+      <stop offset=".89" stop-color="#a6b8d4"/><stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <linearGradient id="bevel" x2="0" y2="1">
+      <stop stop-color="#fff"/><stop offset=".34" stop-color="#c3e4ff"/><stop offset=".48" stop-color="#fff"/>
+      <stop offset=".65" stop-color="#45516c"/><stop offset=".86" stop-color="#fff"/><stop offset="1" stop-color="#47638e"/>
+    </linearGradient>
+    <path id="letters" d="M15 52 L79 45 85 135 150 37 205 30 86 196 48 201 36 66 Z
+      M321 28 L287 73 280 61 226 68 214 86 278 83 294 103 249 170 123 186 161 136 166 148 223 141 238 120 172 124 157 104 203 39 Z"/>
+  </defs>
+  <use xlink:href="#letters" stroke="#0a0c1b" stroke-width="15" fill="#060914" transform="translate(-2 8)"/>
+  <use xlink:href="#letters" stroke="url(#edge)" stroke-width="10" transform="translate(-2 6)"/>
+  <use xlink:href="#letters" stroke="#141b2b" stroke-width="9" transform="translate(0 3)"/>
+  <use xlink:href="#letters" stroke="url(#bevel)" stroke-width="7" fill="url(#alloy)"/>
+  <path fill="#fff" d="M15 52 80 43 76 49 24 54ZM202 37 326 24 288 32 211 41ZM161 148 223 141 215 144Z"/>
+  <path fill="#19223a" opacity=".65" d="M48 201 86 196 205 30 84 192ZM123 186 249 170 294 103 246 166Z"/>
+</svg>

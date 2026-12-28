@@ -385,6 +385,9 @@ func serveLegacyImageValue(w http.ResponseWriter, r *http.Request, value string)
 	w.Header().Set("Cache-Control", "private, max-age=300")
 	w.Header().Add("Vary", "Cookie")
 	w.Header().Set("ETag", `"`+fmt.Sprintf("%x", sha256.Sum256(raw))+`"`)
+	if serveThumbnail(w, r, bytes.NewReader(raw), w.Header().Get("ETag")) {
+		return
+	}
 	http.ServeContent(w, r, "image", time.Time{}, bytes.NewReader(raw))
 }
 
@@ -408,7 +411,7 @@ func (a *app) serveManagedImage(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Cookie")
 		w.Header().Set("ETag", `"`+id+`"`)
 	}
-	if err := serveManagedImageFile(w, r, key, mime); err != nil {
+	if err := serveManagedImageFile(w, r, key, mime, kind == "pos" && !staged.Valid); err != nil {
 		if kind == "pos" {
 			if data, recoveryErr := recoverPOSMediaBytes(r.Context(), a.db, id, key); recoveryErr == nil {
 				w.Header().Set("Content-Type", mime)
@@ -485,7 +488,7 @@ func (a *app) canReadManagedImage(r *http.Request, owner, kind string, staged bo
 	return false
 }
 
-func serveManagedImageFile(w http.ResponseWriter, r *http.Request, key, mime string) error {
+func serveManagedImageFile(w http.ResponseWriter, r *http.Request, key, mime string, product bool) error {
 	root, err := os.OpenRoot(mediaStorageDir())
 	if err != nil {
 		return err
@@ -502,6 +505,9 @@ func serveManagedImageFile(w http.ResponseWriter, r *http.Request, key, mime str
 	}
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("invalid media file: %s", key)
+	}
+	if product && serveThumbnail(w, r, file, w.Header().Get("ETag")) {
+		return nil
 	}
 	w.Header().Set("Content-Type", mime)
 	http.ServeContent(w, r, info.Name(), info.ModTime(), file)

@@ -1,4 +1,5 @@
 <script setup>
+import { courtText, uiText, t } from '../i18n'
 import { computed, ref, watch } from 'vue'
 import { Plus, Search, X } from '@lucide/vue'
 import { useWaitClock, waitMinutes } from '../waitTime'
@@ -25,7 +26,7 @@ function playerLabel(player) {
   if (!player) return ''
   if (!props.state.settings?.showWaitTimePairing) return player.name
   const minutes = waitMinutes(player.waitStartedAt, waitClock.value)
-  return minutes === null ? player.name : `${player.name} · ${minutes} นาที`
+  return minutes === null ? player.name : `${player.name} · ${minutes}${t(' นาที', ' min')}`
 }
 
 const activePlayers = computed(() => props.state.players.filter((player) => player.active))
@@ -76,9 +77,9 @@ function liberoScheduleLabel(id) {
   const queueCount = (props.state.queue || []).filter(hasPlayer).length
   const liveMatch = (props.state.live || []).find(hasPlayer)
   const parts = []
-  if (liveMatch) parts.push(liveMatch.court && liveMatch.court !== '-' ? `กำลังแข่ง ${liveMatch.court}` : 'กำลังแข่ง')
+  if (liveMatch) parts.push(liveMatch.court && liveMatch.court !== '-' ? `${t('กำลังแข่ง ', 'Playing on ')}${courtText(liveMatch.court)}` : uiText('กำลังแข่ง'))
   if (pendingCount) parts.push(`Pending ${pendingCount}`)
-  if (queueCount) parts.push(`รอคิว ${queueCount}`)
+  if (queueCount) parts.push(`${t('รอคิว ', 'Queued: ')}${queueCount}`)
   return parts.join(' · ')
 }
 
@@ -156,10 +157,10 @@ function changeGroupStatus(group, event) {
   <div class="match-dialog-backdrop fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center">
     <div class="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-lg bg-white p-4 shadow-soft dark:bg-stone-900">
       <div class="flex items-center justify-between">
-        <h2 class="text-lg font-bold">{{ ui.showCouponModal ? 'คูปองระดับมือ / สิทธิ์สุ่ม' : 'จับคู่' }}</h2>
+        <h2 class="text-lg font-bold">{{ ui.showCouponModal ? uiText('คูปองระดับมือ / สิทธิ์สุ่ม') : uiText('จับคู่') }}</h2>
         <button
           class="grid h-9 w-9 place-items-center rounded-md border border-stone-200 dark:border-stone-700"
-          aria-label="ปิด modal"
+          :aria-label="uiText('ปิด modal')"
           @click="closeModal"
         >
           <X class="h-4 w-4" />
@@ -169,7 +170,7 @@ function changeGroupStatus(group, event) {
       <div v-if="ui.showCouponModal" class="mt-4 space-y-3">
         <label class="flex h-11 items-center gap-2 rounded-md border border-stone-200 bg-paper-50 px-3 dark:border-stone-700 dark:bg-stone-800">
           <Search class="h-4 w-4 text-court-600" />
-          <input v-model="forms.couponSearch" class="min-w-0 flex-1 bg-transparent outline-none" placeholder="ค้นหาชื่อหรือเลขสมาชิก" />
+          <input v-model="forms.couponSearch" class="min-w-0 flex-1 bg-transparent outline-none" :placeholder="uiText('ค้นหาชื่อหรือเลขสมาชิก')" />
         </label>
 
         <div
@@ -182,7 +183,7 @@ function changeGroupStatus(group, event) {
             <template v-for="(id, index) in group.ids" :key="id">
               <span v-if="index" class="font-bold text-stone-400">+</span>
               <span class="truncate">{{ playerLabel(selectedPlayer(id)) }}</span>
-              <span v-if="isLibero(id)" class="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-black text-sky-700 dark:bg-sky-900/50 dark:text-sky-200">ริโบโร่</span>
+              <span v-if="isLibero(id)" class="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-black text-sky-700 dark:bg-sky-900/50 dark:text-sky-200">{{ uiText('ริโบโร่') }}</span>
               <span v-if="liberoScheduleLabel(id)" class="text-[11px] font-bold text-sky-700 dark:text-sky-300">{{ liberoScheduleLabel(id) }}</span>
             </template>
           </span>
@@ -192,7 +193,7 @@ function changeGroupStatus(group, event) {
             :disabled="isSessionReadOnly"
             @change="changeGroupStatus(group, $event)"
           >
-            <option value="not-ready">ยังไม่พร้อม</option>
+            <option value="not-ready">{{ uiText('ยังไม่พร้อม') }}</option>
             <option v-for="level in state.settings.levels" :key="level" :value="level">
               {{ levelLabel(level) }}
             </option>
@@ -200,13 +201,13 @@ function changeGroupStatus(group, event) {
         </div>
 
         <p v-if="!pagedCouponGroups.length" class="rounded-md bg-paper-100 p-4 text-sm font-semibold text-stone-500 dark:bg-stone-800 dark:text-stone-400">
-          ไม่พบสมาชิกว่างให้เลือก
+          {{ uiText('ไม่พบสมาชิกว่างให้เลือก') }}
         </p>
 
         <div class="flex items-center justify-between gap-3 text-sm">
-          <button class="h-9 rounded-md border border-stone-200 px-3 font-bold disabled:opacity-40 dark:border-stone-700" :disabled="forms.couponPage <= 1" @click="forms.couponPage--">ก่อนหน้า</button>
-          <span class="font-bold">หน้า {{ forms.couponPage }} / {{ couponPages }}</span>
-          <button class="h-9 rounded-md border border-stone-200 px-3 font-bold disabled:opacity-40 dark:border-stone-700" :disabled="forms.couponPage >= couponPages" @click="forms.couponPage++">ถัดไป</button>
+          <button class="h-9 rounded-md border border-stone-200 px-3 font-bold disabled:opacity-40 dark:border-stone-700" :disabled="forms.couponPage <= 1" @click="forms.couponPage--">{{ uiText('ก่อนหน้า') }}</button>
+          <span class="font-bold">{{ uiText('หน้า') }} {{ forms.couponPage }} / {{ couponPages }}</span>
+          <button class="h-9 rounded-md border border-stone-200 px-3 font-bold disabled:opacity-40 dark:border-stone-700" :disabled="forms.couponPage >= couponPages" @click="forms.couponPage++">{{ uiText('ถัดไป') }}</button>
         </div>
       </div>
 
@@ -216,7 +217,7 @@ function changeGroupStatus(group, event) {
             <input
               :value="coupleAQuery"
               class="h-11 w-full rounded-md border border-stone-200 bg-white px-3 font-semibold outline-none transition focus:border-court-500 focus:ring-2 focus:ring-court-500/20 dark:border-stone-700 dark:bg-stone-900"
-              placeholder="เลือกสมาชิกคนที่ 1"
+              :placeholder="uiText('เลือกสมาชิกคนที่ 1')"
               autocomplete="off"
               :disabled="isSessionReadOnly"
               @focus="openCoupleSelect = 'a'"
@@ -231,10 +232,10 @@ function changeGroupStatus(group, event) {
                 class="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm font-semibold hover:bg-paper-100 dark:hover:bg-stone-800"
                 @mousedown.prevent="selectCouplePlayer('a', player)"
               >
-                <span class="flex min-w-0 items-center gap-1.5"><span class="truncate">{{ playerLabel(player) }}</span><span v-if="player.libero" class="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-black text-sky-700 dark:bg-sky-900/50 dark:text-sky-200">ริโบโร่</span></span>
+                <span class="flex min-w-0 items-center gap-1.5"><span class="truncate">{{ playerLabel(player) }}</span><span v-if="player.libero" class="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-black text-sky-700 dark:bg-sky-900/50 dark:text-sky-200">{{ uiText('ริโบโร่') }}</span></span>
                 <span class="text-xs text-stone-500">#{{ player.id }}</span>
               </button>
-              <p v-if="!filteredCouplePlayers(coupleAQuery, forms.coupleBId).length" class="px-3 py-2 text-sm font-semibold text-stone-500">ไม่พบสมาชิก</p>
+              <p v-if="!filteredCouplePlayers(coupleAQuery, forms.coupleBId).length" class="px-3 py-2 text-sm font-semibold text-stone-500">{{ uiText('ไม่พบสมาชิก') }}</p>
             </div>
           </div>
 
@@ -242,7 +243,7 @@ function changeGroupStatus(group, event) {
             <input
               :value="coupleBQuery"
               class="h-11 w-full rounded-md border border-stone-200 bg-white px-3 font-semibold outline-none transition focus:border-court-500 focus:ring-2 focus:ring-court-500/20 dark:border-stone-700 dark:bg-stone-900"
-              placeholder="เลือกสมาชิกคนที่ 2"
+              :placeholder="uiText('เลือกสมาชิกคนที่ 2')"
               autocomplete="off"
               :disabled="isSessionReadOnly"
               @focus="openCoupleSelect = 'b'"
@@ -257,16 +258,16 @@ function changeGroupStatus(group, event) {
                 class="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm font-semibold hover:bg-paper-100 dark:hover:bg-stone-800"
                 @mousedown.prevent="selectCouplePlayer('b', player)"
               >
-                <span class="flex min-w-0 items-center gap-1.5"><span class="truncate">{{ playerLabel(player) }}</span><span v-if="player.libero" class="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-black text-sky-700 dark:bg-sky-900/50 dark:text-sky-200">ริโบโร่</span></span>
+                <span class="flex min-w-0 items-center gap-1.5"><span class="truncate">{{ playerLabel(player) }}</span><span v-if="player.libero" class="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-black text-sky-700 dark:bg-sky-900/50 dark:text-sky-200">{{ uiText('ริโบโร่') }}</span></span>
                 <span class="text-xs text-stone-500">#{{ player.id }}</span>
               </button>
-              <p v-if="!filteredCouplePlayers(coupleBQuery, forms.coupleAId).length" class="px-3 py-2 text-sm font-semibold text-stone-500">ไม่พบสมาชิก</p>
+              <p v-if="!filteredCouplePlayers(coupleBQuery, forms.coupleAId).length" class="px-3 py-2 text-sm font-semibold text-stone-500">{{ uiText('ไม่พบสมาชิก') }}</p>
             </div>
           </div>
 
           <button class="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-court-500 px-4 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45" :disabled="isSessionReadOnly" @click="submitCouple">
             <Plus class="h-4 w-4" />
-            สร้างคู่
+            {{ uiText('สร้างคู่') }}
           </button>
         </div>
 
@@ -276,17 +277,17 @@ function changeGroupStatus(group, event) {
           class="flex items-center justify-between rounded-md bg-paper-100 p-3 dark:bg-stone-800"
         >
           <span class="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span>{{ playerLabel(selectedPlayer(couple.a)) }}</span><span v-if="isLibero(couple.a)" class="rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-black text-sky-700 dark:bg-sky-900/50 dark:text-sky-200">ริโบโร่</span>
+            <span>{{ playerLabel(selectedPlayer(couple.a)) }}</span><span v-if="isLibero(couple.a)" class="rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-black text-sky-700 dark:bg-sky-900/50 dark:text-sky-200">{{ uiText('ริโบโร่') }}</span>
             <span class="font-bold text-stone-400">+</span>
-            <span>{{ playerLabel(selectedPlayer(couple.b)) }}</span><span v-if="isLibero(couple.b)" class="rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-black text-sky-700 dark:bg-sky-900/50 dark:text-sky-200">ริโบโร่</span>
+            <span>{{ playerLabel(selectedPlayer(couple.b)) }}</span><span v-if="isLibero(couple.b)" class="rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-black text-sky-700 dark:bg-sky-900/50 dark:text-sky-200">{{ uiText('ริโบโร่') }}</span>
           </span>
-          <button class="grid h-9 w-9 place-items-center rounded-md border border-stone-200 disabled:cursor-not-allowed disabled:opacity-45 dark:border-stone-700" :disabled="isSessionReadOnly" aria-label="ลบคู่" @click="removeCouple(couple.id)">
+          <button class="grid h-9 w-9 place-items-center rounded-md border border-stone-200 disabled:cursor-not-allowed disabled:opacity-45 dark:border-stone-700" :disabled="isSessionReadOnly" :aria-label="uiText('ลบคู่')" @click="removeCouple(couple.id)">
             <X class="h-4 w-4" />
           </button>
         </div>
 
         <p v-if="!state.couples.length" class="rounded-md bg-paper-100 p-4 text-sm font-semibold text-stone-500 dark:bg-stone-800 dark:text-stone-400">
-          ยังไม่มีคู่จับ
+          {{ uiText('ยังไม่มีคู่จับ') }}
         </p>
       </div>
     </div>

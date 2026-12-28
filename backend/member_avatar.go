@@ -148,7 +148,7 @@ func (a *app) serveMemberAvatar(w http.ResponseWriter, r *http.Request) {
 	} else {
 		w.Header().Set("Cache-Control", "private, no-cache")
 	}
-	if r.Header.Get("If-None-Match") == etag {
+	if r.URL.Query().Get("thumb") != "1" && r.Header.Get("If-None-Match") == etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
@@ -166,6 +166,9 @@ func (a *app) serveMemberAvatar(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	}
+	if serveThumbnail(w, r, bytes.NewReader(data), etag) {
+		return
 	}
 	w.Header().Set("Content-Type", mimeType)
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))

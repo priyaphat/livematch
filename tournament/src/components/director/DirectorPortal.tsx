@@ -1,3 +1,4 @@
+import { ListImage } from '../../ListImage';
 import { AssessmentView } from '../level2/AssessmentView';
 import { showTournamentMatchCode, tournamentMatchLabel, tournamentTeamLabel } from '../../utils/tournamentMatchDisplay';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -83,7 +84,7 @@ const UmpireAthletePortraits: React.FC<{ athletes: UmpireAthleteIdentity[] }> = 
       <div className="flex -space-x-2 shrink-0">
         {athletes.slice(0, 2).map((athlete, index) => (
           athlete.photoUrl ? (
-            <img
+            <ListImage
               key={`${athlete.name}-${index}`}
               src={athlete.photoUrl}
               alt={athlete.name}
@@ -113,7 +114,7 @@ const UmpireAthletePortraits: React.FC<{ athletes: UmpireAthleteIdentity[] }> = 
 const UmpireAthletePhoto: React.FC<{ athlete?: UmpireAthleteIdentity }> = ({ athlete }) => {
   if (!athlete) return null;
   return athlete.photoUrl ? (
-    <img
+    <ListImage
       src={athlete.photoUrl}
       alt={athlete.name}
       title={athlete.name}
@@ -132,7 +133,7 @@ const UmpireAthletePhoto: React.FC<{ athlete?: UmpireAthleteIdentity }> = ({ ath
 const UmpireMobileAthleteIcon: React.FC<{ athlete?: UmpireAthleteIdentity }> = ({ athlete }) => {
   if (!athlete) return null;
   return athlete.photoUrl ? (
-    <img
+    <ListImage
       src={athlete.photoUrl}
       alt=""
       title={athlete.name}

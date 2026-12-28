@@ -1,3 +1,4 @@
+import { ListImage } from '../ListImage';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { usePos } from '../context/PosContext';
 import { formatCurrency } from '../utils/formatters';
@@ -654,7 +655,7 @@ export const CustomerDisplayView: React.FC<CustomerDisplayViewProps> = ({ isStan
                   >
                     {/* Item Info */}
                     <div className="flex items-center gap-3.5 min-w-0 flex-1 pr-4">
-                      <img
+                      <ListImage
                         src={item.product.image}
                         alt={item.product.name}
                         className="w-14 h-14 rounded-xl object-cover border border-slate-200 shrink-0 bg-slate-100"
@@ -862,7 +863,7 @@ export const CustomerDisplayView: React.FC<CustomerDisplayViewProps> = ({ isStan
                       className="flex items-center justify-between p-2 rounded-xl bg-white border border-slate-200 text-xs shadow-2xs"
                     >
                       <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                        <img
+                        <ListImage
                           src={item.product.image}
                           alt={item.product.name}
                           className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0 bg-slate-100"
@@ -994,7 +995,7 @@ export const CustomerDisplayView: React.FC<CustomerDisplayViewProps> = ({ isStan
                       className="flex items-center justify-between p-2 rounded-xl bg-white border border-slate-200 text-xs shadow-2xs"
                     >
                       <div className="flex items-center gap-2 min-w-0 flex-1">
-                        <img
+                        <ListImage
                           src={item.product.image}
                           alt={item.product.name}
                           className="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0 bg-slate-100"

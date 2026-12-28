@@ -1,3 +1,4 @@
+import { ListImage } from '../../ListImage';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -764,7 +765,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                           {(p.photoUrl || p.partnerPhotoUrl) && (
                             <div className="flex -space-x-2 shrink-0">
                               {p.photoUrl && (
-                                <img
+                                <ListImage
                                   src={p.photoUrl}
                                   loading="lazy"
                                   alt={p.firstName}
@@ -772,7 +773,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                                 />
                               )}
                               {p.format === 'doubles' && p.partnerPhotoUrl && (
-                                <img
+                                <ListImage
                                   src={p.partnerPhotoUrl}
                                   loading="lazy"
                                   alt={p.partnerName || 'Partner'}
@@ -971,7 +972,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-start gap-3 min-w-0">
                           {u.photoUrl ? (
-                            <img
+                            <ListImage
                               src={u.photoUrl}
                               alt={`${u.firstName} ${u.lastName}`}
                               referrerPolicy="no-referrer"
@@ -1281,7 +1282,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                             {(p.photoUrl || p.partnerPhotoUrl) && (
                               <div className="flex -space-x-2 shrink-0 mt-0.5">
                                 {p.photoUrl && (
-                                  <img
+                                  <ListImage
                                     src={p.photoUrl}
                                     loading="lazy"
                                     alt={p.firstName}
@@ -1289,7 +1290,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                                   />
                                 )}
                                 {p.format === 'doubles' && p.partnerPhotoUrl && (
-                                  <img
+                                  <ListImage
                                     src={p.partnerPhotoUrl}
                                     loading="lazy"
                                     alt={p.partnerName || 'Partner'}
@@ -1586,7 +1587,7 @@ export const ApprovalAndPaymentView: React.FC<{ tournament: Tournament }> = ({ t
                         return (
                         <section key={`${member.role}-${index}`} className="rounded-xl border border-[#E2DFD5] p-4 dark:border-[#25354C]">
                           <div className="flex items-start gap-3">
-                            {member.photoUrl ? <a href={member.photoUrl} target="_blank" rel="noreferrer"><img src={member.photoUrl} alt={athlete.name} className="h-24 w-24 rounded-xl border border-[#E2DFD5] object-cover dark:border-[#25354C]" /></a> : <div className="flex h-24 w-24 items-center justify-center rounded-xl border border-dashed border-[#9AA8BC]"><UserCheck className="h-7 w-7 text-[#667085]" /></div>}
+                            {member.photoUrl ? <a href={member.photoUrl} target="_blank" rel="noreferrer"><ListImage src={member.photoUrl} alt={athlete.name} className="h-24 w-24 rounded-xl border border-[#E2DFD5] object-cover dark:border-[#25354C]" /></a> : <div className="flex h-24 w-24 items-center justify-center rounded-xl border border-dashed border-[#9AA8BC]"><UserCheck className="h-7 w-7 text-[#667085]" /></div>}
                             <div className="min-w-0 flex-1">
                               <div className="text-[11px] font-bold text-[#156143]">นักกีฬาคนที่ {index + 1}</div>
                               <h4 className="mt-1 text-base font-bold">{athlete.name || '-'}</h4>

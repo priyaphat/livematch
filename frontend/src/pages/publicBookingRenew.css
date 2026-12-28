@@ -208,3 +208,11 @@
 .dark #app .public-renew .legend-dot--closed {background:#991b1b;border-color:#f87171;}
 .dark #app .public-renew .public-slot--selected {background:#46c9a9;color:#0d3429;border-color:#46c9a9;font-weight:650;}
 .dark #app .public-renew .legend-dot--selected {background:#46c9a9;border-color:#46c9a9;}
+
+/* The public schedule uses the same status texture as the admin schedule. */
+#app .public-renew :is(.public-slot--busy,.public-slot--pending,.public-slot--hold,.public-slot--closed,.public-slot--selected,.legend-dot--busy,.legend-dot--pending,.legend-dot--hold,.legend-dot--closed,.legend-dot--selected) {
+  background-image: repeating-linear-gradient(135deg, rgba(0,0,0,.065) 0 5px, transparent 5px 11px);
+}
+.dark #app .public-renew :is(.public-slot--busy,.public-slot--pending,.public-slot--hold,.public-slot--closed,.public-slot--selected,.legend-dot--busy,.legend-dot--pending,.legend-dot--hold,.legend-dot--closed,.legend-dot--selected) {
+  background-image: repeating-linear-gradient(135deg, rgba(255,255,255,.09) 0 5px, transparent 5px 11px);
+}

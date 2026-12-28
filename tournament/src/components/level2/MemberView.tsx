@@ -1,3 +1,4 @@
+import { ListImage } from '../../ListImage';
 import { showTournamentMatchCode, tournamentMatchLabel, tournamentTeamLabel } from '../../utils/tournamentMatchDisplay';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -1037,7 +1038,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                           <div className="flex items-start gap-2.5">
                             <div className="flex -space-x-2 shrink-0 mt-0.5">
                               {p.photoUrl ? (
-                                <img
+                                <ListImage
                                   src={p.photoUrl}
                                   loading="lazy"
                                   alt={p.firstName}
@@ -1050,7 +1051,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                               )}
                               {p.format === 'doubles' &&
                                 (p.partnerPhotoUrl ? (
-                                  <img
+                                  <ListImage
                                     src={p.partnerPhotoUrl}
                                     loading="lazy"
                                     alt={p.partnerName || 'Partner'}
@@ -1247,7 +1248,7 @@ export const MemberView: React.FC<{ tournament: Tournament }> = ({ tournament })
                 <article key={u.id} className="rounded-xl border border-[#E2DFD5] bg-white p-4 shadow-sm transition-colors hover:border-[#C9C3B5] dark:border-[#25354C] dark:bg-[#131E2E] dark:hover:border-[#3A506F]">
                   <div className="grid gap-4 xl:grid-cols-[minmax(280px,1.5fr)_minmax(220px,1fr)_190px_170px_minmax(280px,auto)] xl:items-center">
                     <div className="flex min-w-0 items-start gap-3">
-                      {u.photoUrl ? <img src={u.photoUrl} alt={`${u.firstName} ${u.lastName}`} referrerPolicy="no-referrer" className="h-12 w-12 shrink-0 rounded-xl border border-[#E2DFD5] object-cover dark:border-[#25354C]" /> : <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#E2DFD5] bg-[#F7F6F2] text-[#525C6B] dark:border-[#25354C] dark:bg-[#0B121C] dark:text-[#9AA8BC]"><UserCheck className="h-5 w-5" /></div>}
+                      {u.photoUrl ? <ListImage src={u.photoUrl} alt={`${u.firstName} ${u.lastName}`} referrerPolicy="no-referrer" className="h-12 w-12 shrink-0 rounded-xl border border-[#E2DFD5] object-cover dark:border-[#25354C]" /> : <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#E2DFD5] bg-[#F7F6F2] text-[#525C6B] dark:border-[#25354C] dark:bg-[#0B121C] dark:text-[#9AA8BC]"><UserCheck className="h-5 w-5" /></div>}
                       <div className="min-w-0">
                         <div className="font-mono text-[11px] font-bold text-[#156143] dark:text-[#4ADE80]">{u.code}</div>
                         <h3 className="truncate text-sm font-bold" title={`${u.firstName} ${u.lastName}`}>{u.firstName} {u.lastName}{u.nickname ? ` (${u.nickname})` : ''}</h3>

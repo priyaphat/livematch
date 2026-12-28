@@ -28,6 +28,7 @@ type app struct {
 	tournamentHub         *tournamentRealtimeHub
 	publicTournamentReads singleflight.Group
 	umpirePractice        umpirePracticeStore
+	queueSignals          queueSignals
 }
 
 const defaultAnnouncementTemplate = "บุฟเฟ่ต์สนามที่ {court}\n{pause}\nคุณ{a} คุณ{b} คุณ{c} คุณ{d}"
@@ -72,6 +73,7 @@ type SessionState struct {
 }
 
 type QueueAnnouncement struct {
+	Synced      bool   `json:"synced,omitempty"`
 	Sequence    int64  `json:"sequence"`
 	MatchID     int    `json:"matchId"`
 	Court       string `json:"court"`
@@ -635,6 +637,17 @@ func (a *app) migrate(ctx context.Context) error {
 			match_id integer not null,
 			court text not null,
 			announced_at timestamptz not null default now()
+		);
+		alter table session_queue_announcements add column if not exists synced boolean not null default false;
+		create table if not exists session_queue_calls (
+			session_id text not null references sessions(id) on delete cascade,
+			sequence bigint not null,
+			match_id integer not null,
+			court text not null,
+			slots jsonb not null,
+			phase text not null default 'queued',
+			changed_at timestamptz not null default now(),
+			primary key(session_id,sequence)
 		);
 		alter table matches drop constraint if exists matches_phase_check;
 		alter table matches add constraint matches_phase_check check (phase in ('pending', 'queue', 'live', 'history'));
@@ -2338,6 +2351,14 @@ func (a *app) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		action = parts[1]
 	}
 	var routeUser adminUser
+	if action == "queue-ready" && r.Method == http.MethodPost {
+		// Shared displays may acknowledge image readiness only. They cannot publish calls.
+		if seq, err := strconv.ParseInt(r.URL.Query().Get("sequence"), 10, 64); err == nil && seq > 0 {
+			a.queueSignals.notify(id, strconv.FormatInt(seq, 10))
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+		return
+	}
 	publicSessionRead := action == "state" || (r.Method == http.MethodGet && action == "queue-announcement")
 	if !publicSessionRead {
 		user, ok := a.currentAdmin(r.Context(), r)
@@ -2355,6 +2376,10 @@ func (a *app) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		routeUser = user
+		if action == "queue-playback" && r.Method == http.MethodPost {
+			a.controlQueuePlayback(w, r, id)
+			return
+		}
 		if compactMatchView(r) && r.Method == http.MethodGet && action == "payment-events" {
 			if len(parts) == 3 {
 				a.writeMatchPaymentDetails(w, r, user.ID, id, parts[2])
@@ -2383,6 +2408,10 @@ func (a *app) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if r.Method == http.MethodGet && action == "queue-announcement" {
+		if r.URL.Query().Has("watch") {
+			a.watchQueuePlayback(w, r, id)
+			return
+		}
 		announcement, err := a.loadQueueAnnouncement(r.Context(), id)
 		if err != nil {
 			status := http.StatusInternalServerError
@@ -3011,7 +3040,8 @@ func (a *app) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && action == "queue" && len(parts) >= 4 && parts[3] == "announce":
 		matchID, _ := strconv.Atoi(parts[2])
 		var body struct {
-			Court string `json:"court"`
+			Court  string `json:"court"`
+			Synced bool   `json:"synced"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		body.Court = strings.TrimSpace(body.Court)
@@ -3019,18 +3049,18 @@ func (a *app) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "court is required"})
 			return
 		}
-		found := false
+		var slots []int
 		for _, match := range state.Queue {
 			if match.ID == matchID {
-				found = true
+				slots = []int{match.A1, match.A2, match.B1, match.B2}
 				break
 			}
 		}
-		if !found {
+		if slots == nil {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "match not found"})
 			return
 		}
-		announcement, err := a.recordQueueAnnouncement(r.Context(), state.Session.ID, matchID, body.Court)
+		announcement, err := a.recordQueueAnnouncement(r.Context(), state.Session.ID, matchID, body.Court, slots, body.Synced)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -5343,31 +5373,38 @@ func (a *app) loadQueueAnnouncement(ctx context.Context, sessionID string) (Queu
 	var announcement QueueAnnouncement
 	var announcedAt sql.NullTime
 	err := a.db.QueryRowContext(ctx, `
-		select coalesce(a.sequence,0),coalesce(a.match_id,0),coalesce(a.court,''),a.announced_at
+		select coalesce(a.sequence,0),coalesce(a.match_id,0),coalesce(a.court,''),a.announced_at,coalesce(a.synced,false)
 		from sessions s
 		left join session_queue_announcements a on a.session_id=s.id
 		where s.id=$1
-	`, sessionID).Scan(&announcement.Sequence, &announcement.MatchID, &announcement.Court, &announcedAt)
+	`, sessionID).Scan(&announcement.Sequence, &announcement.MatchID, &announcement.Court, &announcedAt, &announcement.Synced)
 	if announcedAt.Valid {
 		announcement.AnnouncedAt = announcedAt.Time.UTC().Format(time.RFC3339Nano)
 	}
 	return announcement, err
 }
 
-func (a *app) recordQueueAnnouncement(ctx context.Context, sessionID string, matchID int, court string) (QueueAnnouncement, error) {
+func (a *app) recordQueueAnnouncement(ctx context.Context, sessionID string, matchID int, court string, slots []int, synced bool) (QueueAnnouncement, error) {
 	var announcement QueueAnnouncement
 	var announcedAt time.Time
+	raw, _ := json.Marshal(slots)
 	err := a.db.QueryRowContext(ctx, `
-		insert into session_queue_announcements (session_id,sequence,match_id,court,announced_at)
-		values ($1,1,$2,$3,now())
+		with latest as (insert into session_queue_announcements (session_id,sequence,match_id,court,announced_at,synced)
+		values ($1,1,$2,$3,now(),$4)
 		on conflict (session_id) do update set
 			sequence=session_queue_announcements.sequence+1,
+			synced=excluded.synced,
 			match_id=excluded.match_id,
 			court=excluded.court,
 			announced_at=excluded.announced_at
-		returning sequence,match_id,court,announced_at
-	`, sessionID, matchID, court).Scan(&announcement.Sequence, &announcement.MatchID, &announcement.Court, &announcedAt)
+		returning session_id,sequence,match_id,court,announced_at,synced),
+		pruned as (delete from session_queue_calls where session_id=$1 and changed_at<now()-interval '1 day'),
+		saved as (insert into session_queue_calls (session_id,sequence,match_id,court,slots)
+			select session_id,sequence,match_id,court,$5::jsonb from latest where synced)
+		select sequence,match_id,court,announced_at,synced from latest
+	`, sessionID, matchID, court, synced, raw).Scan(&announcement.Sequence, &announcement.MatchID, &announcement.Court, &announcedAt, &announcement.Synced)
 	if err == nil {
+		a.queueSignals.notify(sessionID, "")
 		announcement.AnnouncedAt = announcedAt.UTC().Format(time.RFC3339Nano)
 	}
 	return announcement, err
