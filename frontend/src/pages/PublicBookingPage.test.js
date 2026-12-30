@@ -320,8 +320,11 @@ describe("PublicBookingPage", () => {
     await vi.waitFor(() =>
       expect(wrapper.get('input[type="date"]').attributes("disabled")).toBeUndefined(),
     );
+    await wrapper.get('[data-testid="slot-court-1-960"]').trigger('click');
+    expect(wrapper.find('[data-testid="booking-summary"]').exists()).toBe(true);
     await wrapper.get('button[aria-label="วันถัดไป"]').trigger("click");
     await vi.waitFor(() => expect(wrapper.text()).toContain("สามารถดูตารางได้อย่างเดียว"));
+    expect(wrapper.find('[data-testid="booking-summary"]').exists()).toBe(false);
     expect(wrapper.find('input[type="date"]').exists()).toBe(true);
     await wrapper.get('[data-testid="slot-court-1-960"]').trigger('click');
     expect(wrapper.find('.public-slot--selected').exists()).toBe(false);
@@ -407,6 +410,45 @@ describe("PublicBookingPage", () => {
     wrapper.unmount();
   });
 
+  it("keeps selections across dates and submits their own dates and prices in one batch", async () => {
+    const baseApi = apiMock();
+    const apiRequest = vi.fn((url, options) => {
+      if (!url.includes('/availability')) return baseApi(url, options);
+      const data = availability();
+      data.date = new URL(url, 'https://example.test').searchParams.get('date');
+      data.settings.allowOvernight = true;
+      data.settings.useSamePrice = false;
+      data.courts[0].slotPrices = Object.fromEntries(Array.from({ length: 7 }, (_, day) => [`${day}:960`, 100 + day * 10]));
+      data.bookings = [];
+      return Promise.resolve(data);
+    });
+    const wrapper = mount(PublicBookingPage, { props: { apiRequest, token: 'tenant-token' } });
+    await vi.waitFor(() => expect(wrapper.get('[data-testid="slot-court-1-960"]').exists()).toBe(true));
+    const today = wrapper.get('input[type="date"]').element.value;
+    const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+    await wrapper.get('[data-testid="slot-court-1-960"]').trigger('click');
+    await wrapper.get('[data-testid="slot-court-1-1020"]').trigger('click');
+    await wrapper.get('button[aria-label="วันถัดไป"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="booking-summary"]').text()).toContain('2 ช่วง');
+    expect(wrapper.get('[data-testid="slot-court-1-960"]').attributes('aria-pressed')).toBe('false');
+    await wrapper.get('[data-testid="slot-court-1-960"]').trigger('click');
+    await wrapper.get('button[aria-label="วันก่อนหน้า"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="slot-court-1-960"]').attributes('aria-pressed')).toBe('true');
+    expect(wrapper.get('[data-testid="booking-summary"]').text()).toContain('3 ช่วง');
+    await wrapper.findAll('button').find(button => button.text().includes('ดำเนินการชำระเงิน')).trigger('click');
+    const [, options] = apiRequest.mock.calls.find(([url]) => url.includes('/hold'));
+    const body = JSON.parse(options.body);
+    const firstPrice = 100 + new Date(`${today}T00:00:00Z`).getUTCDay() * 10;
+    const secondPrice = 100 + new Date(`${tomorrow}T00:00:00Z`).getUTCDay() * 10;
+    expect(body.expectedTotal).toBe(firstPrice + 100 + secondPrice);
+    expect(body.items.map(item => item.startAt)).toEqual(firstPrice === 100
+      ? [`${today}T16:00`, `${tomorrow}T16:00`]
+      : [`${today}T16:00`, `${today}T17:00`, `${tomorrow}T16:00`]);
+    wrapper.unmount();
+  });
+
   it("uses the uploaded bank payment QR when that mode is selected", async () => {
     const data = availability();
     data.settings.paymentQrMode = "uploaded";
@@ -435,12 +477,23 @@ describe("PublicBookingPage", () => {
   });
 
   it("shows a toast and refreshes availability when hold creation loses the race", async () => {
-    const apiRequest = apiMock({ holdError: true });
+    const baseApi = apiMock();
+    let otherPlayerBooked = false;
+    const apiRequest = vi.fn((url, options) => {
+      if (url.includes('/availability')) {
+        const data = availability();
+        if (otherPlayerBooked) data.bookings.push({ courtId: 'court-1', startAt: `${data.date}T16:00:00+07:00`, endAt: `${data.date}T17:00:00+07:00`, status: 'confirmed' });
+        return Promise.resolve(data);
+      }
+      if (url.includes('/hold')) return Promise.reject(Object.assign(new Error('ช่วงเวลานี้ถูกล็อกไปแล้ว'), { status: 409 }));
+      return baseApi(url, options);
+    });
     const wrapper = mount(PublicBookingPage, {
       props: { apiRequest, token: "tenant-token" },
     });
     await vi.waitFor(() => expect(wrapper.text()).toContain("สนาม 1"));
     await wrapper.get('[data-testid="slot-court-1-960"]').trigger("click");
+    otherPlayerBooked = true;
     await wrapper
       .findAll("button")
       .find((button) => button.text().includes("ดำเนินการชำระเงิน"))
@@ -457,6 +510,8 @@ describe("PublicBookingPage", () => {
       apiRequest.mock.calls.filter(([url]) => url.includes("/availability"))
         .length,
     ).toBeGreaterThan(1);
+    await vi.waitFor(() => expect(wrapper.get('[data-testid="slot-court-1-960"]').text()).toBe('จองแล้ว'));
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
     wrapper.unmount();
   });
 

@@ -41,6 +41,7 @@ const state = reactive({
 });
 const claim = reactive({ name: "", phone: "" });
 const selections = ref([]);
+const loadedDate = ref("");
 const payment = ref(null);
 const qr = ref("");
 const popup = reactive({ open: false, image: "", revision: "" });
@@ -99,7 +100,7 @@ const displayDate = computed(() =>
 );
 const canChangeBookingDate = computed(() => true);
 const canCreateBooking = computed(() => state.canCreateBooking !== false);
-const canBookSelectedDate = computed(() => !state.bookingPaused && state.bookingDateAllowed !== false && state.bookingAcceptanceOpen !== false && canCreateBooking.value);
+const canBookSelectedDate = computed(() => loadedDate.value === state.date && !state.bookingPaused && state.bookingDateAllowed !== false && state.bookingAcceptanceOpen !== false && canCreateBooking.value);
 const bookingClosedMessage = computed(() => {
   if (state.bookingPaused) return "ปิดรับจองชั่วคราว";
   if (!canCreateBooking.value) return state.blockedReason || "กรุณาชำระหรือรอผลตรวจสอบรายการเดิมก่อนจองใหม่";
@@ -110,7 +111,7 @@ const bookingClosedMessage = computed(() => {
 const total = computed(() =>
   selections.value.reduce((sum, item) => {
     const court = state.courts.find((entry) => entry.id === item.courtId);
-    return sum + bookingSlotPrice(court,state.settings,state.date,item.minute);
+    return sum + bookingSlotPrice(court,state.settings,item.date,item.minute);
   }, 0),
 );
 const selectedDuration = computed(
@@ -119,25 +120,29 @@ const selectedDuration = computed(
 const bookingItems = computed(() => {
   const interval = Number(state.settings.intervalMinutes || 60);
   const result = [];
-  for (const court of state.courts) {
-    const minutes = selections.value
-      .filter((item) => item.courtId === court.id)
-      .map((item) => item.minute)
-      .sort((a, b) => a - b);
-    for (const minute of minutes) {
-      const last = result.at(-1);
-      if (last?.courtId === court.id && last.endMinute === minute && bookingSlotPrice(court,state.settings,state.date,last.startMinute) === bookingSlotPrice(court,state.settings,state.date,minute)) {
-        last.endMinute = minute + interval;
-        last.endAt = localDateTime(minute + interval);
-      } else {
-        result.push({
-          courtId: court.id,
-          courtName: court.name,
-          startMinute: minute,
-          endMinute: minute + interval,
-          startAt: localDateTime(minute),
-          endAt: localDateTime(minute + interval),
-        });
+  const dates = [...new Set(selections.value.map(item => item.date))].sort();
+  for (const date of dates) {
+    for (const court of state.courts) {
+      const minutes = selections.value
+        .filter((item) => item.date === date && item.courtId === court.id)
+        .map((item) => item.minute)
+        .sort((a, b) => a - b);
+      for (const minute of minutes) {
+        const last = result.at(-1);
+        if (last?.date === date && last.courtId === court.id && last.endMinute === minute && bookingSlotPrice(court,state.settings,date,last.startMinute) === bookingSlotPrice(court,state.settings,date,minute)) {
+          last.endMinute = minute + interval;
+          last.endAt = localDateTime(minute + interval, date);
+        } else {
+          result.push({
+            courtId: court.id,
+            date,
+            courtName: court.name,
+            startMinute: minute,
+            endMinute: minute + interval,
+            startAt: localDateTime(minute, date),
+            endAt: localDateTime(minute + interval, date),
+          });
+        }
       }
     }
   }
@@ -190,9 +195,8 @@ const availableCourtCount = computed(
   () => availabilitySummary.value.filter((court) => court.freeCount > 0).length,
 );
 
-function localDateTime(minute) {
-  const date = new Date(`${state.date}T00:00:00+07:00`);
-  date.setMinutes(minute);
+function localDateTime(minute, bookingDate = state.date) {
+  const date = new Date(Date.parse(`${bookingDate}T00:00:00+07:00`) + minute * 60000);
   return new Intl.DateTimeFormat("sv-SE", {
     timeZone: "Asia/Bangkok",
     year: "numeric",
@@ -220,13 +224,13 @@ function changeDate(days) {
   if (next < today) return;
   state.date = next;
   if (scheduleScroll.value) scheduleScroll.value.scrollLeft = 0;
-  clearSelection();
+  if (!state.settings.allowOvernight) clearSelection();
   load(false);
 }
 function goToday() {
   state.date = today;
   if (scheduleScroll.value) scheduleScroll.value.scrollLeft = 0;
-  clearSelection();
+  if (!state.settings.allowOvernight) clearSelection();
   load(false);
 }
 
@@ -300,7 +304,7 @@ function status(court, minute) {
 }
 function isSelected(court, minute) {
   return selections.value.some(
-    (item) => item.courtId === court.id && item.minute === minute,
+    (item) => item.date === state.date && item.courtId === court.id && item.minute === minute,
   );
 }
 function slotClass(court, minute) {
@@ -330,6 +334,7 @@ async function load(refreshIdentity = true) {
     );
     if (request !== loadRequest || requestedDate !== state.date) return;
     Object.assign(state, availability);
+    loadedDate.value = state.date;
     if (refreshIdentity) await maybeShowPopup();
     availabilityLoaded = true;
     if (availability.serverNow) {
@@ -486,7 +491,7 @@ async function claimMember() {
 }
 function selectSlot(court, minute) {
   const index = selections.value.findIndex(
-    (item) => item.courtId === court.id && item.minute === minute,
+    (item) => item.date === state.date && item.courtId === court.id && item.minute === minute,
   );
   if (index >= 0) {
     selections.value.splice(index, 1);
@@ -496,8 +501,9 @@ function selectSlot(court, minute) {
     showToast(!canCreateBooking.value ? bookingClosedMessage.value : "ช่วงเวลานี้ไม่ว่างหรือไม่สามารถเลือกได้");
     return;
   }
-  if (state.settings.singleSlotPurchaseEnabled) selections.value = [{ courtId: court.id, minute }];
-  else selections.value.push({ courtId: court.id, minute });
+  const item = { courtId: court.id, minute, date: state.date };
+  if (state.settings.singleSlotPurchaseEnabled) selections.value = [item];
+  else selections.value.push(item);
 }
 function select(court, minute) {
   if (status(court, minute).tone !== "free" || !state.member || !canBookSelectedDate.value) {
@@ -1003,7 +1009,7 @@ onUnmounted(() => {
               class="bg-transparent font-bold outline-none"
               aria-label="วันที่จอง"
               @change="
-                clearSelection();
+                if (!state.settings.allowOvernight) clearSelection();
                 load(false);
               "
           /></label>
@@ -1054,7 +1060,7 @@ onUnmounted(() => {
                   <button
                     class="public-slot"
                     :class="slotClass(court, minute)"
-                    :disabled="status(court, minute).tone !== 'free'"
+                    :disabled="actionBusy.hold || loadedDate !== state.date || (!isSelected(court, minute) && status(court, minute).tone !== 'free')"
                     :aria-pressed="isSelected(court, minute)"
                     :title="status(court, minute).text"
                     :aria-label="`${court.name} ${label(minute)} ${status(court, minute).text}`"
@@ -1106,7 +1112,7 @@ onUnmounted(() => {
           </p>
           <div class="public-selection-list">
             <span v-for="item in bookingItems" :key="`${item.courtId}-${item.startAt}`">
-              {{ item.courtName }} {{ label(item.startMinute) }}–{{ label(item.endMinute) }}
+              {{ item.date.split('-').reverse().join('/') }} · {{ item.courtName }} {{ label(item.startMinute) }}–{{ label(item.endMinute) }}
             </span>
           </div>
           <p class="mt-1 text-sm font-bold text-stone-500">รวม {{ selectedDuration }} นาที</p>
