@@ -1,4 +1,8 @@
 <script setup>
+import MemberPrivate from '../components/MemberPrivate.vue'
+import MemberRanks from '../components/MemberRanks.vue'
+const batch = reactive({ all:false, target:'' })
+let managerRequest = 0
 import ListImage from '../components/ListImage.vue'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { BarChart3, CalendarDays, CreditCard, Download, Eye, History, ImagePlus, Link, Pencil, Plus, RefreshCw, Search, Trash2, UserRound, Users, X } from '@lucide/vue'
@@ -62,15 +66,18 @@ async function load(page = state.page) {
   } catch (error) { state.error = error.message } finally { state.loading = false }
 }
 async function loadManager(page = manager.page) {
+  const request = ++managerRequest
   manager.loading = true; manager.error = ''
   try {
     const params = new URLSearchParams({ page, pageSize: manager.pageSize, search: manager.search, memberType: manager.memberType })
     const data = await props.apiRequest(`/api/admin/members?${params}`)
+    if (request !== managerRequest) return
     manager.items = (data.items || []).map((item) => ({ ...item, selectedTypeId: managerChanges[item.id] ?? item.memberTypeId }))
     manager.total = Number(data.total || 0); manager.page = Number(data.page || page)
-  } catch (error) { manager.error = error.message } finally { manager.loading = false }
+  } catch (error) { manager.error = error.message } finally { if (request === managerRequest) manager.loading = false }
 }
 function openManager() {
+  batch.all = false; batch.target = ''
   Object.keys(managerChanges).forEach((key) => delete managerChanges[key])
   Object.assign(manager, { open: true, page: 1, search: '', memberType: '', error: '' })
   loadManager(1)
@@ -78,10 +85,16 @@ function openManager() {
 function setManagerMembership(item) { managerChanges[item.id] = item.selectedTypeId }
 function closeManager() { if (!manager.saving) manager.open = false }
 async function saveManager() {
+  if (manager.saving || manager.loading) return
+  if (batch.all) {
+    const type = memberTypes.value.find(t => t.id === batch.target && t.active)
+    if (!type || !manager.total || !window.confirm('เปลี่ยนสมาชิก ' + manager.total + ' คน เป็น ' + type.name + ' ใช่ไหม?')) return
+  }
   manager.saving = true; manager.error = ''
   try {
     const updates = Object.entries(managerChanges).map(([id, memberTypeId]) => ({ id, memberTypeId }))
-    await props.apiRequest('/api/admin/members/bulk-membership', { method: 'PUT', body: JSON.stringify({ updates }) })
+    if (batch.all) await props.apiRequest('/api/admin/members/filtered-types', {method:'PUT', body:JSON.stringify({search:manager.search, memberType:manager.memberType, total:manager.total, target:batch.target})})
+    else await props.apiRequest('/api/admin/members/bulk-membership', { method: 'PUT', body: JSON.stringify({ updates }) })
     manager.open = false
     if (props.showToast) props.showToast('บันทึกประเภทสมาชิกแล้ว', 'success')
     await load(1)
@@ -224,7 +237,7 @@ async function downloadMemberReport() {
   finally { exportLoading.value = false }
 }
 watch(() => state.search, () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => load(1), 300) })
-watch(() => [manager.search, manager.memberType], () => { if (!manager.open) return; clearTimeout(managerSearchTimer); managerSearchTimer = setTimeout(() => loadManager(1), 300) })
+watch(() => [manager.search, manager.memberType], () => { if (!manager.open) return; batch.all=false; manager.loading=true; managerRequest++; clearTimeout(managerSearchTimer); managerSearchTimer = setTimeout(() => loadManager(1), 300) })
 onMounted(() => { load(1); loadMemberTypes() })
 onUnmounted(() => { clearTimeout(searchTimer); clearTimeout(managerSearchTimer) })
 </script>
@@ -234,8 +247,10 @@ onUnmounted(() => { clearTimeout(searchTimer); clearTimeout(managerSearchTimer) 
     <template #navigation>
       <button class="workspace-nav" :class="currentView === 'members' && 'workspace-nav-active'" @click="currentView='members'"><Users class="h-5 w-5" />สมาชิก</button>
       <button class="workspace-nav" :class="currentView === 'sales' && 'workspace-nav-active'" @click="currentView='sales'"><BarChart3 class="h-5 w-5" />รายงานยอดขาย</button>
+      <button class="workspace-nav" :class="currentView === 'rank' && 'workspace-nav-active'" @click="currentView='rank'"><BarChart3 class="h-5 w-5" />แรงค์</button>
     </template>
-    <MemberSalesReport v-if="currentView === 'sales'" :api-request="apiRequest" />
+    <MemberRanks v-if="currentView === 'rank'" :api-request="apiRequest" />
+    <MemberSalesReport v-else-if="currentView === 'sales'" :api-request="apiRequest" />
     <div v-else class="member-directory">
       <div class="workspace-page-heading">
         <div><h1 class="workspace-page-title">ระบบสมาชิก</h1><p>จัดการสมาชิกและข้อมูลการใช้งานสนาม</p></div>
@@ -319,10 +334,15 @@ onUnmounted(() => { clearTimeout(searchTimer); clearTimeout(managerSearchTimer) 
           <select v-model="manager.memberType" class="h-11 rounded-lg border bg-transparent px-3"><option value="">ทุกประเภท</option><option v-for="type in memberTypes" :key="type.id" :value="type.id">{{ type.name }}</option></select>
         </div>
         <div class="min-h-0 flex-1 overflow-y-auto p-3">
+          <div class="mb-3 flex flex-wrap items-center gap-3 rounded-lg bg-court-500/10 p-3">
+            <label><input v-model="batch.all" type="checkbox" :disabled="manager.loading || manager.saving || !manager.total || !!Object.keys(managerChanges).length" /> เลือกทั้งหมดทุกหน้า ({{ manager.total }} คน)</label>
+            <small v-if="Object.keys(managerChanges).length">บันทึกการแก้ไขรายคนก่อนเลือกทั้งหมด</small>
+            <select v-if="batch.all" v-model="batch.target" class="h-11 max-w-full rounded-lg border bg-transparent px-2"><option value="">เปลี่ยนเป็นประเภท…</option><option v-for="type in memberTypes.filter(t=>t.active)" :key="type.id" :value="type.id">{{ type.name }}</option></select>
+          </div>
           <p v-if="manager.error" class="mb-3 rounded-lg bg-red-50 p-3 font-bold text-red-700">{{ manager.error }}</p>
           <label v-for="item in manager.items" :key="item.id" class="mb-2 grid min-h-14 gap-2 rounded-lg border p-3 dark:border-stone-700 sm:grid-cols-[1fr_14rem] sm:items-center">
             <span class="min-w-0"><b class="block truncate">{{ item.name }}</b><small class="block truncate text-stone-500">{{ item.phone }} · {{ item.email || '-' }}</small></span>
-            <select v-model="item.selectedTypeId" class="h-10 min-w-0 rounded-lg border bg-transparent px-2 font-bold" @change="setManagerMembership(item)"><option v-for="type in memberTypes.filter(type => type.active || type.id === item.selectedTypeId)" :key="type.id" :value="type.id">{{ type.name }}</option></select>
+            <select :disabled="batch.all || manager.saving" v-model="item.selectedTypeId" class="h-10 min-w-0 rounded-lg border bg-transparent px-2 font-bold" @change="setManagerMembership(item)"><option v-for="type in memberTypes.filter(type => type.active || type.id === item.selectedTypeId)" :key="type.id" :value="type.id">{{ type.name }}</option></select>
           </label>
           <p v-if="!manager.loading && !manager.items.length" class="p-8 text-center text-stone-500">ไม่พบรายชื่อ</p>
         </div>
@@ -331,7 +351,7 @@ onUnmounted(() => { clearTimeout(searchTimer); clearTimeout(managerSearchTimer) 
           <span class="text-sm font-black">หน้า {{ manager.page }} / {{ Math.max(1, Math.ceil(manager.total/manager.pageSize)) }} · {{ manager.total }} คน</span>
           <button class="rounded-lg border px-3 py-2 font-bold disabled:opacity-40" :disabled="manager.page >= Math.ceil(manager.total/manager.pageSize)" @click="loadManager(manager.page+1)">ถัดไป</button>
         </div>
-        <footer class="grid grid-cols-2 gap-2 border-t p-3 dark:border-stone-700"><button class="h-11 rounded-lg border font-bold" :disabled="manager.saving" @click="closeManager">ยกเลิก</button><button class="h-11 rounded-lg bg-court-500 font-black text-white disabled:opacity-50" :disabled="manager.saving" @click="saveManager">{{ manager.saving ? 'กำลังบันทึก...' : 'บันทึก' }}</button></footer>
+        <footer class="grid grid-cols-2 gap-2 border-t p-3 dark:border-stone-700"><button class="h-11 rounded-lg border font-bold" :disabled="manager.saving" @click="closeManager">ยกเลิก</button><button class="h-11 rounded-lg bg-court-500 font-black text-white disabled:opacity-50"  :disabled="manager.saving || manager.loading || (batch.all && !batch.target)" @click="saveManager">{{ manager.saving ? 'กำลังบันทึก...' : batch.all ? 'เปลี่ยนประเภท '+manager.total+' คน' : 'บันทึก' }}</button></footer>
       </section>
     </div>
     <div v-if="detail" class="fixed inset-0 z-50 grid place-items-end bg-black/50 p-3 sm:place-items-center" role="dialog" aria-modal="true" aria-labelledby="member-detail-title" @click.self="detail=null" @keydown.esc="detail=null">
@@ -414,7 +434,7 @@ onUnmounted(() => { clearTimeout(searchTimer); clearTimeout(managerSearchTimer) 
         </div>
       </form>
     </div>
-    <div v-if="modal" class="fixed inset-0 z-50 grid place-items-end bg-black/50 p-3 sm:place-items-center" @click.self="modal=null"><form class="w-full max-w-md rounded-xl bg-white p-4 dark:bg-stone-900" @submit.prevent="save"><div class="flex justify-between"><h2 class="text-xl font-black">{{ modal.id ? 'แก้ไขสมาชิก' : 'ลงทะเบียนสมาชิก' }}</h2><button type="button" @click="modal=null"><X class="h-5 w-5" /></button></div><div class="mt-4 grid gap-3"><div v-if="modal.id" class="flex items-center gap-3 rounded-xl border p-3 dark:border-stone-700"><span class="grid h-20 w-20 shrink-0 place-items-center overflow-hidden rounded-full bg-court-500/10 text-court-700"><img v-if="modal.avatarUrl" :src="modal.avatarUrl" alt="รูปโปรไฟล์" class="h-full w-full object-cover" /><UserRound v-else class="h-8 w-8" /></span><div class="min-w-0 flex-1"><b>รูปโปรไฟล์</b><p class="text-xs text-stone-500">ไม่เกิน 5 MB · บีบเหลือไม่เกิน 720px</p><div class="mt-2 flex gap-2"><label class="inline-flex h-9 cursor-pointer items-center gap-1 rounded-lg bg-court-500 px-3 text-sm font-black text-white" :class="avatarUploading && 'pointer-events-none opacity-60'"><ImagePlus class="h-4 w-4" />เลือกรูป<input class="sr-only" type="file" accept="image/jpeg,image/png,image/webp" data-testid="admin-member-avatar-input" :disabled="avatarUploading" @change="uploadAvatar" /></label><button v-if="modal.avatarUrl" type="button" class="h-9 rounded-lg border border-red-200 px-3 text-sm font-black text-red-700" :disabled="avatarUploading" @click="deleteAvatar">ลบ</button></div></div></div><label class="grid gap-1 text-sm font-bold">ชื่อ<input v-model="modal.name" required :maxlength="modal.id && (memberNameChanged || memberNameLength <= 30) ? 30 : undefined" class="h-11 rounded-lg border bg-transparent px-3" /><span v-if="modal.id" class="flex justify-between text-xs" :class="memberNameTooLong ? 'text-red-600' : 'text-stone-500'"><span>{{ memberNameTooLong ? 'ชื่อสมาชิกต้องไม่เกิน 30 ตัวอักษร' : 'จำกัด 30 ตัวอักษรเมื่อเปลี่ยนชื่อ' }}</span><span>{{ memberNameLength }}/30</span></span></label><label class="grid gap-1 text-sm font-bold">เบอร์โทร<input v-model="modal.phone" required inputmode="tel" class="h-11 rounded-lg border bg-transparent px-3" /></label><label class="grid gap-1 text-sm font-bold">ประเภท<select v-model="modal.memberTypeId" required class="h-11 rounded-lg border bg-transparent px-3"><option v-for="type in memberTypes.filter(type => type.active || type.id === modal.memberTypeId)" :key="type.id" :value="type.id">{{ type.name }}</option></select></label><label v-if="modal.id" class="flex items-center gap-2 font-bold"><input v-model="modal.active" type="checkbox" />เปิดใช้งาน</label><button class="h-11 rounded-lg bg-court-500 font-black text-white disabled:cursor-not-allowed disabled:opacity-50" :disabled="memberNameTooLong">บันทึก</button></div></form></div>
+    <div v-if="modal" class="fixed inset-0 z-50 grid place-items-end bg-black/50 p-3 sm:place-items-center" @click.self="modal=null"><form class="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl bg-white p-4 dark:bg-stone-900" @submit.prevent="save"><div class="flex justify-between"><h2 class="text-xl font-black">{{ modal.id ? 'แก้ไขสมาชิก' : 'ลงทะเบียนสมาชิก' }}</h2><button type="button" @click="modal=null"><X class="h-5 w-5" /></button></div><div class="mt-4 grid gap-3"><div v-if="modal.id" class="flex items-center gap-3 rounded-xl border p-3 dark:border-stone-700"><span class="grid h-20 w-20 shrink-0 place-items-center overflow-hidden rounded-full bg-court-500/10 text-court-700"><img v-if="modal.avatarUrl" :src="modal.avatarUrl" alt="รูปโปรไฟล์" class="h-full w-full object-cover" /><UserRound v-else class="h-8 w-8" /></span><div class="min-w-0 flex-1"><b>รูปโปรไฟล์</b><p class="text-xs text-stone-500">ไม่เกิน 5 MB · บีบเหลือไม่เกิน 720px</p><div class="mt-2 flex gap-2"><label class="inline-flex h-9 cursor-pointer items-center gap-1 rounded-lg bg-court-500 px-3 text-sm font-black text-white" :class="avatarUploading && 'pointer-events-none opacity-60'"><ImagePlus class="h-4 w-4" />เลือกรูป<input class="sr-only" type="file" accept="image/jpeg,image/png,image/webp" data-testid="admin-member-avatar-input" :disabled="avatarUploading" @change="uploadAvatar" /></label><button v-if="modal.avatarUrl" type="button" class="h-9 rounded-lg border border-red-200 px-3 text-sm font-black text-red-700" :disabled="avatarUploading" @click="deleteAvatar">ลบ</button></div></div></div><label class="grid gap-1 text-sm font-bold">ชื่อ<input v-model="modal.name" required :maxlength="modal.id && (memberNameChanged || memberNameLength <= 30) ? 30 : undefined" class="h-11 rounded-lg border bg-transparent px-3" /><span v-if="modal.id" class="flex justify-between text-xs" :class="memberNameTooLong ? 'text-red-600' : 'text-stone-500'"><span>{{ memberNameTooLong ? 'ชื่อสมาชิกต้องไม่เกิน 30 ตัวอักษร' : 'จำกัด 30 ตัวอักษรเมื่อเปลี่ยนชื่อ' }}</span><span>{{ memberNameLength }}/30</span></span></label><label class="grid gap-1 text-sm font-bold">เบอร์โทร<input v-model="modal.phone" required inputmode="tel" class="h-11 rounded-lg border bg-transparent px-3" /></label><label class="grid gap-1 text-sm font-bold">ประเภท<select v-model="modal.memberTypeId" required class="h-11 rounded-lg border bg-transparent px-3"><option v-for="type in memberTypes.filter(type => type.active || type.id === modal.memberTypeId)" :key="type.id" :value="type.id">{{ type.name }}</option></select></label><MemberPrivate v-if="modal.id" :key="modal.id" :api-request="apiRequest" :url="`/api/admin/members/${modal.id}/private`" /><label v-if="modal.id" class="flex items-center gap-2 font-bold"><input v-model="modal.active" type="checkbox" />เปิดใช้งาน</label><button class="h-11 rounded-lg bg-court-500 font-black text-white disabled:cursor-not-allowed disabled:opacity-50" :disabled="memberNameTooLong">บันทึก</button></div></form></div>
     <div v-if="typeManager.open" class="fixed inset-0 z-[60] grid place-items-end bg-black/50 p-3 sm:place-items-center" @click.self="typeManager.open=false"><section class="max-h-[90dvh] w-full max-w-xl overflow-auto rounded-xl bg-white p-4 dark:bg-stone-900"><div class="flex items-start justify-between gap-3"><div><p class="text-sm font-black text-court-700">ระบบสมาชิก</p><h2 class="text-xl font-black">จัดการประเภทสมาชิก</h2></div><button class="grid h-9 w-9 place-items-center rounded-lg border" @click="typeManager.open=false"><X class="h-5 w-5" /></button></div><form class="mt-4 flex gap-2" @submit.prevent="createMemberType"><input v-model="typeManager.name" required maxlength="80" class="h-11 min-w-0 flex-1 rounded-lg border bg-transparent px-3" placeholder="ชื่อประเภทใหม่" /><button class="h-11 rounded-lg bg-court-500 px-4 font-black text-white disabled:opacity-50" :disabled="typeManager.saving">เพิ่ม</button></form><p v-if="typeManager.error" class="mt-3 rounded-lg bg-red-50 p-3 font-bold text-red-700">{{ typeManager.error }}</p><div class="mt-4 grid gap-2"><article v-for="type in memberTypes" :key="type.id" class="rounded-lg border p-3 dark:border-stone-700"><div class="flex flex-wrap items-center gap-2"><input v-if="typeManager.editingId===type.id" v-model="type.name" class="h-10 min-w-0 flex-1 rounded-lg border bg-transparent px-2" /><b v-else class="min-w-0 flex-1 truncate">{{ type.name }}</b><span v-if="type.system" class="rounded bg-court-500/10 px-2 py-1 text-xs font-black text-court-700">ประเภทหลัก</span><button v-if="typeManager.editingId===type.id" class="rounded-lg border px-3 py-2 font-bold" @click="updateMemberType(type,{name:type.name})">บันทึก</button><button v-else class="rounded-lg border px-3 py-2 font-bold disabled:opacity-40" :disabled="type.inUse && !type.system" @click="typeManager.editingId=type.id">แก้ชื่อ</button><button v-if="!type.system" class="rounded-lg border px-3 py-2 font-bold disabled:opacity-40" :disabled="type.inUse" @click="updateMemberType(type,{active:!type.active})">{{ type.active ? 'ปิดใช้' : 'เปิดใช้' }}</button><button v-if="!type.system" class="rounded-lg border border-red-200 px-3 py-2 font-bold text-red-700 disabled:opacity-40" :disabled="type.inUse" @click="deleteMemberType(type)">ลบ</button></div><p class="mt-1 text-xs font-semibold text-stone-500">{{ type.inUse ? 'มีสมาชิกใช้งานอยู่ จึงล็อกการจัดการ' : type.hasHistory ? 'มีประวัติการใช้งาน ลบแล้วจะซ่อนโดยไม่ทำลายประวัติ' : 'ยังไม่เคยถูกใช้งาน' }}</p></article></div></section></div>
     <div v-if="confirmDelete" class="fixed inset-0 z-50 grid place-items-center bg-black/50 p-3"><div class="w-full max-w-sm rounded-xl bg-white p-4 dark:bg-stone-900"><h2 class="text-xl font-black">ยืนยันการลบ</h2><p class="mt-2">ลบ {{ confirmDelete.name }}? หากมีประวัติ ระบบจะปิดใช้งานแทน</p><div class="mt-4 grid grid-cols-2 gap-2"><button class="h-11 rounded-lg border" @click="confirmDelete=null">ยกเลิก</button><button class="h-11 rounded-lg bg-red-600 font-black text-white" @click="remove">ยืนยัน</button></div></div></div>
   </AdminWorkspace>

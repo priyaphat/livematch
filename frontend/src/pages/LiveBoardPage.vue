@@ -89,14 +89,14 @@ function removeThirdSet() {
         <p class="mt-2 text-stone-600 dark:text-stone-300">{{ shuttleSequenceText(match) }}</p>
       </details>
 
-      <div class="match-live-actions">
-        <button class="inline-flex h-10 items-center gap-2 rounded-md border border-stone-200 px-3 font-semibold disabled:cursor-not-allowed disabled:opacity-45 dark:border-stone-700" :disabled="isSessionReadOnly" @click="requestAddShuttle(match)">
+      <div class="match-live-actions" :class="{ 'has-return': match.shuttles > 1 }">
+        <button :aria-label="uiText('เพิ่มลูก')" class="inline-flex h-10 items-center gap-2 rounded-md border border-stone-200 px-3 font-semibold disabled:cursor-not-allowed disabled:opacity-45 dark:border-stone-700" :disabled="isSessionReadOnly" @click="requestAddShuttle(match)">
           <Plus class="h-4 w-4" />
-          {{ uiText('เพิ่มลูก') }}
+          <span>{{ uiText('เพิ่มลูก') }}</span>
         </button>
-        <button v-if="match.shuttles > 1" class="inline-flex h-10 items-center gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 font-semibold text-amber-800 disabled:cursor-not-allowed disabled:opacity-45 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300" :disabled="isSessionReadOnly" @click="requestReturnShuttle(match)">
+        <button v-if="match.shuttles > 1" :aria-label="uiText('คืนลูก')" class="inline-flex h-10 items-center gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 font-semibold text-amber-800 disabled:cursor-not-allowed disabled:opacity-45 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300" :disabled="isSessionReadOnly" @click="requestReturnShuttle(match)">
           <RotateCcw class="h-4 w-4" />
-          {{ uiText('คืนลูก') }}
+          <span>{{ uiText('คืนลูก') }}</span>
         </button>
         <button class="inline-flex h-10 items-center gap-2 rounded-md bg-court-500 px-4 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45" :disabled="isSessionReadOnly" @click="requestFinishMatch(match)">
           <Check class="h-4 w-4" />

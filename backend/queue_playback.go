@@ -76,6 +76,9 @@ func (a *app) watchQueuePlayback(w http.ResponseWriter, r *http.Request, id stri
 	w.Header().Set("Cache-Control", "no-store")
 	wake, unsubscribe := a.queueSignals.listen(id, "")
 	defer unsubscribe()
+	rankWake, unsubscribeRank := a.queueSignals.listen(id, "rank")
+	defer unsubscribeRank()
+	rankChanged := false
 	latest, err := a.loadQueueAnnouncement(r.Context(), id)
 	if err != nil {
 		http.NotFound(w, r)
@@ -86,6 +89,8 @@ func (a *app) watchQueuePlayback(w http.ResponseWriter, r *http.Request, id stri
 		select {
 		case <-r.Context().Done():
 			return
+		case <-rankWake:
+			rankChanged = true
 		case <-wake:
 		case <-time.After(5 * time.Second):
 		}
@@ -98,7 +103,7 @@ func (a *app) watchQueuePlayback(w http.ResponseWriter, r *http.Request, id stri
 		writeJSON(w, 500, map[string]string{"error": "queue unavailable"})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"queueAnnouncement": latest, "queuePlayback": p})
+	writeJSON(w, 200, map[string]any{"queueAnnouncement": latest, "queuePlayback": p, "rankChanged": rankChanged})
 }
 
 // Only a session owner can move the head of the queue. Expire abandoned

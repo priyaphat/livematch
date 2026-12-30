@@ -2870,7 +2870,7 @@ describe('LiveMatch app', () => {
       async decode() {}
     })
     const state = reactive(sessionStatePayload('liveMatch'))
-    state.players = [{ id: 1, name: 'Ann', avatarUrl: '/photo.jpg' }, { id: 2, name: 'Bob' }]
+    state.players = [{ id: 1, name: 'Ann', avatarUrl: '/photo.jpg', rank: 'gold' }, { id: 2, name: 'Bob', rank: 'bronze' }]
     const wrapper = mount(SharedQueuePage, {
       props: { state, share: { loading: false }, playerName: id => state.players[id - 1].name, matchLevelLabel: () => 'A' }
     })
@@ -2897,12 +2897,86 @@ describe('LiveMatch app', () => {
       await phase('preparing')
       expect(wrapper.emitted('photos-ready')).toEqual([[5]])
       await phase('playing')
+      expect(wrapper.find('.rank-gold img').exists()).toBe(true)
+      expect(wrapper.find('.match-showcase-nameplate small').exists()).toBe(false)
+      state.players[0].rank = 'vip'
+      await flushPromises()
+      expect(wrapper.get('.rank-vip img').attributes('src')).toBe('/photo.jpg')
+      expect(wrapper.emitted('photos-ready')).toEqual([[5]])
+      expect(wrapper.find('.rank-bronze .avatar').exists()).toBe(true)
+      expect(wrapper.findAll('.rank-frame')).toHaveLength(2)
       expect(wrapper.findAll('.avatar')).toHaveLength(1)
       await phase('done')
       await vi.advanceTimersByTimeAsync(4999)
       expect(wrapper.find('.match-start-showcase').exists()).toBe(true)
       await vi.advanceTimersByTimeAsync(1)
       expect(wrapper.find('.match-start-showcase').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+
+  it('preloads the next court’s wolf and turn without fetching its player photos', async () => {
+    const urls = []
+    vi.stubGlobal('Image', class {
+      set src(url) { urls.push(url) }
+    })
+    const state = reactive(sessionStatePayload('liveMatch'))
+    state.players = ['vip', 'bronze', 'platinum', 'silver'].map((rank, i) => ({
+      id: i + 1, rank, avatarUrl: '/qa-photo-' + i
+    }))
+    state.queue = [{ id: 1, a1: 1, b1: 2 }, { id: 2, a1: 3, b1: 4 }]
+    const wrapper = mount(SharedQueuePage, {
+      props: { state, share: { loading: false }, playerName: String, matchLevelLabel: () => '' }
+    })
+    try {
+      for (const name of ['run-vip', 'run-platinum', 'turn-platinum']) {
+        expect(urls.filter(url => url.includes(name))).toHaveLength(1)
+      }
+      expect(urls).toContain('/qa-photo-0')
+      expect(urls).not.toContain('/qa-photo-2')
+    } finally {
+      wrapper.unmount()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('uses one ready mascot per call, never waiting for a late sprite or replaying on rank changes', async () => {
+    vi.useFakeTimers()
+    const images = new Map()
+    vi.stubGlobal('Image', class {
+      set src(url) { images.set(url, this) }
+      async decode() {}
+    })
+    const state = reactive(sessionStatePayload('liveMatch'))
+    state.players = ['vip','platinum','bronze','gold'].map((rank,i)=>({ id:i+1, rank, name:'QA'+i }))
+    const wrapper = mount(SharedQueuePage, {
+      props: { state, share:{ loading:false }, playerName:String, matchLevelLabel:()=>'' }
+    })
+    try {
+      for(const [sequence,slots,tier] of [[1,[1,0,2,0],''],[2,[1,0,2,0],'vip'],[3,[2,0,3,0],'platinum'],[4,[3,0,4,0],'']]){
+        const phase = async phase => {
+          state.queuePlayback={sequence,slots,phase,court:String(sequence),matchId:sequence}
+          await flushPromises()
+        }
+        await phase('preparing')
+        for(const [src,img] of images) if(!src.includes('run-vip') || sequence!==1) await img.onload()
+        await flushPromises()
+        expect(wrapper.emitted('photos-ready').at(-1)).toEqual([sequence])
+        await phase('playing')
+        for(const img of images.values()) await img.onload()
+        await vi.advanceTimersByTimeAsync(700)
+        expect(wrapper.findAll('.runner')).toHaveLength(tier?1:0)
+        if(tier){
+          const el=wrapper.get('.runner.'+tier).element
+          await phase('playing')
+          expect(wrapper.get('.runner').element).toBe(el)
+        }
+        await phase('done')
+        await vi.advanceTimersByTimeAsync(4700)
+      }
     } finally {
       wrapper.unmount()
       vi.unstubAllGlobals()

@@ -1,3 +1,4 @@
+import { TelegramSettings } from './TelegramSettings';
 import { stagePOSImage } from '../api/auth';
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
@@ -25,6 +26,7 @@ import { printIminText, probeIminPrinter } from '../utils/iminPrinter';
 import { AppearanceSettings } from './AppearanceControl';
 import { SystemSelect } from './SystemSelect';
 import {
+  Send,
   Settings,
   Store,
   Monitor,
@@ -48,7 +50,7 @@ import {
   MonitorSmartphone,
 } from 'lucide-react';
 
-type SettingsTab = 'store' | 'stock' | 'customer-display' | 'printer' | 'tax' | 'permissions' | 'members' | 'activity';
+type SettingsTab = 'telegram' | 'store' | 'stock' | 'customer-display' | 'printer' | 'tax' | 'permissions' | 'members' | 'activity';
 type MemberRole = POSRole;
 
 const PERMISSION_LABELS = [
@@ -132,7 +134,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser }) => {
   const isAndroid = /Android/i.test(navigator.userAgent);
   const browserLabel = /EdgA\//i.test(navigator.userAgent) ? 'Microsoft Edge Android' : /Chrome\//i.test(navigator.userAgent) ? 'Chrome / Chromium' : navigator.userAgent.split(' ').slice(-1)[0] || 'ไม่ทราบ';
 
-  const settingsPayloadForTab = (tab: Exclude<SettingsTab, 'permissions' | 'members' | 'activity'>): Partial<StoreSettings> => {
+  const settingsPayloadForTab = (tab: Exclude<SettingsTab, 'telegram' | 'permissions' | 'members' | 'activity'>): Partial<StoreSettings> => {
     switch (tab) {
       case 'store':
         return {
@@ -270,7 +272,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser }) => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSavingSettings) return;
+    if (isSavingSettings || activeTab === 'telegram') return;
     setIsSavingSettings(true);
     try {
       if (activeTab === 'permissions') {
@@ -452,6 +454,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser }) => {
 
         {isOwner && (
           <>
+            <button onClick={() => setActiveTab('telegram')} className={"flex items-center gap-2 px-4 py-2 rounded-xl font-bold whitespace-nowrap " + (activeTab === 'telegram' ? 'pos-accent-fill bg-emerald-500 text-slate-950' : 'text-slate-600 dark:text-slate-400')}><Send className="size-4"/>Telegram</button>
             <button
               onClick={() => setActiveTab('permissions')}
               className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold whitespace-nowrap transition-all ${
@@ -487,7 +490,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser }) => {
       </div>
 
       {/* TAB CONTENTS */}
-      <form data-pos-editing={isFormDirty ? 'true' : 'false'} onSubmit={handleSave} onChangeCapture={() => setIsFormDirty(true)} onClickCapture={(event) => { if ((event.target as HTMLElement).closest('button[type="button"]')) setIsFormDirty(true); }} className="space-y-6">
+      {activeTab === 'telegram' ? (isOwner && <TelegramSettings />) : <form data-pos-editing={isFormDirty ? 'true' : 'false'} onSubmit={handleSave} onChangeCapture={() => setIsFormDirty(true)} onClickCapture={(event) => { if ((event.target as HTMLElement).closest('button[type="button"]')) setIsFormDirty(true); }} className="space-y-6">
         {/* TAB 1: STORE INFO */}
         {activeTab === 'store' && (
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-md space-y-4">
@@ -1156,7 +1159,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser }) => {
             <span>{isSavingSettings ? (activeTab === 'stock' ? 'กำลังบันทึกสต็อก...' : 'กำลังบันทึก...') : 'บันทึกการตั้งค่า (Save Settings)'}</span>
           </button>
         </div> : null}
-      </form>
+      </form>}
       {printerDocumentMode && (
         <section id="printer-test-document" className={formData.printerType === 'thermal_58mm' ? 'printer-test-58mm' : 'printer-test-80mm'} aria-hidden="true">
           <h1>{formData.storeName || 'LiveMatch POS'}</h1>

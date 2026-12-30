@@ -9,6 +9,7 @@ const categories = [
   { id: 'shuttlesRegular', label: 'ลูกแบดไม่หาร', unit: 'ลูก' },
   { id: 'shuttlesSplit', label: 'ลูกแบดหาร', unit: 'ลูก' },
   { id: 'shuttlesUnknown', label: 'ลูกแบดไม่ระบุการหาร', unit: 'ลูก' },
+  { id: 'entry', label: 'ค่าเข้าสนาม', unit: 'ครั้ง' },
   { id: 'booking', label: 'จองสนามสำเร็จ', unit: 'รายการ' },
 ]
 const dateParts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date())

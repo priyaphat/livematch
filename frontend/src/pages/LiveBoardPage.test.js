@@ -60,3 +60,17 @@ describe('LiveBoardPage shuttle stock', () => {
     expect(confirm.attributes('disabled')).toBeUndefined()
   })
 })
+
+it('keeps the actions on the selected row when multiple courts are playing',async()=>{
+  const props=pageProps()
+  props.ui.showShuttleModal=false
+  props.state.live.push({...props.state.live[0],id:13,court:'สนาม 2',shuttles:2})
+  const w=mount(LiveBoardPage,{props})
+  const cards=w.findAll('.match-court-grid article')
+  expect(cards).toHaveLength(2)
+  for(const [label,handler] of [['เพิ่มลูก','requestAddShuttle'],['คืนลูก','requestReturnShuttle'],['จบ','requestFinishMatch'],['ยกเลิก','requestCancelMatch']]){
+    await cards[1].findAll('button').find(b=>b.text().includes(label)).trigger('click')
+    expect(props[handler]).toHaveBeenCalledWith(expect.objectContaining({id:13}))
+  }
+  w.unmount()
+})

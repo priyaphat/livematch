@@ -164,7 +164,7 @@ const editableSettingsKeys = [
   "openTime", "closeTime", "intervalMinutes", "allowOvernight", "bookingPaused",
   "bookingAcceptanceEnabled", "bookingAcceptanceOpenTime", "bookingAcceptanceCloseTime",
   "allowPastBooking", "singleSlotPurchaseEnabled", "paymentQrMode", "promptPayType",
-  "promptPayId", "paymentQrImage", "promptPayReceiverName", "telegramBotToken", "telegramChatId",
+  "promptPayId", "paymentQrImage", "promptPayReceiverName", "telegramBotToken", "telegramChatId", "telegramSource", "telegramEnabled",
   "slipOKEnabled", "slipOKBranchId", "slipOKApiKey", "slipOKLimitEnabled", "slipOKMonthlyCap",
   "blockAccountEnabled", "blockDurationMinutes", "showBookerName", "logoData", "popupEnabled", "popupImage",
 ];
@@ -177,6 +177,8 @@ function paymentSettingsDraft(value = {}) {
     paymentQrImage: "",
     ...value,
     telegramBotToken: "",
+    telegramSource: value.telegramLink?.source || "",
+    telegramEnabled: value.telegramLink?.bookingOn ?? true,
     slipOKApiKey: "",
   };
   if (!["mobile", "national_id", "ewallet"].includes(draft.promptPayType)) {
@@ -998,6 +1000,18 @@ async function saveSettings() {
   settingsFormError.value = "";
   try {
     const payload = { ...settings };
+    if (changedSettingsKeys.value.some(key => key.startsWith("telegram"))) {
+      payload.telegramUpdate = {
+        source: settings.telegramSource,
+        revision: settings.telegramLink?.revision || 0,
+        enabled: settings.telegramEnabled,
+        botToken: settings.telegramSource === "pos" ? "" : settings.telegramBotToken,
+        chatId: settings.telegramChatId || "",
+      };
+    }
+    delete payload.telegramLink;
+    delete payload.telegramBotToken;
+    delete payload.telegramChatId;
     // Automatic incidents are account-scoped. IP blocking remains an explicit
     // action from an individual Blacklist incident only.
     payload.blockIPEnabled = false;
@@ -1039,6 +1053,9 @@ async function loadSlipOKQuota() {
   catch (error) { slipOKQuota.error = error.message || 'ตรวจสอบโควตาไม่สำเร็จ'; }
   finally { slipQuotaLoading.value = false; }
 }
+
+const bookingBotReady = computed(() => settings.telegramSource === "pos"
+  ? settings.telegramLink?.posConfigured : settings.telegramConfigured);
 
 async function checkTelegramConnection() {
   telegramCheckLoading.value = true;
@@ -2075,12 +2092,25 @@ onUnmounted(() => {
               </div>
             </section>
             <section class="court-panel settings-panel-wide">
-              <header class="court-panel-heading"><div class="court-heading-icon"><History class="h-5 w-5" /></div><div><h3>Telegram แจ้งเตือน</h3><p>เชื่อมต่อบอตสำหรับแจ้งเตือนรายการจองและสลิป</p></div><span class="court-mode-indicator" :class="{'is-dirty': !settings.telegramConfigured}">{{ settings.telegramConfigured ? 'ตั้งค่าบอตแล้ว' : 'ยังไม่เชื่อมต่อ' }}</span></header>
+              <header class="court-panel-heading"><div class="court-heading-icon"><History class="h-5 w-5" /></div><div><h3>Telegram แจ้งเตือน</h3><p>เชื่อมต่อบอตสำหรับแจ้งเตือนรายการจองและสลิป</p></div><span class="court-mode-indicator" :class="{'is-dirty': !bookingBotReady}">{{ bookingBotReady ? 'ตั้งค่าบอตแล้ว' : 'ยังไม่เชื่อมต่อ' }}</span></header>
               <div class="settings-card-body">
+                <div class="settings-fields">
+                  <label class="settings-toggle"><input v-model="settings.telegramEnabled" type="checkbox" role="switch" data-testid="booking-telegram-enabled" /><span><strong>รับแจ้งเตือน</strong><small>เฉพาะรายการจองสนามและสลิป</small></span></label>
+                  <label class="settings-toggle"><input type="checkbox" data-testid="booking-telegram-share" :checked="!!settings.telegramSource" @change="settings.telegramSource = $event.target.checked ? 'pos' : ''" /><span><strong>ใช้งานร่วมกัน</strong><small>ใช้บอตและกลุ่มเดียวกับ POS</small></span></label>
+                </div>
+                <div v-if="settings.telegramSource" class="settings-inset">
+                  <label class="court-field"><span>ใช้ Bot Token และ Chat ID จาก</span>
+                    <select v-model="settings.telegramSource"><option value="pos">POS</option><option value="booking">ระบบจองสนาม</option></select>
+                  </label>
+                  <p class="settings-small">ทั้งสองระบบจะเปลี่ยนตามต้นทาง กลุ่มนี้จะได้รับสลิปและปุ่มอนุมัติการจองด้วยเมื่อเปิดรับแจ้งเตือนจองสนาม</p>
+                </div>
+                <p v-if="settings.telegramSource === 'pos'" class="settings-small">{{ settings.telegramLink?.posConfigured ? 'Chat ID จาก POS · ' + settings.telegramLink.posChat : 'กรุณาตั้งค่า Telegram ใน POS ก่อน' }}</p>
+                <template v-else>
                 <div class="settings-fields"><label class="court-field"><span>Telegram Bot token</span><input v-model="settings.telegramBotToken" type="password" autocomplete="new-password" placeholder="เว้นว่างเพื่อใช้ค่าเดิม" /></label><label class="court-field"><span>Telegram Chat ID</span><input v-model="settings.telegramChatId" autocomplete="off" placeholder="กรอก Chat ID" /></label></div>
                 <div class="settings-action-row"><p class="settings-small">ตรวจสอบ Bot Token และดูข้อมูล Chat ID จากผลการเชื่อมต่อ</p><button type="button" class="court-secondary" :disabled="telegramCheckLoading || (!settings.telegramBotToken && !settings.telegramConfigured)" @click="checkTelegramConnection"><RefreshCw class="h-4 w-4" :class="telegramCheckLoading && 'animate-spin'" />{{ telegramCheckLoading ? 'กำลังตรวจสอบ...' : 'ตรวจสอบ Telegram · getUpdates' }}</button></div>
                 <pre v-if="telegramCheckResult" class="settings-json">{{ JSON.stringify(telegramCheckResult, null, 2) }}</pre>
                 <p v-if="telegramCheckError" class="settings-inline-error" role="alert">{{ telegramCheckError }}</p>
+                </template>
               </div>
             </section>
           </div>

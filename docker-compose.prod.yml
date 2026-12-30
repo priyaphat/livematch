@@ -54,6 +54,7 @@ services:
     environment:
       - APP_ENV=production
       - PORT=8080
+      - LIVEMATCH_PURGE_UNUSED_MEMBERS=${LIVEMATCH_PURGE_UNUSED_MEMBERS:-false}
       - DATABASE_URL=postgres://livematch:${POSTGRES_PASSWORD:?set the current PostgreSQL role password in .env}@postgres:5432/livematch?sslmode=disable
       - APP_BASE_URL=${APP_BASE_URL:-https://badmintonphrae.club}
       - POS_BASE_URL=${POS_BASE_URL:-https://pos.badmintonphrae.club}

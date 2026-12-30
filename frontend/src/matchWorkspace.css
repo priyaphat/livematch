@@ -50,12 +50,23 @@
 .match-queue-card .match-queue-actions select { min-width: 130px; flex: 1 1 130px; }
 .match-queue-card .match-queue-actions button { flex: 0 0 auto; white-space: nowrap; }
 .match-queue-card h2, .match-live-card h2 { overflow-wrap: anywhere; }
-.match-court-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 410px), 1fr)); gap: 14px; }
+.match-court-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .match-live-card { display: flex; flex-direction: column; gap: 12px; }
 .match-live-card .match-live-team-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
 .match-live-team-grid > div { overflow-wrap: anywhere; border-radius: 6px; border: 1px solid var(--lm-border); background: var(--lm-bg-soft); padding: 12px; }
-.match-live-card .match-live-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; margin-top: auto; }
-.match-live-actions > button { justify-content: center; }
+.match-live-card .match-live-actions {
+  display: grid;
+  grid-template-columns: minmax(0,2fr) repeat(2,minmax(0,5fr));
+  gap: 6px;
+  margin-top: auto;
+  container-type: inline-size;
+}
+.match-live-card .match-live-actions.has-return { grid-template-columns: repeat(2,minmax(0,2fr)) repeat(2,minmax(0,4fr)); }
+.match-live-actions > button { justify-content: center; min-width: 0; min-height: 44px; padding-inline: 2px; white-space: nowrap; }
+@container (max-width: 620px) {
+  .match-live-actions > button span { display: none; }
+  .match-live-actions > button { gap: 3px; font-size: 14px; }
+}
 .match-live-header .match-heading-count strong { color: var(--match-deep); }
 .match-member-entry { align-items: start; }
 .match-member-share { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); align-items: center; gap: 12px; }

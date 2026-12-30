@@ -1,11 +1,20 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import RankRunner from './RankRunner.vue'
+import { frames } from '../rankFrames'
 import { t } from '../i18n'
 import portraits from '../assets/queue-players.webp'
 import arena from '../assets/queue-elements.jpg'
 
-const props = defineProps({ motionUrl: String, match: { type: Object, required: true } })
-// Keep the poster for this call if the loop was still loading at the start.
+const props = defineProps({ mascot: String, rankEnabled: Boolean, motionUrl: String, match: { type: Object, required: true } })
+const runner = ref('')
+// Keep the entrance delay independent of layout and image loading.
+watch(() => props.mascot, (tier, _, cleanup) => {
+  runner.value = ''
+  if (!tier || window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return
+  const timer = setTimeout(() => { runner.value = tier }, 250)
+  cleanup(() => clearTimeout(timer))
+}, { immediate:true })
 const clip = props.motionUrl
 const playing = ref(false)
 const broken = ref(new Set())
@@ -21,7 +30,7 @@ const court = computed(() => {
 </script>
 
 <template>
-  <section class="match-start-showcase" role="status" aria-live="assertive" data-testid="match-start-showcase"
+  <section class="match-start-showcase" :class="{ ranked:rankEnabled, 'has-mascot':rankEnabled && mascot }" role="status" aria-live="assertive" data-testid="match-start-showcase"
     :style="{ '--arena': 'url(' + arena + ')' }">
     <video v-if="clip && motionUrl" :src="clip" aria-hidden="true" autoplay muted loop playsinline
       :class="{ playing }" @playing="playing = true" @error="playing = false" />
@@ -40,14 +49,17 @@ const court = computed(() => {
         </div>
         <div class="team" :class="'side-' + side">
           <article v-for="player in players" :key="player.slot" class="match-showcase-player">
-            <div class="portrait">
-              <span v-if="!player.avatarUrl || broken.has(player.slot)" class="avatar" :class="player.slot"
-                :style="{ backgroundImage: 'url(' + portraits + ')' }"></span>
-              <img v-else class="match-showcase-portrait-image" :src="player.avatarUrl" alt=""
-                data-local-fallback decoding="async" @error="broken.add(player.slot)" />
+            <div class="portrait" :class="player.rank && 'rank-'+player.rank">
+              <div class="photo-window">
+                <span v-if="!player.avatarUrl || broken.has(player.slot)" class="avatar" :class="player.slot"
+                  :style="{ backgroundImage: 'url(' + portraits + ')' }"></span>
+                <img v-else class="match-showcase-portrait-image" :src="player.avatarUrl" alt=""
+                  data-local-fallback decoding="async" @error="broken.add(player.slot)" />
+              </div>
+              <span v-if="player.rank" class="rank-frame" :style="{ backgroundImage: 'url(' + frames[player.rank] + ')' }" :aria-label="player.rank"></span>
             </div>
             <div class="match-showcase-nameplate">
-              <small>{{ player.slot }}</small>
+              <small v-if="!rankEnabled">{{ player.slot }}</small>
               <strong :class="{ long: player.name.length > 11, extra: player.name.length > 20 }">{{ player.name }}</strong>
             </div>
           </article>
@@ -55,6 +67,7 @@ const court = computed(() => {
         </div>
       </template>
     </div>
+    <RankRunner v-if="rankEnabled && runner" :tier="runner" />
     <footer>{{ t('กรุณาไปที่สนาม', 'PLEASE REPORT TO COURT') }}</footer>
   </section>
 </template>
@@ -82,7 +95,7 @@ header p::before, header p::after, footer::before, footer::after, small::before,
 header p::after, footer::after, small::after { transform: scaleX(-1); color: #55dfff; }
 header b { color: #ffbd67; }
 header h2 { font-size: min(9.8vmin, 8vw); line-height: 1.4; overflow-wrap: anywhere; }
-footer { bottom: 4%; }
+footer { bottom: 1%; }
 .match-showcase-lineup {
   display: grid; grid-template-columns: 1fr 14% 1fr; align-items: center;
   position: absolute; inset: 19% 1% 12%;
@@ -130,7 +143,7 @@ small::before, small::after { color: var(--edge); height: 2px; width: 5vw; box-s
 strong { font-size: min(5.4vmin, 3.35vw); line-height: 1.3; overflow-wrap: anywhere; max-width: 100%; }
 strong.long { font-size: min(3.8vmin, 2.15vw); }
 strong.extra { font-size: min(3vmin, 1.65vw); }
-.impact { position: relative; margin: -3vh -15% 0; z-index: 1; }
+.impact { position: relative; margin: -3vh 9% 0; z-index: 1; }
 .metal { position: relative; aspect-ratio: 342/238; background: url('../assets/queue-vs.svg') center / contain no-repeat; }
 .metal::after {
   content: ""; position: absolute; inset: 16% 8% auto auto; width: 36%; height: 2.5%;
@@ -148,7 +161,7 @@ strong.extra { font-size: min(3vmin, 1.65vw); }
   .match-showcase-lineup--singles .match-showcase-player { width: 100%; height: 100%; }
   .match-showcase-lineup--singles .portrait { bottom: 26%; }
   .match-showcase-lineup--singles .match-showcase-nameplate { top: 71%; }
-  .impact { margin-inline: -37%; }
+  .impact { margin-inline: -4%; }
   strong { font-size: 4.1vw; }
   strong.long { font-size: 2.6vw; }
   strong.extra { font-size: 2.1vw; }
@@ -219,4 +232,57 @@ strong.extra { font-size: min(3vmin, 1.65vw); }
   to { opacity: 0; transform: translateX(var(--from)) scale(1.3); }
 }
 @keyframes retreat { to { transform: scale(.25) rotate(-6deg); } }
+.portrait[class*="rank-"] {
+  inset:auto 0 26%; width:min(84%,34vh); height:auto; aspect-ratio:2/3;
+  margin:auto; mask-image:none;
+  --opening:13.8% 9.6% 7.4%;
+}
+.portrait.rank-silver { --opening:15.3% 9.4% 9% }
+.portrait.rank-gold { --opening:14% 9% 8.4% }
+.portrait.rank-platinum { --opening:16.4% 11% 9.4% }
+.portrait.rank-vip { --opening:20% 11% 13.9% }
+.match-showcase-lineup--singles .portrait[class*="rank-"] { bottom:30%; width:min(88%,32vh) }
+@media (max-aspect-ratio:6/5) {
+  .match-showcase-lineup:not(.match-showcase-lineup--singles) .portrait[class*="rank-"] {width:min(80%,17vh)}
+  .match-showcase-lineup--singles .portrait[class*="rank-"] { width:min(78%,31vh) }
+}
+.portrait[class*="rank-"] :is(.avatar,.match-showcase-portrait-image) { mask-image:none }
+.portrait[class*="rank-"] .match-showcase-portrait-image {
+  width:100%;height:100%;inset:0;object-fit:cover;
+}
+.portrait[class*="rank-"] .photo-window {position:absolute;inset:var(--opening);overflow:hidden}
+.portrait[class*="rank-"] .photo-window .avatar {
+  inset:0 auto 0 50%;transform:translateX(-50%);width:auto;height:100%;aspect-ratio:1;
+}
+.portrait[class*="rank-"]::after{display:none}
+.rank-frame {position:absolute;inset:0;pointer-events:none;background:center/contain no-repeat}
+.rank-frame::after { content:'';position:absolute;top:9%;left:47.5%;width:5%;aspect-ratio:1;background:#fff;clip-path:polygon(50% 0,58% 42%,100% 50%,58% 58%,50% 100%,42% 58%,0 50%,42% 42%);animation:rank-glint 3s ease-in-out infinite }
+.rank-gold .rank-frame::after,.rank-platinum .rank-frame::after {width:10%;left:45%;top:6%}
+@keyframes rank-glint {0%,40%,100%{opacity:0;transform:scale(.4)}55%{opacity:1;transform:scale(1.6) rotate(45deg)}}
+@media(prefers-reduced-motion:reduce){.rank-frame::after{animation:none}}
+
+.ranked header{top:1%}
+.ranked header h2{font-size:min(8vmin,7vw);line-height:1.18}
+/* Overlay the lower frame edges. Names and the court prompt stay in front. */
+.ranked .runner{position:absolute;inset:auto 0 1%;height:30%;z-index:2;pointer-events:none}
+.ranked .match-showcase-nameplate,.ranked footer{z-index:3;text-shadow:0 .06em .12em #000,0 0 .35em #000,0 0 .6em #030712}
+.ranked .impact{z-index:3}
+@media(min-aspect-ratio: 1201/1000){
+  .ranked .match-showcase-lineup{inset:13% 1% 6%;grid-template-columns:1fr 12% 1fr}
+  .ranked .team{gap:min(1vw,24px)}
+  .ranked .match-showcase-player{width:min(48.5%,37.6vh)}
+  .ranked .match-showcase-lineup--singles .match-showcase-player{width:70%}
+  .ranked .portrait[class*="rank-"]{width:min(100%,37.6vh);bottom:30%}
+  .ranked .match-showcase-nameplate{top:71%}
+  .ranked .impact{margin-top:-12vh}
+  .ranked .portrait:not([class*="rank-"]){bottom:30%;height:min(70%,26vw)}
+}
+@media(max-aspect-ratio:6/5){
+  .ranked .match-showcase-lineup{inset:13% 1% 16%}
+  .ranked .match-showcase-lineup:not(.match-showcase-lineup--singles) .portrait[class*="rank-"]{width:min(78%,17.3vh)}
+  .ranked .match-showcase-lineup--singles .portrait[class*="rank-"]{width:min(86%,33vh)}
+  .ranked strong{font-size:min(3.8vw,3.8vh)}
+  .ranked strong.long{font-size:min(2.4vw,2.6vh)}
+  .ranked strong.extra{font-size:min(1.95vw,2vh)}
+}
 </style>

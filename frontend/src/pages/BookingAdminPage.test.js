@@ -196,6 +196,28 @@ describe('BookingAdminPage', () => {
     wrapper.unmount()
   })
 
+  it('uses the POS destination without copying its credentials and can mute booking separately', async () => {
+    const apiRequest = vi.fn(async () => structuredClone(overview({
+      telegramChatId: '123', telegramConfigured: true,
+      telegramLink: { revision: 4, source: '', posChat: '456', posConfigured: true, bookingOn: true }
+    })))
+    const wrapper = mount(BookingAdminPage, { props: { apiRequest } })
+    await vi.waitFor(() => expect(wrapper.text()).toContain('ตารางการจองสนาม'))
+    const click = label => wrapper.findAll('button').find(btn => btn.text().includes(label)).trigger('click')
+    await click('ตั้งค่า')
+    await click('การรับชำระ')
+    await wrapper.get('[data-testid="booking-telegram-share"]').setValue(true)
+    expect(wrapper.text()).toContain('Chat ID จาก POS · 456')
+    expect(wrapper.text()).not.toContain('getUpdates')
+    await wrapper.get('[data-testid="booking-telegram-enabled"]').setValue(false)
+    await click('บันทึกตั้งค่า')
+    const save = apiRequest.mock.calls.find(([url, options]) => url.endsWith('/settings') && options?.method === 'PUT')
+    const data = JSON.parse(save[1].body)
+    expect(data.telegramUpdate).toEqual({ source: 'pos', revision: 4, enabled: false, chatId: '123', botToken: '' })
+    expect(data).not.toHaveProperty('telegramLink')
+    wrapper.unmount()
+  })
+
   it('checks Telegram getUpdates and renders the returned JSON without saving the token', async () => {
     const apiRequest = vi.fn((url, options) => {
       if (url === '/api/admin/booking/telegram-check') {

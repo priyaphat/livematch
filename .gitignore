@@ -45,3 +45,6 @@ postgres-data/
 
 tournament/qa-artifacts
 tournament.zip
+
+.tmp
+qa

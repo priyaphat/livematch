@@ -1,4 +1,5 @@
 <script setup>
+import MemberPrivate from '../components/MemberPrivate.vue'
 import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
 import {
   ArrowLeft,
@@ -348,6 +349,7 @@ onUnmounted(() => {
           </div>
           <p v-if="saveError" class="profile-alert" role="alert">{{ saveError }}</p>
           <p v-if="saveStatus" class="profile-save-status" role="status">{{ saveStatus }}</p>
+          <MemberPrivate :api-request="apiRequest" :url="`/api/profile/${token}/private`" />
           <div class="profile-form-actions">
             <button class="profile-outline-action" type="button" :disabled="!profileChanged || saving" @click="resetProfileForm">ยกเลิก</button>
             <button class="booking-primary-button" type="submit" :disabled="profileNameTooLong || saving"><RefreshCw v-if="saving" class="h-4 w-4 animate-spin" /><Save v-else class="h-4 w-4" />{{ saving ? 'กำลังบันทึก...' : 'บันทึกข้อมูล' }}</button>

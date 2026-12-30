@@ -366,43 +366,44 @@ func (a *app) deleteMemberType(w http.ResponseWriter, r *http.Request, adminID, 
 }
 
 type bookingSettingsRecord struct {
-	AdminID                    string `json:"-"`
-	PublicToken                string `json:"publicToken"`
-	OpenTime                   string `json:"openTime"`
-	CloseTime                  string `json:"closeTime"`
-	IntervalMinutes            int    `json:"intervalMinutes"`
-	AllowOvernight             bool   `json:"allowOvernight"`
-	UseSamePrice               bool   `json:"useSamePrice"`
-	PromptPayType              string `json:"promptPayType"`
-	PromptPayID                string `json:"promptPayId"`
-	PromptPayReceiverName      string `json:"promptPayReceiverName"`
-	BankAccountNumber          string `json:"-"`
-	PaymentQRMode              string `json:"paymentQrMode"`
-	PaymentQRImage             string `json:"paymentQrImage,omitempty"`
-	PaymentQRImageURL          string `json:"paymentQrImageUrl,omitempty"`
-	LogoData                   string `json:"logoData,omitempty"`
-	LogoURL                    string `json:"logoUrl,omitempty"`
-	TelegramChatID             string `json:"telegramChatId"`
-	TelegramConfigured         bool   `json:"telegramConfigured"`
-	TelegramWebhookURL         string `json:"telegramWebhookUrl"`
-	BookingPaused              bool   `json:"bookingPaused"`
-	BookingAcceptanceEnabled   bool   `json:"bookingAcceptanceEnabled"`
-	BookingAcceptanceOpenTime  string `json:"bookingAcceptanceOpenTime"`
-	BookingAcceptanceCloseTime string `json:"bookingAcceptanceCloseTime"`
-	AllowPastBooking           bool   `json:"allowPastBooking"`
-	SingleSlotPurchaseEnabled  bool   `json:"singleSlotPurchaseEnabled"`
-	PopupEnabled               bool   `json:"popupEnabled"`
-	ShowBookerName             bool   `json:"showBookerName"`
-	PopupImage                 string `json:"popupImage,omitempty"`
-	PopupRevision              string `json:"popupRevision"`
-	SlipOKEnabled              bool   `json:"slipOKEnabled"`
-	SlipOKBranchID             string `json:"slipOKBranchId"`
-	SlipOKAPIKeyMasked         string `json:"slipOKApiKeyMasked,omitempty"`
-	SlipOKMonthlyCap           int    `json:"slipOKMonthlyCap"`
-	SlipOKLimitEnabled         bool   `json:"slipOKLimitEnabled"`
-	BlockAccountEnabled        bool   `json:"blockAccountEnabled"`
-	BlockIPEnabled             bool   `json:"blockIPEnabled"`
-	BlockDurationMinutes       int    `json:"blockDurationMinutes"`
+	AdminID                    string        `json:"-"`
+	PublicToken                string        `json:"publicToken"`
+	OpenTime                   string        `json:"openTime"`
+	CloseTime                  string        `json:"closeTime"`
+	IntervalMinutes            int           `json:"intervalMinutes"`
+	AllowOvernight             bool          `json:"allowOvernight"`
+	UseSamePrice               bool          `json:"useSamePrice"`
+	PromptPayType              string        `json:"promptPayType"`
+	PromptPayID                string        `json:"promptPayId"`
+	PromptPayReceiverName      string        `json:"promptPayReceiverName"`
+	BankAccountNumber          string        `json:"-"`
+	PaymentQRMode              string        `json:"paymentQrMode"`
+	PaymentQRImage             string        `json:"paymentQrImage,omitempty"`
+	PaymentQRImageURL          string        `json:"paymentQrImageUrl,omitempty"`
+	LogoData                   string        `json:"logoData,omitempty"`
+	LogoURL                    string        `json:"logoUrl,omitempty"`
+	TelegramLink               *telegramLink `json:"telegramLink,omitempty"`
+	TelegramChatID             string        `json:"telegramChatId"`
+	TelegramConfigured         bool          `json:"telegramConfigured"`
+	TelegramWebhookURL         string        `json:"telegramWebhookUrl"`
+	BookingPaused              bool          `json:"bookingPaused"`
+	BookingAcceptanceEnabled   bool          `json:"bookingAcceptanceEnabled"`
+	BookingAcceptanceOpenTime  string        `json:"bookingAcceptanceOpenTime"`
+	BookingAcceptanceCloseTime string        `json:"bookingAcceptanceCloseTime"`
+	AllowPastBooking           bool          `json:"allowPastBooking"`
+	SingleSlotPurchaseEnabled  bool          `json:"singleSlotPurchaseEnabled"`
+	PopupEnabled               bool          `json:"popupEnabled"`
+	ShowBookerName             bool          `json:"showBookerName"`
+	PopupImage                 string        `json:"popupImage,omitempty"`
+	PopupRevision              string        `json:"popupRevision"`
+	SlipOKEnabled              bool          `json:"slipOKEnabled"`
+	SlipOKBranchID             string        `json:"slipOKBranchId"`
+	SlipOKAPIKeyMasked         string        `json:"slipOKApiKeyMasked,omitempty"`
+	SlipOKMonthlyCap           int           `json:"slipOKMonthlyCap"`
+	SlipOKLimitEnabled         bool          `json:"slipOKLimitEnabled"`
+	BlockAccountEnabled        bool          `json:"blockAccountEnabled"`
+	BlockIPEnabled             bool          `json:"blockIPEnabled"`
+	BlockDurationMinutes       int           `json:"blockDurationMinutes"`
 }
 
 func publicBookingDateAllowed(settings bookingSettingsRecord, start, end, now time.Time) bool {
@@ -798,6 +799,18 @@ func (a *app) handleAdminMembers(w http.ResponseWriter, r *http.Request, user ad
 		return
 	}
 	switch {
+	case path == "/ranks/overview" && r.Method == "GET":
+		a.rankOverview(w, r, user.ID)
+	case path == "/ranks/vip":
+		a.rankVIP(w, r, user.ID)
+	case path == "/ranks/evaluate" && r.Method == "POST":
+		a.manualRankEvaluation(w, r, user.ID)
+	case path == "/ranks":
+		a.rankSettings(w, r, user.ID)
+	case path == "/filtered-types" && r.Method == "PUT":
+		a.changeFilteredTypes(w, r, user.ID)
+	case strings.HasSuffix(path, "/private"):
+		a.privateMember(w, r, user.ID, strings.TrimSuffix(strings.TrimPrefix(path, "/"), "/private"))
 	case isAvatarPath && (r.Method == http.MethodPost || r.Method == http.MethodDelete):
 		a.handleMemberAvatarUpload(w, r, user.ID, avatarMemberID, "admin", user.ID)
 	case r.Method == http.MethodGet && (path == "" || path == "/"):
@@ -1990,6 +2003,7 @@ func (a *app) saveBookingSettings(w http.ResponseWriter, r *http.Request, user a
 		return
 	}
 	var b struct {
+		TelegramUpdate                                                                                                                                                                        *telegramInput
 		OpenTime, CloseTime                                                                                                                                                                   string
 		IntervalMinutes                                                                                                                                                                       int
 		BookingPaused                                                                                                                                                                         *bool
@@ -2126,40 +2140,21 @@ func (a *app) saveBookingSettings(w http.ResponseWriter, r *http.Request, user a
 	if popupImage != current.PopupImage || popupRevision == "" {
 		popupRevision = shortHash(popupImage + time.Now().String())
 	}
-	botEncrypted := ""
-	botFingerprint := ""
-	webhookID := ""
-	secretHash := ""
-	plainSecret := ""
-	if strings.TrimSpace(b.TelegramBotToken) != "" {
-		if systemToken, _ := a.systemSetting(r.Context(), "telegramBotToken"); systemToken != "" && systemToken == strings.TrimSpace(b.TelegramBotToken) {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "ห้ามใช้ Telegram bot เดียวกับ Backoffice"})
-			return
-		}
-		botEncrypted, err = encryptSecret(b.TelegramBotToken)
-		if err != nil {
-			writeJSON(w, 400, map[string]string{"error": err.Error()})
-			return
-		}
-		webhookID = randHex(12)
-		plainSecret = randHex(20)
-		secretHash = tokenDigest(plainSecret)
-		botFingerprint = tokenDigest(strings.TrimSpace(b.TelegramBotToken))
-	} else if current.TelegramConfigured {
-		_ = a.db.QueryRowContext(r.Context(), `select telegram_bot_token,telegram_bot_fingerprint,telegram_webhook_id,telegram_secret_hash from booking_settings where admin_id=$1`, user.ID).Scan(&botEncrypted, &botFingerprint, &webhookID, &secretHash)
-	}
-	if plainSecret != "" {
-		if err = a.setAdminTelegramWebhook(r.Context(), b.TelegramBotToken, webhookID, plainSecret); err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "ตั้งค่า Telegram webhook ไม่สำเร็จ กรุณาตรวจสอบ Bot Token และลองใหม่"})
-			return
-		}
-	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": "บันทึกการตั้งค่าจองสนามไม่สำเร็จ"})
 		return
 	}
 	defer tx.Rollback()
+	// Older clients only submit the two original Telegram fields.
+	if b.TelegramUpdate == nil && (b.TelegramBotToken != "" || b.TelegramChatID != "" && b.TelegramChatID != current.TelegramChatID) {
+		link, e := readTelegramLink(r.Context(), tx, user.ID)
+		if e != nil {
+			writeJSON(w, 500, map[string]string{"error": errTelegramSave.Error()})
+			return
+		}
+		b.TelegramUpdate = &telegramInput{Revision: link.Revision, Source: link.Source, Enabled: link.BookingOn, BotToken: b.TelegramBotToken, ChatID: b.TelegramChatID}
+	}
 	if err = externalizeImages(r.Context(), tx, user.ID, "booking_branding", &logoData, &popupImage, &paymentQRImage); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "บันทึกรูปตั้งค่าการจองไม่สำเร็จ"})
 		return
@@ -2168,13 +2163,9 @@ func (a *app) saveBookingSettings(w http.ResponseWriter, r *http.Request, user a
 		writeJSON(w, 500, map[string]string{"error": "บันทึกราคาไม่สำเร็จ"})
 		return
 	}
-	_, err = tx.ExecContext(r.Context(), `update booking_settings set open_time=$2,close_time=$3,interval_minutes=$4,allow_overnight=$5,use_same_price=$6,promptpay_type=$7,promptpay_id=$8,promptpay_receiver_name=$9,bank_account_number=$10,logo_data=$11,telegram_bot_token=$12,telegram_chat_id=$13,telegram_webhook_id=$14,telegram_secret_hash=$15,telegram_bot_fingerprint=$16,booking_acceptance_enabled=$17,booking_acceptance_open_time=nullif($18,'')::time,booking_acceptance_close_time=nullif($19,'')::time,single_slot_purchase_enabled=$20,popup_enabled=$21,popup_image=$22,popup_revision=$23,slipok_enabled=$24,slipok_branch_id=$25,slipok_api_key=$26,slipok_monthly_cap=$27,slipok_limit_enabled=$28,block_account_enabled=$29,block_ip_enabled=$30,block_duration_minutes=$31,payment_qr_mode=$32,payment_qr_image=$33,show_booker_name=$34,allow_past_booking=$35,booking_paused=coalesce($36,booking_paused),updated_at=now() where admin_id=$1`, user.ID, b.OpenTime, b.CloseTime, b.IntervalMinutes, b.AllowOvernight, b.UseSamePrice, b.PromptPayType, b.PromptPayID, strings.TrimSpace(b.PromptPayReceiverName), b.BankAccountNumber, logoData, botEncrypted, strings.TrimSpace(b.TelegramChatID), webhookID, secretHash, botFingerprint, b.BookingAcceptanceEnabled, strings.TrimSpace(b.BookingAcceptanceOpenTime), strings.TrimSpace(b.BookingAcceptanceCloseTime), b.SingleSlotPurchaseEnabled, b.PopupEnabled, popupImage, popupRevision, b.SlipOKEnabled, normalizeSlipOKBranchID(b.SlipOKBranchID), slipOKEncrypted, b.SlipOKMonthlyCap, b.SlipOKLimitEnabled, b.BlockAccountEnabled, b.BlockIPEnabled, b.BlockDurationMinutes, b.PaymentQRMode, paymentQRImage, b.ShowBookerName, b.AllowPastBooking, b.BookingPaused)
+	_, err = tx.ExecContext(r.Context(), `update booking_settings set open_time=$2,close_time=$3,interval_minutes=$4,allow_overnight=$5,use_same_price=$6,promptpay_type=$7,promptpay_id=$8,promptpay_receiver_name=$9,bank_account_number=$10,logo_data=$11,booking_acceptance_enabled=$12,booking_acceptance_open_time=nullif($13,'')::time,booking_acceptance_close_time=nullif($14,'')::time,single_slot_purchase_enabled=$15,popup_enabled=$16,popup_image=$17,popup_revision=$18,slipok_enabled=$19,slipok_branch_id=$20,slipok_api_key=$21,slipok_monthly_cap=$22,slipok_limit_enabled=$23,block_account_enabled=$24,block_ip_enabled=$25,block_duration_minutes=$26,payment_qr_mode=$27,payment_qr_image=$28,show_booker_name=$29,allow_past_booking=$30,booking_paused=coalesce($31,booking_paused),updated_at=now() where admin_id=$1`, user.ID, b.OpenTime, b.CloseTime, b.IntervalMinutes, b.AllowOvernight, b.UseSamePrice, b.PromptPayType, b.PromptPayID, strings.TrimSpace(b.PromptPayReceiverName), b.BankAccountNumber, logoData, b.BookingAcceptanceEnabled, strings.TrimSpace(b.BookingAcceptanceOpenTime), strings.TrimSpace(b.BookingAcceptanceCloseTime), b.SingleSlotPurchaseEnabled, b.PopupEnabled, popupImage, popupRevision, b.SlipOKEnabled, normalizeSlipOKBranchID(b.SlipOKBranchID), slipOKEncrypted, b.SlipOKMonthlyCap, b.SlipOKLimitEnabled, b.BlockAccountEnabled, b.BlockIPEnabled, b.BlockDurationMinutes, b.PaymentQRMode, paymentQRImage, b.ShowBookerName, b.AllowPastBooking, b.BookingPaused)
 	if err != nil {
-		if strings.Contains(err.Error(), "idx_booking_settings_telegram_bot") {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "Telegram bot นี้ถูกใช้กับ admin อื่นแล้ว"})
-			return
-		}
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		writeJSON(w, 500, map[string]string{"error": "บันทึกการตั้งค่าจองสนามไม่สำเร็จ"})
 		return
 	}
 	if b.UseSamePrice {
@@ -2183,11 +2174,17 @@ func (a *app) saveBookingSettings(w http.ResponseWriter, r *http.Request, user a
 			return
 		}
 	}
+	if b.TelegramUpdate != nil {
+		if err = a.saveTelegramLink(r.Context(), tx, user.ID, "booking", *b.TelegramUpdate); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		writeJSON(w, 500, map[string]string{"error": "บันทึกการตั้งค่าจองสนามไม่สำเร็จ"})
 		return
 	}
-	a.insertActivityLog(r.Context(), "admin", user.ID, "update_booking_settings", "booking_settings", user.ID, map[string]any{"intervalMinutes": b.IntervalMinutes, "allowOvernight": b.AllowOvernight, "useSamePrice": b.UseSamePrice, "promptPayType": b.PromptPayType, "paymentQRMode": b.PaymentQRMode, "telegramConfigured": botEncrypted != ""})
+	a.insertActivityLog(r.Context(), "admin", user.ID, "update_booking_settings", "booking_settings", user.ID, map[string]any{"intervalMinutes": b.IntervalMinutes, "allowOvernight": b.AllowOvernight, "useSamePrice": b.UseSamePrice, "promptPayType": b.PromptPayType, "paymentQRMode": b.PaymentQRMode, "telegramUpdated": b.TelegramUpdate != nil})
 	a.writeBookingOverview(w, r, user.ID, true)
 }
 
@@ -3059,6 +3056,14 @@ func (a *app) writeBookingOverview(w http.ResponseWriter, r *http.Request, admin
 	today := time.Now().In(bangkokLocation).Format("2006-01-02")
 	payload := map[string]any{"bookings": bookings, "closures": closures, "date": date, "serverNow": time.Now().Format(time.RFC3339), "bookingDateAllowed": s.AllowOvernight || date == today, "bookingAcceptanceOpen": bookingAcceptanceOpen(s, time.Now()), "bookingPaused": s.BookingPaused}
 	if includeConfiguration {
+		if admin && r.URL.Query().Get("configurationScope") == "full" {
+			link, e := readTelegramLink(r.Context(), a.db, adminID)
+			if e != nil {
+				writeJSON(w, 500, map[string]string{"error": "โหลดการตั้งค่า Telegram ไม่สำเร็จ"})
+				return
+			}
+			s.TelegramLink = &link
+		}
 		if admin && r.URL.Query().Get("configurationScope") != "full" {
 			s.PaymentQRImage = ""
 			s.LogoData = ""
@@ -4302,6 +4307,10 @@ func (a *app) handleProfile(w http.ResponseWriter, r *http.Request) {
 	if features.BookingEnabled && !a.requireNoBookingBlock(w, r, adminID) {
 		return
 	}
+	if len(profileParts) == 2 && profileParts[1] == "private" {
+		a.privateMember(w, r, adminID, m.ID)
+		return
+	}
 	if isAvatarPath {
 		a.handleMemberAvatarUpload(w, r, adminID, m.ID, "public_user", u.ID)
 		return
@@ -4435,7 +4444,7 @@ func (a *app) setAdminTelegramWebhook(ctx context.Context, botToken, webhookID, 
 		return nil
 	}
 	values := url.Values{"url": {base + "/api/booking-telegram/webhook/" + webhookID}, "secret_token": {secret}, "allowed_updates": {`["callback_query"]`}}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.telegram.org/bot"+botToken+"/setWebhook", strings.NewReader(values.Encode()))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(telegramAPIBaseURL, "/")+"/bot"+botToken+"/setWebhook", strings.NewReader(values.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -4449,7 +4458,7 @@ func (a *app) setAdminTelegramWebhook(ctx context.Context, botToken, webhookID, 
 }
 
 func (a *app) refreshAdminTelegramWebhooks(ctx context.Context) {
-	rows, err := a.db.QueryContext(ctx, `select admin_id,telegram_bot_token from booking_settings where telegram_bot_token<>'' and telegram_chat_id<>''`)
+	rows, err := a.db.QueryContext(ctx, `select admin_id,telegram_bot_token from booking_telegram_delivery where telegram_bot_token<>'' and telegram_chat_id<>''`)
 	if err != nil {
 		return
 	}
@@ -4472,7 +4481,7 @@ func (a *app) refreshAdminTelegramWebhooks(ctx context.Context) {
 			a.insertActivityLog(ctx, "system", "telegram", "refresh_booking_telegram_webhook_failed", "booking_settings", bot.adminID, map[string]any{"error": webhookErr.Error()})
 			continue
 		}
-		if _, updateErr := a.db.ExecContext(ctx, `update booking_settings set telegram_webhook_id=$2,telegram_secret_hash=$3,updated_at=now() where admin_id=$1 and telegram_bot_token=$4`, bot.adminID, webhookID, tokenDigest(secret), bot.encrypted); updateErr != nil {
+		if _, updateErr := a.db.ExecContext(ctx, `update booking_settings set telegram_webhook_id=$2,telegram_secret_hash=$3,updated_at=now() where admin_id=$1 and exists(select 1 from booking_telegram_delivery where admin_id=$1 and telegram_bot_token=$4)`, bot.adminID, webhookID, tokenDigest(secret), bot.encrypted); updateErr != nil {
 			a.insertActivityLog(ctx, "system", "telegram", "refresh_booking_telegram_webhook_failed", "booking_settings", bot.adminID, map[string]any{"error": updateErr.Error()})
 			continue
 		}
@@ -4527,7 +4536,7 @@ func (a *app) telegramBookingDetails(ctx context.Context, adminID, bookingID str
 
 func (a *app) notifyAdminBooking(ctx context.Context, adminID, bookingID string) {
 	var encrypted, chatID string
-	if a.db.QueryRowContext(ctx, `select telegram_bot_token,telegram_chat_id from booking_settings where admin_id=$1`, adminID).Scan(&encrypted, &chatID) != nil || encrypted == "" || chatID == "" {
+	if a.db.QueryRowContext(ctx, `select telegram_bot_token,telegram_chat_id from booking_telegram_delivery where admin_id=$1`, adminID).Scan(&encrypted, &chatID) != nil || encrypted == "" || chatID == "" {
 		return
 	}
 	token, err := decryptSecret(encrypted)
@@ -4567,7 +4576,7 @@ func (a *app) notifyAdminBooking(ctx context.Context, adminID, bookingID string)
 				_, _ = part.Write(stored.Data)
 			}
 			_ = writer.Close()
-			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.telegram.org/bot"+token+"/sendPhoto", &body)
+			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(telegramAPIBaseURL, "/")+"/bot"+token+"/sendPhoto", &body)
 			req.Header.Set("Content-Type", writer.FormDataContentType())
 			if resp, sendErr := http.DefaultClient.Do(req); sendErr == nil {
 				resp.Body.Close()
@@ -4575,7 +4584,7 @@ func (a *app) notifyAdminBooking(ctx context.Context, adminID, bookingID string)
 		}
 	}
 	values := url.Values{"chat_id": {chatID}, "text": {message}, "reply_markup": {string(keyboard)}}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.telegram.org/bot"+token+"/sendMessage", strings.NewReader(values.Encode()))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(telegramAPIBaseURL, "/")+"/bot"+token+"/sendMessage", strings.NewReader(values.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := http.DefaultClient.Do(req)
 	if err == nil {
@@ -4613,7 +4622,7 @@ func telegramReviewText(action, name string, items []telegramBookingItem) (strin
 func (a *app) handleBookingTelegramWebhook(w http.ResponseWriter, r *http.Request) {
 	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/booking-telegram/webhook/"), "/")
 	var adminID, encrypted, chatID, secretHash string
-	if a.db.QueryRowContext(r.Context(), `select admin_id,telegram_bot_token,telegram_chat_id,telegram_secret_hash from booking_settings where telegram_webhook_id=$1`, id).Scan(&adminID, &encrypted, &chatID, &secretHash) != nil {
+	if a.db.QueryRowContext(r.Context(), `select admin_id,telegram_bot_token,telegram_chat_id,telegram_secret_hash from booking_telegram_delivery where telegram_webhook_id=$1 and telegram_webhook_id<>''`, id).Scan(&adminID, &encrypted, &chatID, &secretHash) != nil {
 		writeJSON(w, 404, map[string]string{"error": "not found"})
 		return
 	}

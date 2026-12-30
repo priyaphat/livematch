@@ -457,6 +457,10 @@ func (a *app) handleAdminPOS(w http.ResponseWriter, r *http.Request, user adminU
 	if !authorizePOSPath(w, user, r.Method, path) {
 		return
 	}
+	if path == "telegram" {
+		a.posTelegramSettings(w, r, user)
+		return
+	}
 	if r.Method == http.MethodGet && strings.HasPrefix(path, "products/") && strings.HasSuffix(path, "/image") {
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "products/"), "/image")
 		a.servePOSProductImage(w, r, user.ID, id)

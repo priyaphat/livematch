@@ -9,7 +9,7 @@ describe('MemberSalesReport', () => {
     const dates = wrapper.findAll('input[type=date]')
     await dates[0].setValue('2026-09-01')
     await dates[1].setValue('2026-09-03')
-    for (const category of ['productsRegular','productsSplit','shuttlesRegular','shuttlesUnknown','booking']) await wrapper.get(`input[value=${category}]`).setValue(false)
+    for (const category of ['productsRegular','productsSplit','shuttlesRegular','shuttlesUnknown','entry','booking']) await wrapper.get(`input[value=${category}]`).setValue(false)
     await wrapper.findAll('select')[0].setValue('asc')
     await wrapper.findAll('select')[1].setValue('5')
     await wrapper.get('form').trigger('submit')

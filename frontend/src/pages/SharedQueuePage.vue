@@ -1,10 +1,12 @@
 <script setup>
 import ListImage from '../components/ListImage.vue'
-import { toggleLanguage, courtText, uiText, t, levelText } from '../i18n'
+import { courtText, uiText, t, levelText } from '../i18n'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import QueueShowcase from '../components/QueueShowcase.vue'
 import arena from '../assets/queue-elements.jpg'
 import motionSrc from '../assets/queue-elements.webm'
+import { mascotFor, sprites, wolfTurn } from '../mascots'
+import { frames } from '../rankFrames'
 import portraits from '../assets/queue-players.webp'
 import QRCode from 'qrcode'
 import '@fontsource/dseg7/700.css'
@@ -93,7 +95,7 @@ function matchPlayerCards(match) {
     .filter((player) => player.id > 0)
     .map((player) => {
       const detail = (props.state.players || []).find((item) => Number(item.id) === player.id)
-      return { ...player, name: detail?.name || props.playerName(player.id), avatarUrl: detail?.avatarUrl || '' }
+      return { ...player, name: detail?.name || props.playerName(player.id), avatarUrl: detail?.avatarUrl || '', rank: detail?.rank || '' }
     })
 }
 
@@ -129,12 +131,31 @@ function warmPhoto(url) {
   return entry
 }
 
-// Preload only the first queued game. Other courts get priority when called.
+function prepareRunner(tier) {
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return
+  if (tier) warmPhoto(sprites[tier])
+  if (tier === 'platinum') warmPhoto(wolfTurn)
+}
+
+// Warm shared sprites across courts, but only fetch portraits for the first game.
 watch(() => [waitingMatches.value, props.state.players, canShow.value, props.state.settings?.matchStartAnimationEnabled], () => {
   if (!canShow.value || props.state.settings?.matchStartAnimationEnabled === false) return
   const first = waitingMatches.value[0]
-  if (first) matchPlayerCards(first).forEach(p => warmPhoto(p.avatarUrl))
+  const ranks = new Set((props.state.players || []).map(p => frames[p.rank]).filter(Boolean))
+  ranks.forEach(warmPhoto)
+  if (first) {
+    const cards = matchPlayerCards(first)
+    cards.forEach(p => warmPhoto(p.avatarUrl))
+    const roster = new Map((props.state.players || []).map(p => [Number(p.id), p]))
+    for (const m of waitingMatches.value) {
+      const group = [m.a1, m.a2, m.b1, m.b2].map(id => roster.get(Number(id))).filter(Boolean)
+      prepareRunner(mascotFor(group))
+    }
+  }
   const urls = new Set((props.state.players || []).map(p => p.avatarUrl))
+  ranks.forEach(url => urls.add(url))
+  urls.add(wolfTurn)
+  Object.values(sprites).forEach(url => urls.add(url))
   for (const url of prepared.keys()) if (!urls.has(url) && url !== portraits && url !== arena) prepared.delete(url)
 }, { immediate: true })
 
@@ -150,7 +171,11 @@ function finishIntro() {
 
 function showNextMatchIntro() {
   if (matchIntro.value || matchIntroGapTimer || !pendingMatchIntros.length) return
-  matchIntro.value = pendingMatchIntros.shift()
+  const next = pendingMatchIntros.shift()
+  const participants = new Set(next.players.map(p => p.id))
+  const tier = mascotFor((props.state.players || []).filter(p => participants.has(Number(p.id))))
+  next.mascot = prepared.get(sprites[tier])?.ready && (tier !== 'platinum' || prepared.get(wolfTurn)?.ready) ? tier : ''
+  matchIntro.value = next
   showWaitingSlide.value = false
   if (matchIntro.value.sequence) {
     matchIntro.value.started = Date.now()
@@ -178,6 +203,17 @@ function endSyncedIntro(sequence) {
   matchIntroTimer = window.setTimeout(finishIntro, Math.max(0, matchIntro.value.started + 5000 - Date.now()))
 }
 
+// Refresh only the frame. Preserve the photo chosen at the playback deadline.
+const ranksEnabled = computed(() => props.state.players?.some(p => p.rankEnabled || p.rank))
+watch(ranksEnabled, enabled => {
+  if (!enabled && matchIntro.value) matchIntro.value.mascot = ''
+})
+const displayedIntro = computed(() => {
+  if (!matchIntro.value) return null
+  const ranks = new Map((props.state.players || []).map(p => [Number(p.id), p.rank || '']))
+  return { ...matchIntro.value, players: matchIntro.value.players.map(p => ({ ...p, rank: ranks.get(p.id) || '' })) }
+})
+
 function snapshot(call) {
   const players = call.players.map(p => ({ ...p, avatarUrl: prepared.get(p.avatarUrl)?.ready ? p.avatarUrl : '' }))
   return { ...call, players, isSingles: players.length === 2 }
@@ -201,7 +237,8 @@ watch(() => [props.state.queuePlayback, props.share.loading, props.state.players
     const players = matchPlayerCards({ a1, a2, b1, b2 })
     const call = { sequence, id: event.matchId, courtLabel: court, players }
     activeCall = call
-    const loads = [portraits, ...players.map(p => p.avatarUrl)].map(url => warmPhoto(url)?.promise)
+    prepareRunner(mascotFor(players))
+    const loads = [portraits, ...players.flatMap(p => [p.avatarUrl, frames[p.rank]])].map(url => warmPhoto(url)?.promise)
     if (phase === 'preparing') {
       Promise.all(loads).then(() => {
         if (activeCall === call && !closed && sequence > lastCall) emit('photos-ready', sequence)
@@ -248,10 +285,11 @@ watch(
     if (!match) return
     observedAnnouncementSequence = sequence
     const players = matchPlayerCards(match)
+    prepareRunner(mascotFor(players))
     const generation = introGeneration
     const call = { ...match, court: announcement.court || match.court, players, courtLabel: announcement.court || match.court }
     // Older admin clients publish single events without a playback handshake.
-    const loads = players.map(p => warmPhoto(p.avatarUrl)?.promise)
+    const loads = players.flatMap(p => [p.avatarUrl, frames[p.rank]]).map(url => warmPhoto(url)?.promise)
     legacyPreparation = legacyPreparation.then(async () => {
       let timer
       await Promise.race([Promise.all(loads), new Promise(resolve => { timer = window.setTimeout(resolve, 2000) })])
@@ -427,7 +465,7 @@ function tvContentStyle() {
     <div class="shared-flight-board relative mx-auto hidden min-h-[calc(100dvh-2rem)] w-full max-w-[1600px] flex-col overflow-hidden rounded-xl border border-stone-700 bg-[#171a18] text-white shadow-2xl md:flex">
       <header class="shared-flight-header grid min-h-[4.25rem] shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-5 border-b border-white/10 bg-[#222725] px-4 py-2.5">
         <div class="flex min-w-0 items-center gap-3">
-          <button type="button" class="shrink-0 rounded-md border px-2 py-1 text-xs font-bold" :aria-label="t('Switch to English', 'เปลี่ยนเป็นภาษาไทย')" @click="toggleLanguage">{{ t('EN', 'TH') }}</button>
+
           <h1 class="truncate text-lg font-black lg:text-xl">{{ state.session.name }}</h1>
           <span class="text-stone-300">•</span>
           <p class="truncate text-xs font-semibold text-white/55 lg:text-sm">{{ uiText('ลำดับคิวลงสนามและเกมที่กำลังแข่งขัน') }}</p>
@@ -523,7 +561,7 @@ function tvContentStyle() {
       </Transition>
 
       <Transition name="vs-exit">
-        <QueueShowcase v-if="matchIntro" :match="matchIntro" :motion-url="motionUrl" />
+        <QueueShowcase v-if="matchIntro" :match="displayedIntro" :rank-enabled="ranksEnabled" :mascot="matchIntro.mascot" :motion-url="motionUrl" />
       </Transition>
 
       <aside v-if="queueQrDataUrl" class="shared-queue-qr fixed bottom-4 right-4 z-30 hidden rounded-xl border border-stone-200 bg-white p-2.5 text-center text-stone-900 shadow-2xl md:block" data-testid="shared-queue-qr">
@@ -535,12 +573,11 @@ function tvContentStyle() {
     <div class="shared-queue-shell mx-auto grid max-w-3xl gap-4 md:hidden">
       <div class="shared-queue-summary overflow-hidden rounded-lg border border-stone-200 bg-white shadow-soft dark:border-stone-700 dark:bg-stone-900">
         <div class="shared-queue-hero bg-[linear-gradient(135deg,#1f8a70_0%,#2f7f8f_58%,#20251f_100%)] p-4 text-white">
-          <p class="text-xs font-black uppercase tracking-[0.16em] text-white/75">{{ t('คิว LiveMatch', 'LiveMatch Queue') }} <button type="button" class="float-right rounded border px-2 py-1" :aria-label="t('Switch to English', 'เปลี่ยนเป็นภาษาไทย')" @click="toggleLanguage">{{ t('EN', 'TH') }}</button></p>
+          <p class="text-xs font-black uppercase tracking-[0.16em] text-white/75">{{ t('คิว LiveMatch', 'LiveMatch Queue') }}</p>
           <div class="mt-2 flex items-center justify-between gap-3">
             <div class="min-w-0">
-              <div class="flex min-w-0 items-center gap-2">
-                <h1 class="shrink-0 text-xl font-black leading-tight">{{ state.session.name }}</h1>
-                <span class="text-current/40">•</span>
+              <div class="grid min-w-0 gap-1">
+                <h1 class="truncate text-xl font-black leading-tight">{{ state.session.name }}</h1>
                 <p class="truncate text-xs font-semibold">{{ uiText('ลำดับคิวลงสนามและเกมที่กำลังแข่งขัน') }}</p>
               </div>
             </div>

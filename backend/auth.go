@@ -2173,6 +2173,12 @@ func (a *app) handleBackofficeCoinShop(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	defer tx.Rollback()
+	if token := strings.TrimSpace(body.TelegramBotToken); token != "" {
+		if err = reserveTelegramBot(r.Context(), tx, "", token); err != nil {
+			writeJSON(w, 409, map[string]string{"error": err.Error()})
+			return
+		}
+	}
 	body.PaymentQrImage = strings.TrimSpace(body.PaymentQrImage)
 	if !validManagedImage(body.PaymentQrImage) || externalizeImages(r.Context(), tx, "coin-shop", "coin_qr", &body.PaymentQrImage) != nil {
 		writeJSON(w, 400, map[string]string{"error": "รูป QR ชำระเงินไม่ถูกต้อง"})

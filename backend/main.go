@@ -142,6 +142,8 @@ type Player struct {
 	MemberTypeID            string `json:"memberTypeId,omitempty"`
 	MemberTypeName          string `json:"memberTypeName,omitempty"`
 	MemberID                string `json:"memberId,omitempty"`
+	Rank                    string `json:"rank,omitempty"`
+	RankEnabled             bool   `json:"rankEnabled,omitempty"`
 	AvatarURL               string `json:"avatarUrl,omitempty"`
 	BillingAccountID        string `json:"billingAccountId,omitempty"`
 	WaitStartedAt           string `json:"waitStartedAt"`
@@ -280,6 +282,7 @@ type Match struct {
 	ReturnedShuttleNumber  int              `json:"returnedShuttleNumber"`
 	Status                 string           `json:"status"`
 	StartedAt              string           `json:"startedAt"`
+	FinishedOn             string           `json:"finishedOn,omitempty"`
 	EndedAt                string           `json:"endedAt"`
 	Note                   string           `json:"note"`
 	ShuttlePricingMode     string           `json:"shuttlePricingMode"`
@@ -429,7 +432,11 @@ func main() {
 	go a.runExpiredBookingHoldCleanup(context.Background())
 	go a.runBookingSlipOKRetry(context.Background())
 	go a.runRateLimitCleanup(context.Background())
-	go a.refreshAdminTelegramWebhooks(context.Background())
+	if os.Getenv("LIVEMATCH_SKIP_TELEGRAM_REFRESH") != "true" {
+		go a.refreshAdminTelegramWebhooks(context.Background())
+	}
+	go a.runMemberJobs(context.Background())
+	go a.runStockTelegram(context.Background())
 	a.tts = newTTSService(db)
 
 	mux := http.NewServeMux()
@@ -1764,6 +1771,12 @@ func (a *app) migrate(ctx context.Context) error {
 		create index if not exists idx_request_rate_limits_reset on request_rate_limits(reset_at);
 	`)
 	if err != nil {
+		return err
+	}
+	if _, err = a.db.ExecContext(ctx, memberExtensionsSchema); err != nil {
+		return err
+	}
+	if _, err = a.db.ExecContext(ctx, telegramSchema); err != nil {
 		return err
 	}
 	if err := a.seedBackofficeSuperadmin(ctx); err != nil {
@@ -3895,10 +3908,10 @@ func (a *app) saveStateResolved(ctx context.Context, state *SessionState) error 
 		pairingPattern := normalizedPairingPattern(match.PairingPattern)
 		_, err = tx.ExecContext(ctx, `
 			insert into matches (
-				session_id, id, phase, court, level, a1, a2, b1, b2, shuttles, winner, scores, shuttle_sequence, shuttle_sequence_items, shuttle_returned, returned_shuttle_brand_id, returned_shuttle_number, status, started_at, ended_at, note, shuttle_pricing_mode, shuttle_price_snapshot, legacy_shuttle_fee, pairing_pattern
+				session_id, id, phase, court, level, a1, a2, b1, b2, shuttles, winner, scores, shuttle_sequence, shuttle_sequence_items, shuttle_returned, returned_shuttle_brand_id, returned_shuttle_number, status, started_at, ended_at, note, shuttle_pricing_mode, shuttle_price_snapshot, legacy_shuttle_fee, pairing_pattern,finished_on
 			)
-			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
-		`, state.Session.ID, match.ID, phase, match.Court, match.Level, match.A1, match.A2, match.B1, match.B2, match.Shuttles, match.Winner, scores, match.ShuttleSeq, seqItems, match.ShuttleReturned, match.ReturnedShuttleBrandID, match.ReturnedShuttleNumber, match.Status, match.StartedAt, match.EndedAt, match.Note, pricingMode, priceSnapshot, match.LegacyShuttleFee, pairingPattern)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25,$26)
+		`, state.Session.ID, match.ID, phase, match.Court, match.Level, match.A1, match.A2, match.B1, match.B2, match.Shuttles, match.Winner, scores, match.ShuttleSeq, seqItems, match.ShuttleReturned, match.ReturnedShuttleBrandID, match.ReturnedShuttleNumber, match.Status, match.StartedAt, match.EndedAt, match.Note, pricingMode, priceSnapshot, match.LegacyShuttleFee, pairingPattern, match.FinishedOn)
 		return err
 	}
 	for _, match := range state.Pending {
@@ -4069,14 +4082,16 @@ func (a *app) loadSessionState(ctx context.Context, id string, includePaymentTot
 	normalizeLiveShareState(&state)
 
 	rows, err := a.db.QueryContext(ctx, `
-		select p.id, p.name, p.games, p.wins, p.draws, p.losses, p.shuttles, p.paid, p.active, p.level, p.coupon, p.libero, p.club_member, coalesce(p.member_id, ba.member_id, ''), coalesce(mem.avatar_version,0), coalesce(p.member_type_id,''), coalesce(mt.name,''), coalesce(p.billing_account_id, ''), p.wait_started_at, p.settled_amount_satang, p.withdrawn_at, p.withdrawn_by, p.withdrawal_note
+		select p.id, p.name, p.games, p.wins, p.draws, p.losses, p.shuttles, p.paid, p.active, p.level, p.coupon, p.libero, p.club_member, coalesce(p.member_id, ba.member_id, ''), coalesce(mem.avatar_version,0), coalesce(p.member_type_id,''), coalesce(mt.name,''), coalesce(p.billing_account_id, ''), p.wait_started_at, p.settled_amount_satang, p.withdrawn_at, p.withdrawn_by, p.withdrawal_note,case when rs.config->>'enabled'='true' and mem.id is not null then `+displayRankSQL+` else '' end,coalesce(rs.config->>'enabled'='true',false)
 		from players p
 		left join member_types mt on mt.id=p.member_type_id
 		left join billing_accounts ba on ba.id=p.billing_account_id
 		left join members mem on mem.id=coalesce(p.member_id,ba.member_id) and mem.deleted_at is null
+        left join member_rank_settings rs on rs.admin_id=$2 and (mem.admin_id=$2 or mem.id is null)
+        left join member_ranks mr on mr.member_id=mem.id and mr.admin_id=rs.admin_id
 		where p.session_id = $1
 		order by p.id
-	`, id)
+	`, id, adminID)
 	if err != nil {
 		return SessionState{}, err
 	}
@@ -4085,7 +4100,7 @@ func (a *app) loadSessionState(ctx context.Context, id string, includePaymentTot
 		var player Player
 		var avatarVersion int64
 		var waitStartedAt, withdrawnAt sql.NullTime
-		if err := rows.Scan(&player.ID, &player.Name, &player.Games, &player.Wins, &player.Draws, &player.Losses, &player.Shuttles, &player.Paid, &player.Active, &player.Level, &player.Coupon, &player.Libero, &player.ClubMember, &player.MemberID, &avatarVersion, &player.MemberTypeID, &player.MemberTypeName, &player.BillingAccountID, &waitStartedAt, &player.SettledAmountSatang, &withdrawnAt, &player.WithdrawnBy, &player.WithdrawalNote); err != nil {
+		if err := rows.Scan(&player.ID, &player.Name, &player.Games, &player.Wins, &player.Draws, &player.Losses, &player.Shuttles, &player.Paid, &player.Active, &player.Level, &player.Coupon, &player.Libero, &player.ClubMember, &player.MemberID, &avatarVersion, &player.MemberTypeID, &player.MemberTypeName, &player.BillingAccountID, &waitStartedAt, &player.SettledAmountSatang, &withdrawnAt, &player.WithdrawnBy, &player.WithdrawalNote, &player.Rank, &player.RankEnabled); err != nil {
 			return SessionState{}, err
 		}
 		player.AvatarURL = memberAvatarURL(player.MemberID, avatarVersion)
@@ -4133,7 +4148,7 @@ func (a *app) loadSessionState(ctx context.Context, id string, includePaymentTot
 	}
 
 	rows, err = a.db.QueryContext(ctx, `
-		select id, phase, court, level, a1, a2, b1, b2, shuttles, winner, scores, shuttle_sequence, shuttle_sequence_items, shuttle_returned, returned_shuttle_brand_id, returned_shuttle_number, status, started_at, ended_at, note, shuttle_pricing_mode, shuttle_price_snapshot, legacy_shuttle_fee, pairing_pattern
+		select id, phase, court, level, a1, a2, b1, b2, shuttles, winner, scores, shuttle_sequence, shuttle_sequence_items, shuttle_returned, returned_shuttle_brand_id, returned_shuttle_number, status, started_at, ended_at, note, shuttle_pricing_mode, shuttle_price_snapshot, legacy_shuttle_fee, pairing_pattern,finished_on
 		from matches
 		where session_id = $1 and (not $2 or phase in ('live','history'))
 		order by id
@@ -4146,7 +4161,7 @@ func (a *app) loadSessionState(ctx context.Context, id string, includePaymentTot
 		var phase string
 		var match Match
 		var scoresRaw, seqItemsRaw, priceSnapshotRaw []byte
-		if err := rows.Scan(&match.ID, &phase, &match.Court, &match.Level, &match.A1, &match.A2, &match.B1, &match.B2, &match.Shuttles, &match.Winner, &scoresRaw, &match.ShuttleSeq, &seqItemsRaw, &match.ShuttleReturned, &match.ReturnedShuttleBrandID, &match.ReturnedShuttleNumber, &match.Status, &match.StartedAt, &match.EndedAt, &match.Note, &match.ShuttlePricingMode, &priceSnapshotRaw, &match.LegacyShuttleFee, &match.PairingPattern); err != nil {
+		if err := rows.Scan(&match.ID, &phase, &match.Court, &match.Level, &match.A1, &match.A2, &match.B1, &match.B2, &match.Shuttles, &match.Winner, &scoresRaw, &match.ShuttleSeq, &seqItemsRaw, &match.ShuttleReturned, &match.ReturnedShuttleBrandID, &match.ReturnedShuttleNumber, &match.Status, &match.StartedAt, &match.EndedAt, &match.Note, &match.ShuttlePricingMode, &priceSnapshotRaw, &match.LegacyShuttleFee, &match.PairingPattern, &match.FinishedOn); err != nil {
 			return SessionState{}, err
 		}
 		if len(seqItemsRaw) > 0 {
@@ -5153,6 +5168,7 @@ func closeLiveWithScores(state *SessionState, matchID int, cancelled bool, note 
 		}
 		state.Live = append(state.Live[:i], state.Live[i+1:]...)
 		match.EndedAt = nowHHMM()
+		match.FinishedOn = time.Now().UTC().Format(time.RFC3339)
 		setPlayerWaitStartedAt(state, matchPlayers(match), time.Now().UTC().Format(time.RFC3339))
 		if note != "" {
 			match.Note = note

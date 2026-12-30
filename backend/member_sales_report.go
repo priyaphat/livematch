@@ -43,6 +43,7 @@ type memberSalesRow struct {
 	ShuttlesRegular memberSalesAmount `json:"shuttlesRegular"`
 	ShuttlesSplit   memberSalesAmount `json:"shuttlesSplit"`
 	ShuttlesUnknown memberSalesAmount `json:"shuttlesUnknown"`
+	Entry           memberSalesAmount `json:"entry"`
 	Booking         memberSalesAmount `json:"booking"`
 	TotalSatang     int64             `json:"totalSatang"`
 }
@@ -71,7 +72,7 @@ func parseMemberSalesFilter(r *http.Request) (memberSalesFilter, error) {
 	f.End = end.AddDate(0, 0, 1)
 	selected := map[string]bool{}
 	for _, category := range strings.Split(q.Get("categories"), ",") {
-		if category != "products" && category != "productsRegular" && category != "productsSplit" && category != "shuttles" && category != "shuttlesRegular" && category != "shuttlesSplit" && category != "shuttlesUnknown" && category != "booking" {
+		if category != "products" && category != "productsRegular" && category != "productsSplit" && category != "shuttles" && category != "shuttlesRegular" && category != "shuttlesSplit" && category != "shuttlesUnknown" && category != "entry" && category != "booking" {
 			return f, fmt.Errorf("กรุณาเลือกหมวดรายงาน")
 		}
 		if !selected[category] {
@@ -621,6 +622,8 @@ func (a *app) writeMemberSalesReport(w http.ResponseWriter, r *http.Request, adm
 			accumulate(&row.Products)
 		case "shuttles":
 			accumulate(&row.Shuttles)
+		case "entry":
+			accumulate(&row.Entry)
 		case "booking":
 			accumulate(&row.Booking)
 		}
@@ -639,11 +642,11 @@ func (a *app) writeMemberSalesReport(w http.ResponseWriter, r *http.Request, adm
 	}
 	incomplete := false
 	includeShuttles := f.includesAny("shuttles", "shuttlesRegular", "shuttlesSplit", "shuttlesUnknown")
-	if f.includesAny("products", "productsRegular", "productsSplit") || includeShuttles {
+	if f.includesAny("products", "productsRegular", "productsSplit") || includeShuttles || f.includes("entry") {
 		var payments []memberSalesPayment
 		var shuttles map[string]bool
 		payments, err = a.loadMemberSalesPayments(ctx, adminID, f)
-		if err == nil {
+		if err == nil && (includeShuttles || f.includesAny("products", "productsRegular", "productsSplit")) {
 			shuttles, err = a.memberSalesShuttleProducts(ctx, adminID)
 		}
 		if err != nil {
@@ -665,6 +668,9 @@ func (a *app) writeMemberSalesReport(w http.ResponseWriter, r *http.Request, adm
 		}
 		for _, p := range payments {
 			if p.Kind == "pos" {
+				if !includeShuttles && !f.includesAny("products", "productsRegular", "productsSplit") {
+					continue
+				}
 				products, shuttle, split, ok := memberSalesPOSComponents(p.Snapshot, p.Amount, shuttles)
 				if !ok {
 					products, shuttle, split, ok = memberSalesPOSComponents(a.memberSalesPOSFallback(ctx, adminID, p.SourceID), p.Amount, shuttles)
@@ -686,6 +692,25 @@ func (a *app) writeMemberSalesReport(w http.ResponseWriter, r *http.Request, adm
 					add(p.MemberID, p.Name, shuttleCategory, shuttle, -1)
 				}
 				continue
+			}
+			if f.includes("entry") && p.Kind == "match" {
+				entry, ok := memberEntryComponent(p)
+				if f.contains(p.PaidAt) {
+					if !ok {
+						incomplete = true
+					}
+					sign := int64(1)
+					if p.Refund {
+						sign = -1
+					}
+					add(p.MemberID, p.Name, "entry", entry, sign)
+				}
+				if p.VoidedAt.Valid && f.contains(p.VoidedAt.Time) {
+					add(p.MemberID, p.Name, "entry", entry, -1)
+					if !ok {
+						incomplete = true
+					}
+				}
 			}
 			if !includeShuttles {
 				continue
@@ -731,7 +756,7 @@ func (a *app) writeMemberSalesReport(w http.ResponseWriter, r *http.Request, adm
 	}
 	result := []memberSalesRow{}
 	for _, row := range items {
-		row.TotalSatang = row.Products.AmountSatang + row.Shuttles.AmountSatang + row.Booking.AmountSatang
+		row.TotalSatang = row.Entry.AmountSatang + row.Products.AmountSatang + row.Shuttles.AmountSatang + row.Booking.AmountSatang
 		if row.TotalSatang > 0 {
 			result = append(result, *row)
 		}
@@ -750,4 +775,42 @@ func (a *app) writeMemberSalesReport(w http.ResponseWriter, r *http.Request, adm
 		result = result[:f.Limit]
 	}
 	writeJSON(w, 200, map[string]any{"items": result, "total": total, "categories": f.Categories, "incomplete": incomplete})
+}
+
+// Use the receipt at settlement. A later top-up carries the original entry
+// line as well as a credit for already settled items.
+func memberEntryComponent(p memberSalesPayment) (memberSalesAmount, bool) {
+	var snap struct {
+		Items []PlayerPaymentItem `json:"items"`
+	}
+	if json.Unmarshal(p.Snapshot, &snap) != nil || len(snap.Items) == 0 {
+		return memberSalesAmount{}, false
+	}
+	var entry, credit, net int64
+	for _, it := range snap.Items {
+		net += it.AmountSatang
+		switch it.Key {
+		case "entry":
+			entry += it.AmountSatang
+		case "settled-credit":
+			credit -= it.AmountSatang
+		}
+	}
+	// Match's own payment event stores the post-payment summary, so the
+	// credit includes this payment. POS snapshots are taken before settlement.
+	if p.SessionID != "" && !p.Refund && net == 0 && credit > 0 {
+		credit = max(0, credit-p.Amount)
+		net = p.Amount
+	}
+	if entry <= credit {
+		return memberSalesAmount{}, true
+	}
+	if net <= 0 || p.Amount <= 0 || entry-credit > net {
+		return memberSalesAmount{}, false
+	}
+	v := entry - credit
+	if net > p.Amount {
+		v = (v*p.Amount + net/2) / net
+	}
+	return memberSalesAmount{Quantity: "1", AmountSatang: v}, true
 }

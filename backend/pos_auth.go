@@ -897,7 +897,7 @@ func requirePOSReportPermission(w http.ResponseWriter, user adminUser, reportTyp
 }
 
 func authorizePOSPath(w http.ResponseWriter, user adminUser, method, path string) bool {
-	if path == "monitoring" {
+	if path == "monitoring" || path == "telegram" {
 		return requirePOSOwner(w, user)
 	}
 	if strings.HasPrefix(path, "access") || path == "permissions" || strings.HasPrefix(path, "staff") {

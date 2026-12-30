@@ -3920,8 +3920,9 @@ function startSharedAnnouncementRefresh() {
     let delay = 1000
     try {
       if (document.hidden) return
-      const { queueAnnouncement, queuePlayback } = await api(`/api/sessions/${sessionId}/queue-announcement?watch=${cursor}`, { signal: controller.signal })
+      const { queueAnnouncement, queuePlayback, rankChanged } = await api(`/api/sessions/${sessionId}/queue-announcement?watch=${cursor}`, { signal: controller.signal })
       if (controller.signal.aborted || sessionId !== state.session.id) return
+      if (rankChanged) void loadSharedView({ silent: true })
       if (queuePlayback) {
         const next = `${queuePlayback.sequence}-${queuePlayback.phase}-${queueAnnouncement.sequence}`
         if (cursor !== next) state.queuePlayback = queuePlayback

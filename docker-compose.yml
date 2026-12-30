@@ -60,6 +60,7 @@ services:
     environment:
       - APP_ENV=${APP_ENV:-development}
       - PORT=8080
+      - LIVEMATCH_PURGE_UNUSED_MEMBERS=${LIVEMATCH_PURGE_UNUSED_MEMBERS:-false}
       - DATABASE_URL=postgres://livematch:livematch@postgres:5432/livematch?sslmode=disable
       - APP_BASE_URL=${APP_BASE_URL:-http://localhost:5173}
       - POS_BASE_URL=${POS_BASE_URL:-http://localhost:5175}
