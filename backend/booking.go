@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -14,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"mime/multipart"
 	"net"
 	"net/http"
 	"net/url"
@@ -3290,6 +3288,9 @@ func (a *app) reviewBookingHTTP(w http.ResponseWriter, r *http.Request, adminID,
 		writeJSON(w, 409, map[string]string{"error": err.Error()})
 		return
 	}
+	if !result.AlreadyReviewed && (b.Action == "approve" || b.Action == "reject") {
+		go a.notifyBookingReview(context.Background(), adminID, bookingID, b.Action)
+	}
 	writeJSON(w, 200, map[string]any{"status": "ok", "batchId": result.BatchID, "bookingIds": result.BookingIDs})
 }
 
@@ -4250,7 +4251,31 @@ func (a *app) claimMember(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	var memberID string
 	var existingUser sql.NullString
-	err = tx.QueryRowContext(r.Context(), `select id,public_user_id from members where admin_id=$1 and phone=$2 and deleted_at is null for update`, adminID, phone).Scan(&memberID, &existingUser)
+	var existingName string
+	// Older records may use the local phone number. Never choose between
+	// different members who share the same normalized phone in this venue.
+	rows, err := tx.QueryContext(r.Context(), `select id,public_user_id,name from members
+ where admin_id=$1 and phone in ($2,$3,$4) and deleted_at is null
+ order by id limit 2 for update`, adminID, phone, displayPhone(phone), strings.TrimPrefix(phone, "+"))
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": "ตรวจสอบข้อมูลสมาชิกไม่สำเร็จ"})
+		return
+	}
+	if rows.Next() {
+		err = rows.Scan(&memberID, &existingUser, &existingName)
+		if rows.Next() {
+			rows.Close()
+			writeJSON(w, 409, map[string]string{"error": "พบเบอร์ซ้ำในสนาม กรุณาติดต่อผู้ดูแลสนาม"})
+			return
+		}
+	} else {
+		err = sql.ErrNoRows
+	}
+	rows.Close()
+	if rows.Err() != nil {
+		writeJSON(w, 500, map[string]string{"error": "ตรวจสอบข้อมูลสมาชิกไม่สำเร็จ"})
+		return
+	}
 	name := strings.TrimSpace(b.Name)
 	if name == "" {
 		name = u.Name
@@ -4263,6 +4288,9 @@ func (a *app) claimMember(w http.ResponseWriter, r *http.Request) {
 		if existingUser.Valid && existingUser.String != u.ID {
 			writeJSON(w, 409, map[string]string{"error": "เบอร์โทรนี้เชื่อมกับอีเมลอื่นแล้ว"})
 			return
+		}
+		if strings.TrimSpace(existingName) != "" {
+			name = existingName
 		}
 		_, err = tx.ExecContext(r.Context(), `update members set public_user_id=$3,name=$4,contact_email=$5,active=true,updated_at=now() where id=$1 and admin_id=$2`, memberID, adminID, u.ID, name, u.Email)
 	}
@@ -4335,10 +4363,18 @@ func (a *app) handleProfile(w http.ResponseWriter, r *http.Request) {
 	if features.BookingEnabled {
 		_ = a.db.QueryRowContext(r.Context(), `select public_token from booking_settings where admin_id=$1`, adminID).Scan(&bookingToken)
 	}
+	holds := []bookingRecord{}
+	if bookingToken != "" && m.Active {
+		holds, err = a.profileHolds(r.Context(), adminID, m.ID)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error":"โหลดรายการรอชำระไม่ได้"})
+			return
+		}
+	}
 	var bookingTotal, paymentTotal, matchTotal, upcomingTotal int
 	_ = a.db.QueryRowContext(r.Context(), `select count(*),count(*) filter (where status in ('hold','pending_review','confirmed')) from bookings where member_id=$1 and admin_id=$2`, m.ID, adminID).Scan(&bookingTotal, &upcomingTotal)
 	bookings := []bookingRecord{}
-	rows, _ := a.db.QueryContext(r.Context(), `select b.id,b.court_id,c.name,b.booker_name,b.booked_by,b.start_at,b.end_at,b.interval_minutes,b.unit_price_thb,b.total_price_thb,b.status,b.payment_status,b.hold_expires_at,b.note,to_char(b.created_at at time zone 'Asia/Bangkok','YYYY-MM-DD HH24:MI') from bookings b join booking_courts c on c.id=b.court_id where b.member_id=$1 and b.admin_id=$2 order by b.start_at desc limit $3 offset $4`, m.ID, adminID, pageSize, (bookingPage-1)*pageSize)
+	rows, _ := a.db.QueryContext(r.Context(), `select b.id,b.court_id,c.name,b.booker_name,b.booked_by,b.start_at,b.end_at,b.interval_minutes,b.unit_price_thb,b.total_price_thb,b.status,b.payment_status,b.hold_expires_at,b.note,to_char(b.created_at at time zone 'Asia/Bangkok','YYYY-MM-DD HH24:MI') from bookings b join booking_courts c on c.id=b.court_id where b.member_id=$1 and b.admin_id=$2 order by b.start_at desc,b.id desc limit $3 offset $4`, m.ID, adminID, pageSize, (bookingPage-1)*pageSize)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -4380,6 +4416,7 @@ func (a *app) handleProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{
 		"member": m, "bookingToken": bookingToken, "bookings": bookings, "payments": payments, "matches": matches,
+		"rank": a.profileRank(r.Context(), adminID, m.ID), "slipHolds": holds,
 		"upcomingCount": upcomingTotal, "serverNow": time.Now().Format(time.RFC3339),
 		"pagination": map[string]any{
 			"bookings": pageMeta(bookingPage, pageSize, bookingTotal),
@@ -4508,7 +4545,11 @@ func telegramBookingMessage(title, name string, items []telegramBookingItem) str
 
 func (a *app) telegramBookingDetails(ctx context.Context, adminID, bookingID string) (string, string, []telegramBookingItem, error) {
 	var batchID, name, slipPaymentID string
-	err := a.db.QueryRowContext(ctx, `select coalesce(b.booking_batch_id,''),b.booker_name,coalesce((select p.id from booking_payments p join bookings paid_booking on paid_booking.id=p.booking_id where p.booking_id=b.id or (b.booking_batch_id is not null and paid_booking.booking_batch_id=b.booking_batch_id) order by p.created_at desc limit 1),'') from bookings b where b.id=$1 and b.admin_id=$2`, bookingID, adminID).Scan(&batchID, &name, &slipPaymentID)
+	err := a.db.QueryRowContext(ctx, `select coalesce(b.booking_batch_id,''),b.booker_name,coalesce((
+  select p.id from booking_payments p join bookings paid_booking on paid_booking.id=p.booking_id
+  where p.admin_id=b.admin_id and paid_booking.admin_id=b.admin_id
+   and (p.booking_id=b.id or (b.booking_batch_id is not null and paid_booking.booking_batch_id=b.booking_batch_id))
+  order by p.created_at desc limit 1),'') from bookings b where b.id=$1 and b.admin_id=$2`, bookingID, adminID).Scan(&batchID, &name, &slipPaymentID)
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -4535,64 +4576,87 @@ func (a *app) telegramBookingDetails(ctx context.Context, adminID, bookingID str
 }
 
 func (a *app) notifyAdminBooking(ctx context.Context, adminID, bookingID string) {
-	var encrypted, chatID string
-	if a.db.QueryRowContext(ctx, `select telegram_bot_token,telegram_chat_id from booking_telegram_delivery where admin_id=$1`, adminID).Scan(&encrypted, &chatID) != nil || encrypted == "" || chatID == "" {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var status, source, verification, note string
+	err := a.db.QueryRowContext(ctx, `select b.status,coalesce(b.decision_source,''),p.verification_status,coalesce(p.verification_note,'')
+ from bookings b join booking_payments p on p.booking_id=b.id and p.admin_id=b.admin_id
+ where b.id=$1 and b.admin_id=$2 order by p.created_at desc limit 1`, bookingID, adminID).Scan(&status, &source, &verification, &note)
+	if err != nil {
+		log.Print("booking alert: cannot read slip decision")
 		return
 	}
-	token, err := decryptSecret(encrypted)
+	switch {
+	case status == "pending_review" && verification != "pending_retry":
+		a.sendBookingNotification(ctx, adminID, bookingID, pendingReview, "🏸 จองสนามใหม่ · รอตรวจสอบ")
+	case status == "confirmed" && source == "auto_slip":
+		a.sendBookingNotification(ctx, adminID, bookingID, autoApproved, "✅ อนุมัติแล้ว · ผ่านการตรวจสอบ Auto Slip")
+	case status == "rejected" && source == "auto_slip":
+		a.sendBookingNotification(ctx, adminID, bookingID, autoRejected, "❌ ปฏิเสธการจองอัตโนมัติ · "+note)
+	}
+}
+
+func (a *app) notifyBookingReview(ctx context.Context, adminID, bookingID, action string) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	switch action {
+	case "approve":
+		a.sendBookingNotification(ctx, adminID, bookingID, adminApproved, "")
+	case "reject":
+		a.sendBookingNotification(ctx, adminID, bookingID, adminRejected, "")
+	}
+}
+
+func (a *app) sendBookingNotification(ctx context.Context, adminID, bookingID string, event bookingEvent, title string) {
+	link, err := readTelegramLink(ctx, a.db, adminID)
 	if err != nil {
+		log.Print("booking alert: settings unavailable")
+		return
+	}
+	account := link.target("booking")
+	if !link.allowsBooking(event) || !account.ready() {
+		return
+	}
+	token, err := decryptSecret(account.token)
+	if err != nil {
+		log.Print("booking alert: bot unavailable")
 		return
 	}
 	name, slipPaymentID, items, err := a.telegramBookingDetails(ctx, adminID, bookingID)
 	if err != nil {
+		log.Print("booking alert: details unavailable")
 		return
 	}
-	var bookingStatus, verificationStatus, verificationNote string
-	_ = a.db.QueryRowContext(ctx, `select b.status,coalesce(p.verification_status,'manual_review'),coalesce(p.verification_note,'') from bookings b left join booking_payments p on p.booking_id=b.id where b.id=$1 and b.admin_id=$2 order by p.created_at desc limit 1`, bookingID, adminID).Scan(&bookingStatus, &verificationStatus, &verificationNote)
-	title := "🏸 จองสนามใหม่ · รอตรวจสอบ"
-	keyboardRows := [][]map[string]string{{{"text": "อนุมัติ", "callback_data": "booking:approve:" + bookingID}, {"text": "ปฏิเสธ", "callback_data": "booking:reject:" + bookingID}}}
-	if bookingStatus == "confirmed" && verificationStatus == "passed" {
-		title = "✅ อนุมัติแล้ว · ผ่านการตรวจสอบ Auto Slip"
-		keyboardRows = [][]map[string]string{}
-	} else if bookingStatus == "rejected" {
-		title = "❌ ปฏิเสธการจองอัตโนมัติ · " + verificationNote
-		keyboardRows = [][]map[string]string{}
+	var message, markup string
+	switch event {
+	case adminApproved:
+		_, message = telegramReviewText("approve", name, items)
+	case adminRejected:
+		_, message = telegramReviewText("reject", name, items)
+	default:
+		message = telegramBookingMessage(title, name, items)
 	}
-	keyboard, _ := json.Marshal(map[string]any{"inline_keyboard": keyboardRows})
-	message := telegramBookingMessage(title, name, items)
-	if slipPaymentID != "" {
-		stored, readErr := a.bookingSlipData(ctx, slipPaymentID, adminID)
-		if readErr == nil {
-			var body bytes.Buffer
-			writer := multipart.NewWriter(&body)
-			_ = writer.WriteField("chat_id", chatID)
-			total := 0
-			for _, item := range items {
-				total += item.Amount
-			}
-			_ = writer.WriteField("caption", fmt.Sprintf("สลิปการจองสนาม\nผู้จอง: %s\nจำนวน %d ช่วง · ยอดรวม %d บาท", name, len(items), total))
-			part, partErr := writer.CreateFormFile("photo", "slip.jpg")
-			if partErr == nil {
-				_, _ = part.Write(stored.Data)
-			}
-			_ = writer.Close()
-			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(telegramAPIBaseURL, "/")+"/bot"+token+"/sendPhoto", &body)
-			req.Header.Set("Content-Type", writer.FormDataContentType())
-			if resp, sendErr := http.DefaultClient.Do(req); sendErr == nil {
-				resp.Body.Close()
-			}
+	if event == pendingReview {
+		keyboard, _ := json.Marshal(map[string]any{"inline_keyboard": [][]map[string]string{{
+			{"text": "อนุมัติ", "callback_data": "booking:approve:" + bookingID},
+			{"text": "ปฏิเสธ", "callback_data": "booking:reject:" + bookingID},
+		}}})
+		markup = string(keyboard)
+	}
+	var photo []byte
+	if event != adminApproved && event != adminRejected && slipPaymentID != "" && telegramCaptionFits(message) {
+		if stored, err := a.bookingSlipData(ctx, slipPaymentID, adminID); err == nil {
+			photo = stored.Data
 		}
 	}
-	values := url.Values{"chat_id": {chatID}, "text": {message}, "reply_markup": {string(keyboard)}}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(telegramAPIBaseURL, "/")+"/bot"+token+"/sendMessage", strings.NewReader(values.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := http.DefaultClient.Do(req)
-	if err == nil {
-		resp.Body.Close()
+	if err := sendTelegramNotification(ctx, token, account.chat, message, markup, "slip.jpg", photo); err != nil {
+		log.Print("booking alert: delivery failed")
 	}
 }
 
 func telegramBotForm(ctx context.Context, token, method string, values url.Values) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(telegramAPIBaseURL, "/")+"/bot"+token+"/"+method, strings.NewReader(values.Encode()))
 	if err != nil {
 		return err
@@ -4695,13 +4759,8 @@ func (a *app) handleBookingTelegramWebhook(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, 200, map[string]string{"status": "error", "error": err.Error()})
 		return
 	}
-	name, _, items, queryErr := a.telegramBookingDetails(r.Context(), adminID, parts[2])
-	if queryErr != nil {
-		name = "-"
-		items = []telegramBookingItem{{Court: "-", Start: "-", End: "-"}}
-	}
 	if tokenErr == nil {
-		short, message := telegramReviewText(parts[1], name, items)
+		short, _ := telegramReviewText(parts[1], "", nil)
 		_ = telegramBotForm(r.Context(), token, "answerCallbackQuery", url.Values{
 			"callback_query_id": {q.ID},
 			"text":              {short},
@@ -4712,7 +4771,7 @@ func (a *app) handleBookingTelegramWebhook(w http.ResponseWriter, r *http.Reques
 			"message_id":   {strconv.FormatInt(q.Message.ID, 10)},
 			"reply_markup": {string(emptyKeyboard)},
 		})
-		_ = telegramBotForm(r.Context(), token, "sendMessage", url.Values{"chat_id": {chatID}, "text": {message}})
 	}
+	a.notifyBookingReview(context.Background(), adminID, parts[2], parts[1])
 	writeJSON(w, 200, map[string]string{"status": "ok"})
 }

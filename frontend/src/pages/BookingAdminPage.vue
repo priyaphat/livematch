@@ -160,7 +160,22 @@ const settingsTabs = [
   { id: "courts", label: "จัดการสนาม" },
 ];
 const selectedSettingsTab = computed(() => settingsTabs.find(item => item.id === settingsTab.value));
+const telegramGroups = [
+  { label: "รายการรอตรวจ", options: [
+    { key: "pending", label: "แจ้งพร้อมปุ่มอนุมัติและปฏิเสธ", initial: true },
+  ] },
+  { label: "ผลจาก Auto Slip", options: [
+    { key: "autoApproved", label: "อนุมัติอัตโนมัติ", initial: true },
+    { key: "autoRejected", label: "ปฏิเสธอัตโนมัติ", initial: true },
+  ] },
+  { label: "ผลจากแอดมิน", options: [
+    { key: "adminApproved", label: "อนุมัติแล้ว", initial: false },
+    { key: "adminRejected", label: "ปฏิเสธแล้ว", initial: false },
+  ] },
+];
+const telegramOptions = telegramGroups.flatMap(group => group.options);
 const editableSettingsKeys = [
+  ...telegramOptions.map(({ key }) => "telegram_" + key),
   "openTime", "closeTime", "intervalMinutes", "allowOvernight", "bookingPaused",
   "bookingAcceptanceEnabled", "bookingAcceptanceOpenTime", "bookingAcceptanceCloseTime",
   "allowPastBooking", "singleSlotPurchaseEnabled", "paymentQrMode", "promptPayType",
@@ -179,6 +194,8 @@ function paymentSettingsDraft(value = {}) {
     telegramBotToken: "",
     telegramSource: value.telegramLink?.source || "",
     telegramEnabled: value.telegramLink?.bookingOn ?? true,
+    ...Object.fromEntries(telegramOptions.map(({ key, initial }) =>
+      ["telegram_" + key, value.telegramLink?.bookingEvents?.[key] ?? initial])),
     slipOKApiKey: "",
   };
   if (!["mobile", "national_id", "ewallet"].includes(draft.promptPayType)) {
@@ -1005,10 +1022,12 @@ async function saveSettings() {
         source: settings.telegramSource,
         revision: settings.telegramLink?.revision || 0,
         enabled: settings.telegramEnabled,
+        bookingEvents: Object.fromEntries(telegramOptions.map(({ key }) => [key, settings["telegram_" + key]])),
         botToken: settings.telegramSource === "pos" ? "" : settings.telegramBotToken,
         chatId: settings.telegramChatId || "",
       };
     }
+    for (const { key } of telegramOptions) delete payload["telegram_" + key];
     delete payload.telegramLink;
     delete payload.telegramBotToken;
     delete payload.telegramChatId;
@@ -2098,11 +2117,24 @@ onUnmounted(() => {
                   <label class="settings-toggle"><input v-model="settings.telegramEnabled" type="checkbox" role="switch" data-testid="booking-telegram-enabled" /><span><strong>รับแจ้งเตือน</strong><small>เฉพาะรายการจองสนามและสลิป</small></span></label>
                   <label class="settings-toggle"><input type="checkbox" data-testid="booking-telegram-share" :checked="!!settings.telegramSource" @change="settings.telegramSource = $event.target.checked ? 'pos' : ''" /><span><strong>ใช้งานร่วมกัน</strong><small>ใช้บอตและกลุ่มเดียวกับ POS</small></span></label>
                 </div>
+                <fieldset class="booking-alerts" :disabled="!settings.telegramEnabled">
+                  <legend>ประเภทที่ส่งเข้ากลุ่ม</legend>
+                  <div v-for="group in telegramGroups" :key="group.label" class="booking-alert-row" role="group" :aria-label="group.label">
+                    <strong>{{ group.label }}</strong>
+                    <label v-for="item in group.options" :key="item.key">
+                      <input v-model="settings['telegram_' + item.key]" type="checkbox" :data-testid="'booking-alert-' + item.key" />
+                      {{ item.label }}
+                    </label>
+                  </div>
+                </fieldset>
+                <p v-if="!settings.telegramEnabled" class="settings-small">หยุดส่งแจ้งเตือนแล้ว ระบบจะจำตัวเลือกไว้เมื่อเปิดอีกครั้ง</p>
+                <p v-else-if="!settings.telegram_pending" class="settings-small">รายการใหม่จะไม่มีปุ่มตรวจสลิปใน Telegram ยังตรวจได้ที่เมนูตรวจสลิปบนเว็บไซต์</p>
+                <p v-else class="settings-small">ผลจากแอดมินรวมการตรวจผ่านเว็บไซต์และปุ่มใน Telegram</p>
                 <div v-if="settings.telegramSource" class="settings-inset">
                   <label class="court-field"><span>ใช้ Bot Token และ Chat ID จาก</span>
                     <select v-model="settings.telegramSource"><option value="pos">POS</option><option value="booking">ระบบจองสนาม</option></select>
                   </label>
-                  <p class="settings-small">ทั้งสองระบบจะเปลี่ยนตามต้นทาง กลุ่มนี้จะได้รับสลิปและปุ่มอนุมัติการจองด้วยเมื่อเปิดรับแจ้งเตือนจองสนาม</p>
+                  <p class="settings-small">ทั้งสองระบบใช้บอตและกลุ่มตามต้นทาง แต่แยกการเปิดรับแจ้งเตือนของแต่ละระบบ</p>
                 </div>
                 <p v-if="settings.telegramSource === 'pos'" class="settings-small">{{ settings.telegramLink?.posConfigured ? 'Chat ID จาก POS · ' + settings.telegramLink.posChat : 'กรุณาตั้งค่า Telegram ใน POS ก่อน' }}</p>
                 <template v-else>

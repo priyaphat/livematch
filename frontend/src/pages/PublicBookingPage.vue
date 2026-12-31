@@ -914,8 +914,9 @@ onUnmounted(() => {
       <form class="mt-6 grid gap-4" @submit.prevent="claimMember">
         <label class="booking-field"
           ><span>ชื่อที่ใช้แสดง</span
-          ><input v-model="claim.name" required autocomplete="name"
-        /></label>
+          ><input v-model="claim.name" required autocomplete="name" />
+          <small>หากเบอร์นี้มีชื่อสมาชิกของสนามอยู่แล้ว ระบบจะใช้ชื่อเดิมของสนามนี้</small>
+        </label>
         <label class="booking-field"
           ><span>เบอร์โทร</span
           ><input

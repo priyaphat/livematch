@@ -12,6 +12,19 @@ import (
 	"time"
 )
 
+func TestBookingTelegramFilters(t *testing.T) {
+	for mask := 0; mask < 32; mask++ {
+		for _, on := range []bool{false, true} {
+			s := telegramLink{BookingOn: on, BookingEvents: bookingEvents{Pending: mask&1 != 0, AutoApproved: mask&2 != 0, AutoRejected: mask&4 != 0, AdminApproved: mask&8 != 0, AdminRejected: mask&16 != 0}}
+			for bit, event := range []bookingEvent{pendingReview, autoApproved, autoRejected, adminApproved, adminRejected} {
+				if s.allowsBooking(event) != (on && mask&(1<<bit) != 0) {
+					t.Fatalf("mask=%d master=%t event=%d", mask, on, event)
+				}
+			}
+		}
+	}
+}
+
 func TestStockTelegramIntegration(t *testing.T) {
 	dsn := os.Getenv("LIVEMATCH_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -29,7 +42,7 @@ func TestStockTelegramIntegration(t *testing.T) {
 	if err = a.migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	type message struct{ path, chat, text, secret string }
+	type message struct{ path, chat, text, secret, keyboard string }
 	calls := make(chan message, 32)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/sendPhoto") {
@@ -41,7 +54,7 @@ func TestStockTelegramIntegration(t *testing.T) {
 			}
 			f.Close()
 		}
-		calls <- message{r.URL.Path, r.FormValue("chat_id"), r.FormValue("text") + r.FormValue("caption"), r.FormValue("secret_token")}
+		calls <- message{r.URL.Path, r.FormValue("chat_id"), r.FormValue("text") + r.FormValue("caption"), r.FormValue("secret_token"), r.FormValue("reply_markup")}
 		w.Write([]byte(`{"ok":true}`))
 	}))
 	defer srv.Close()
@@ -86,16 +99,16 @@ func TestStockTelegramIntegration(t *testing.T) {
 		return w.Body.String()
 	}
 	setPOS := func(in telegramInput) { t.Helper(); in.Revision = read().Revision; request(owner, "PUT", in, 200) }
-	setBooking := func(in telegramInput) {
+	saveBooking := func(in telegramInput, code int) {
 		t.Helper()
-		in.Revision = read().Revision
 		body, _ := json.Marshal(map[string]any{"openTime": "08:00", "closeTime": "21:00", "intervalMinutes": 60, "useSamePrice": true, "telegramUpdate": in, "blockDurationMinutes": 60})
 		w := httptest.NewRecorder()
 		a.saveBookingSettings(w, httptest.NewRequest("PUT", "/api/admin/booking/settings", bytes.NewReader(body)), owner)
-		if w.Code != 200 {
-			t.Fatalf("booking %d: %s", w.Code, w.Body.String())
+		if w.Code != code || strings.Contains(w.Body.String(), "fixture-token") {
+			t.Fatalf("unexpected booking response %d", w.Code)
 		}
 	}
+	setBooking := func(in telegramInput) { t.Helper(); in.Revision = read().Revision; saveBooking(in, 200) }
 	drain := func() {
 		t.Helper()
 		for range 30 {
@@ -122,7 +135,7 @@ func TestStockTelegramIntegration(t *testing.T) {
 				}
 			}
 			return c
-		default:
+		case <-time.After(2 * time.Second):
 			t.Fatalf("missing %s", method)
 			return message{}
 		}
@@ -138,6 +151,10 @@ func TestStockTelegramIntegration(t *testing.T) {
 		t.Helper()
 		exec("update pos_products set stock_quantity=$2 where id=$1", id+"a", n)
 		drain()
+	}
+	defaults := bookingEvents{Pending: true, AutoApproved: true, AutoRejected: true}
+	if read().BookingEvents != defaults {
+		t.Fatal("new tenant defaults")
 	}
 	request(adminUser{ID: id, POSRole: "cashier"}, "GET", telegramInput{}, 403)
 	setBooking(telegramInput{BotToken: "123:booking-fixture-token", ChatID: "111", Enabled: true})
@@ -197,7 +214,13 @@ func TestStockTelegramIntegration(t *testing.T) {
 	if e := db.QueryRow("select count(*) from booking_telegram_delivery where admin_id=$1", id).Scan(&count); e != nil || count != 0 {
 		t.Fatal("booking should be muted")
 	}
-	setBooking(telegramInput{Source: "pos", Enabled: true})
+	if read().BookingEvents != defaults {
+		t.Fatal("legacy client changed defaults")
+	}
+	all := defaults
+	all.AdminApproved = true
+	all.AdminRejected = true
+	setBooking(telegramInput{Source: "pos", Enabled: true, BookingEvents: &all})
 	hook := expect("456:pos-fixture-token/setWebhook", "")
 	var chat string
 	checkBooking := func(want string) {
@@ -212,6 +235,10 @@ func TestStockTelegramIntegration(t *testing.T) {
 	in.Enabled = false
 	setPOS(in)
 	checkBooking("444")
+	saveBooking(telegramInput{Source: "pos", Enabled: true, Revision: read().Revision - 1, BookingEvents: &bookingEvents{}}, 400)
+	if read().BookingEvents != all {
+		t.Fatal("POS changed booking choices")
+	}
 	member := id + "-member"
 	exec("insert into members(id,admin_id,name,phone,active,profile_token_hash,profile_token) values($1,$2,'QA member',$3,true,$4,$1)", member, id, "08"+randHex(4), tokenDigest(member))
 
@@ -222,34 +249,96 @@ func TestStockTelegramIntegration(t *testing.T) {
 		t.Fatal(e)
 	}
 	day := time.Now().In(bangkokLocation).AddDate(0, 0, 2)
-	for i, action := range []string{"approve", "reject"} {
-		start := time.Date(day.Year(), day.Month(), day.Day(), 16+i, 0, 0, 0, bangkokLocation)
+	for i, action := range []string{"approve", "reject", "approve", "reject", "retry", "fallback", "autoReject"} {
+		if i == 2 {
+			setBooking(telegramInput{Source: "pos", Enabled: false, BookingEvents: &bookingEvents{}})
+			if read().BookingOn {
+				t.Fatal("master still enabled")
+			}
+			setBooking(telegramInput{Source: "pos", Enabled: true})
+			hook = expect("456:pos-fixture-token/setWebhook", "")
+			if e := db.QueryRow("select telegram_webhook_id from booking_settings where admin_id=$1", id).Scan(&hookID); e != nil {
+				t.Fatal(e)
+			}
+			setBooking(telegramInput{Source: "pos", Enabled: true})
+			if read().BookingEvents != (bookingEvents{}) {
+				t.Fatal("explicitly muted events lost")
+			}
+		}
+		if i == 4 {
+			setBooking(telegramInput{Source: "pos", Enabled: true, BookingEvents: &defaults})
+		}
+		start := time.Date(day.Year(), day.Month(), day.Day(), 12+i, 0, 0, 0, bangkokLocation)
 		booking, e := a.createBookingTx(ctx, id, id+"court", member, "member", "QA booking", start, start.Add(time.Hour), "hold")
 		if e != nil {
 			t.Fatal(e)
 		}
-		exec("insert into booking_payments(id,admin_id,booking_id,member_id,amount_thb,status) values($1,$2,$3,$4,150,'pending')", id+action, id, booking.ID, member)
+		exec("insert into booking_payments(id,admin_id,booking_id,member_id,amount_thb,status) values($1,$2,$3,$4,150,'pending')", booking.ID, id, booking.ID, member)
 		exec("update bookings set status='pending_review',payment_status='pending' where id=$1", booking.ID)
+
+		if i == 4 || i == 5 {
+			exec("update booking_payments set verification_status='pending_retry' where id=$1", booking.ID)
+			a.notifyAdminBooking(ctx, id, booking.ID)
+			silent()
+			job := bookingSlipOKRetryJob{BookingID: booking.ID, PaymentID: booking.ID, AdminID: id}
+			result := slipOKResult{Status: "manual_review"}
+			want := "รอตรวจสอบ"
+			if i == 4 {
+				result.Status = "passed"
+				result.Passed = true
+				want = "Auto Slip"
+			}
+			for range 2 {
+				if err := a.finishBookingSlipOKRetry(ctx, job, result); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := expect("sendMessage", "444", want)
+			if (got.keyboard != "") != (i == 5) {
+				t.Fatal("wrong retry keyboard")
+			}
+			silent()
+			continue
+		}
+		if i == 6 {
+			exec("update bookings set status='rejected',decision_source='auto_slip' where id=$1", booking.ID)
+			a.notifyAdminBooking(ctx, id, booking.ID)
+			if expect("sendMessage", "444", "ปฏิเสธการจองอัตโนมัติ").keyboard != "" {
+				t.Fatal("unexpected review actions")
+			}
+			continue
+		}
 		a.notifyAdminBooking(ctx, id, booking.ID)
-		expect("456:pos-fixture-token/sendMessage", "444", "QA booking")
-		callback := func(group int, want int) {
+		if i < 2 {
+			expect("456:pos-fixture-token/sendMessage", "444", "QA booking")
+		} else {
+			silent()
+		}
+		callback := func(group int, want int, status string) {
 			t.Helper()
 			raw, _ := json.Marshal(map[string]any{"callback_query": map[string]any{"id": "qa", "data": "booking:" + action + ":" + booking.ID, "from": map[string]int{"id": 123}, "message": map[string]any{"message_id": 1, "chat": map[string]int{"id": group}}}})
 			req := httptest.NewRequest("POST", "/api/booking-telegram/webhook/"+hookID, bytes.NewReader(raw))
 			req.Header.Set("X-Telegram-Bot-Api-Secret-Token", hook.secret)
 			w := httptest.NewRecorder()
 			a.handleBookingTelegramWebhook(w, req)
-			if w.Code != want || want == 200 && !strings.Contains(w.Body.String(), `"status":"ok"`) {
+			if w.Code != want || want == 200 && !strings.Contains(w.Body.String(), `"status":"`+status+`"`) {
 				t.Fatalf("callback %d %s", w.Code, w.Body.String())
 			}
 		}
-		callback(222, 403)
-		callback(444, 200)
+		callback(222, 403, "")
+		callback(444, 200, "ok")
 		expect("456:pos-fixture-token/answerCallbackQuery", "")
 		expect("editMessageReplyMarkup", "444")
-		expect("sendMessage", "444")
+		if i < 2 {
+			expect("sendMessage", "444")
+		}
+		callback(444, 200, "already_done")
+		expect("answerCallbackQuery", "")
+		expect("editMessageReplyMarkup", "444")
+		a.notifyAdminBooking(ctx, id, booking.ID)
+		silent()
 		var status string
-		want := []string{"confirmed", "rejected"}[i]
+		want := []string{"confirmed", "rejected"}[i%2]
 		if e = db.QueryRow("select status from bookings where id=$1", booking.ID).Scan(&status); e != nil || status != want {
 			t.Fatalf("%s: %s, %v", action, status, e)
 		}

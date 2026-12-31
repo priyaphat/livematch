@@ -168,7 +168,7 @@ func (a *app) deliverStockAlert(ctx context.Context, j stockAlert) error {
 	if !current {
 		return errors.New("configuration changed")
 	}
-	return sendStockTelegram(ctx, token, target.chat, text, photo)
+	return sendTelegramNotification(ctx, token, target.chat, text, "", "product.jpg", photo)
 }
 
 func stockSummary(ctx context.Context, tx *sql.Tx, admin string, s telegramLink, primary, secondary bool) (string, error) {
@@ -236,13 +236,20 @@ func formatStockSummary(s telegramLink, items []stockLine, total int) string {
 	return lines.String()
 }
 
-func sendStockTelegram(ctx context.Context, token, chat, text string, photo []byte) error {
-	if len(photo) > 0 && utf8.RuneCountInString(text) <= 1024 {
+func telegramCaptionFits(text string) bool { return utf8.RuneCountInString(text) <= 1024 }
+
+// Keep the keyboard on the same message as the photo, including text fallback.
+// Only fall back on explicit rejection to avoid duplicates after a timeout.
+func sendTelegramNotification(ctx context.Context, token, chat, text, markup, filename string, photo []byte) error {
+	if len(photo) > 0 && telegramCaptionFits(text) {
 		var body bytes.Buffer
 		form := multipart.NewWriter(&body)
 		_ = form.WriteField("chat_id", chat)
 		_ = form.WriteField("caption", text)
-		part, err := form.CreateFormFile("photo", "product.jpg")
+		if markup != "" {
+			_ = form.WriteField("reply_markup", markup)
+		}
+		part, err := form.CreateFormFile("photo", filename)
 		if err != nil {
 			return err
 		}
@@ -269,5 +276,9 @@ func sendStockTelegram(ctx context.Context, token, chat, text string, photo []by
 			return errors.New("sendPhoto failed")
 		}
 	}
-	return telegramBotForm(ctx, token, "sendMessage", url.Values{"chat_id": {chat}, "text": {text}})
+	values := url.Values{"chat_id": {chat}, "text": {text}}
+	if markup != "" {
+		values.Set("reply_markup", markup)
+	}
+	return telegramBotForm(ctx, token, "sendMessage", values)
 }

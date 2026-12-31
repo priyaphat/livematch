@@ -1,27 +1,30 @@
 <script setup>
-import MemberPrivate from '../components/MemberPrivate.vue'
-import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
+import MemberPrivate from "../components/MemberPrivate.vue";
+import {
+  computed,
+  nextTick,
+  watch,
+  onMounted,
+  onUnmounted,
+  reactive,
+  ref,
+} from "vue";
 import {
   ArrowLeft,
-  CalendarDays,
-  CreditCard,
-  History,
+  ChevronRight,
+  Pencil,
+  Plus,
+  Clock3,
   ImagePlus,
   LogOut,
-  Mail,
   Moon,
-  Phone,
-  RefreshCw,
-  Save,
   Sun,
   Upload,
-  UserRound,
   X,
 } from "@lucide/vue";
-import { statusText, statusTone } from "../statusDefinitions";
+import { statusText } from "../statusDefinitions";
 import { uploadCompressedProfileImage } from "../profileImage";
 import { compressBookingSlip } from "../imageCompression";
-import "./publicProfileRenew.css";
 
 const props = defineProps(["apiRequest", "token", "theme"]);
 const emit = defineEmits(["toggle-theme"]);
@@ -29,6 +32,8 @@ const state = reactive({
   member: null,
   bookingToken: "",
   bookings: [],
+  slipHolds: [],
+  rank: null,
   payments: [],
   matches: [],
   pagination: {},
@@ -39,7 +44,7 @@ const state = reactive({
   clockOffsetMs: 0,
 });
 const activeSection = ref("bookings");
-const saveStatus = ref("");
+
 const saveError = ref("");
 const saving = ref(false);
 const profileForm = reactive({ name: "", phone: "" });
@@ -49,28 +54,50 @@ const loggingOut = ref(false);
 const avatarUploading = ref(false);
 const toastMessage = ref("");
 const toastTone = ref("error");
-const paymentDetail = ref(null);
+
 const originalMemberName = ref("");
 const originalMemberPhone = ref("");
-const historyPages = reactive({ bookings: 1, payments: 1, matches: 1, pageSize: 10 });
+const historyPages = reactive({
+  bookings: 1,
+  payments: 1,
+  matches: 1,
+  pageSize: 10,
+});
 let clock;
 let toastTimer;
 let refreshingExpired = false;
 const upcomingCount = computed(() => Number(state.upcomingCount || 0));
-const profileNameLength = computed(() => Array.from(profileForm.name.trim()).length);
-const profileNameChanged = computed(() => profileForm.name.trim() !== originalMemberName.value.trim());
-const profileNameTooLong = computed(() => profileNameChanged.value && profileNameLength.value > 30);
-const profileChanged = computed(() => profileNameChanged.value || profileForm.phone !== originalMemberPhone.value);
-const memberInitial = computed(() => Array.from(String(state.member?.name || "").trim())[0] || "");
+const profileNameLength = computed(
+  () => Array.from(profileForm.name.trim()).length,
+);
+const profileNameChanged = computed(
+  () => profileForm.name.trim() !== originalMemberName.value.trim(),
+);
+const profileNameTooLong = computed(
+  () => profileNameChanged.value && profileNameLength.value > 30,
+);
+const profileChanged = computed(
+  () =>
+    profileNameChanged.value || profileForm.phone !== originalMemberPhone.value,
+);
+const memberInitial = computed(
+  () => Array.from(String(state.member?.name || "").trim())[0] || "•",
+);
 
 function handleSessionEnded(event) {
+  ended = true;
+  closePanel(true);
+  state.slipHolds = [];
+  state.rank = null;
+  state.loading = false;
   state.member = null;
   state.bookings = [];
   state.payments = [];
   state.matches = [];
-  state.error = event?.detail?.code === "session_reuse_detected"
-    ? "ตรวจพบการใช้ Session ที่ผิดปกติ กรุณาเข้าสู่ระบบใหม่"
-    : "Session หมดอายุ กรุณาเข้าสู่ระบบใหม่";
+  state.error =
+    event?.detail?.code === "session_reuse_detected"
+      ? "ตรวจพบการใช้ Session ที่ผิดปกติ กรุณาเข้าสู่ระบบใหม่"
+      : "Session หมดอายุ กรุณาเข้าสู่ระบบใหม่";
   showProfileToast(state.error);
 }
 
@@ -79,10 +106,17 @@ function historyTotal(section) {
 }
 function historyTotalPages(section) {
   const meta = state.pagination?.[section];
-  return Math.max(1, Math.ceil(historyTotal(section) / Number(meta?.pageSize || historyPages.pageSize)));
+  return Math.max(
+    1,
+    Math.ceil(
+      historyTotal(section) / Number(meta?.pageSize || historyPages.pageSize),
+    ),
+  );
 }
 
 async function load(resetForm = false) {
+  if (ended) return;
+  const request = ++serial;
   state.loading = true;
   state.error = "";
   try {
@@ -92,9 +126,21 @@ async function load(resetForm = false) {
       matchPage: historyPages.matches,
       pageSize: historyPages.pageSize,
     });
-    const data = await props.apiRequest(`/api/profile/${props.token}?${params}`);
-    const shouldReset = resetForm || !state.member || state.member.id !== data.member?.id || !profileChanged.value;
-    Object.assign(state, data);
+    const data = await props.apiRequest(
+      `/api/profile/${props.token}?${params}`,
+    );
+    if (ended || request !== serial) return;
+    const shouldReset =
+      resetForm ||
+      !state.member ||
+      state.member.id !== data.member?.id ||
+      !profileChanged.value;
+    Object.assign(state, { rank: null, slipHolds: [] }, data);
+    if (selected.value && mode.value === "รายละเอียดการจอง")
+      selected.value =
+        state.bookings.find((b) => b.id === selected.value.id) ||
+        selected.value;
+    nextTick(updateCover);
     originalMemberName.value = String(data.member?.name || "");
     originalMemberPhone.value = String(data.member?.phone || "");
     if (shouldReset) resetProfileForm();
@@ -103,24 +149,27 @@ async function load(resetForm = false) {
       state.now = Date.now() + state.clockOffsetMs;
     }
   } catch (error) {
-    state.error = error.message;
+    if (!ended && request === serial) {
+      state.error = error.message;
+      state.slipHolds = [];
+    }
   } finally {
-    state.loading = false;
+    if (request === serial) state.loading = false;
   }
 }
 function resetProfileForm() {
   profileForm.name = originalMemberName.value;
   profileForm.phone = originalMemberPhone.value;
   saveError.value = "";
-  saveStatus.value = "";
 }
 async function loadHistoryPage(section, page) {
   historyPages[section] = Math.max(1, Number(page) || 1);
   await load();
+  if (!state.error) journal.value?.scrollIntoView?.({ block: "start" });
 }
 async function save() {
-  if (saving.value) return;
-  saveStatus.value = "";
+  if (saving.value || avatarUploading.value || ended) return;
+
   saveError.value = "";
   if (profileNameTooLong.value) {
     saveError.value = "ชื่อสมาชิกต้องไม่เกิน 30 ตัวอักษร";
@@ -136,7 +185,11 @@ async function save() {
       }),
     });
     await load(true);
-    saveStatus.value = "บันทึกข้อมูลแล้ว";
+    if (ended) return;
+    if (!state.error) {
+      closePanel(true);
+      showProfileToast("บันทึกข้อมูลแล้ว", "success");
+    }
   } catch (error) {
     saveError.value = error.message;
   } finally {
@@ -150,11 +203,15 @@ async function uploadAvatar(event) {
   avatarUploading.value = true;
   state.error = "";
   try {
-    const result = await uploadCompressedProfileImage(props.apiRequest, `/api/profile/${props.token}/avatar`, file);
-    state.member.avatarUrl = result.avatarUrl || "";
+    const result = await uploadCompressedProfileImage(
+      props.apiRequest,
+      `/api/profile/${props.token}/avatar`,
+      file,
+    );
+    if (state.member) state.member.avatarUrl = result.avatarUrl || "";
     showProfileToast("อัปเดตรูปโปรไฟล์แล้ว", "success");
   } catch (error) {
-    state.error = error.message || "อัปโหลดรูปโปรไฟล์ไม่สำเร็จ";
+    saveError.value = error.message || "อัปโหลดรูปโปรไฟล์ไม่สำเร็จ";
   } finally {
     avatarUploading.value = false;
   }
@@ -164,11 +221,13 @@ async function deleteAvatar() {
   avatarUploading.value = true;
   state.error = "";
   try {
-    await props.apiRequest(`/api/profile/${props.token}/avatar`, { method: "DELETE" });
-    state.member.avatarUrl = "";
+    await props.apiRequest(`/api/profile/${props.token}/avatar`, {
+      method: "DELETE",
+    });
+    if (state.member) state.member.avatarUrl = "";
     showProfileToast("ลบรูปโปรไฟล์แล้ว", "success");
   } catch (error) {
-    state.error = error.message || "ลบรูปโปรไฟล์ไม่สำเร็จ";
+    saveError.value = error.message || "ลบรูปโปรไฟล์ไม่สำเร็จ";
   } finally {
     avatarUploading.value = false;
   }
@@ -187,7 +246,9 @@ async function logout() {
   state.error = "";
   try {
     await props.apiRequest("/api/public-auth/logout", { method: "POST" });
-    window.location.assign(state.bookingToken ? `/booking/${state.bookingToken}` : "/");
+    window.location.assign(
+      state.bookingToken ? `/booking/${state.bookingToken}` : "/",
+    );
   } catch (error) {
     state.error = error.message;
     loggingOut.value = false;
@@ -203,327 +264,842 @@ function remainingText(booking) {
     0,
     Math.ceil((timestamp(booking.holdExpiresAt) - state.now) / 1000),
   );
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 }
 function showProfileToast(message, tone = "error") {
   window.clearTimeout(toastTimer);
   toastTone.value = tone;
   toastMessage.value = message;
-  toastTimer = window.setTimeout(() => { toastMessage.value = ""; }, 5000);
+  toastTimer = window.setTimeout(() => {
+    toastMessage.value = "";
+  }, 5000);
 }
-async function uploadSlip(event, booking) {
-  const file = event.target.files?.[0];
+const hero = ref(),
+  journal = ref(),
+  panel = ref(),
+  compact = ref(false),
+  mode = ref(""),
+  selected = ref(null),
+  slip = ref(null),
+  slipError = ref(""),
+  photoReady = ref(false),
+  photoFailed = ref(false);
+let serial = 0,
+  ended = false,
+  frame,
+  opener,
+  scrollPosition,
+  overflow;
+const tabs = {
+  bookings: "การจอง",
+  payments: "การชำระเงิน",
+  matches: "การแข่งขัน",
+};
+const rows = computed(() => state[activeSection.value] || []);
+const member = computed(() => state.member);
+watch(
+  () => member.value?.avatarUrl,
+  () => {
+    photoReady.value = false;
+    photoFailed.value = false;
+  },
+);
+const tiers = ["Bronze", "Silver", "Gold", "Platinum"];
+const points = (n) =>
+  Number(n).toLocaleString("th-TH", { maximumFractionDigits: 4 });
+const rank = computed(() => {
+  const r = state.rank;
+  if (!r || !Number.isFinite(r.points) || r.tiers?.length !== 4) return null;
+  const level = tiers.findIndex((t) => t.toLowerCase() === r.tier);
+  const next = r.tiers[level + 1];
+  const start = r.tiers[level] || 0;
+  return {
+    label: r.frame === "vip" ? "VIP" : tiers[level] || "ยังไม่มีแรงค์",
+    base: r.frame === "vip" ? tiers[level] : "",
+    score: points(r.points),
+    target: tiers[level + 1],
+    gap: points(Math.max(0, next - r.points)),
+    percent:
+      level === 3 || next <= start
+        ? 100
+        : Math.min(
+            100,
+            Math.max(0, (100 * (r.points - start)) / (next - start)),
+          ),
+  };
+});
+const when = (v, options) =>
+  timestamp(v)
+    ? new Date(timestamp(v)).toLocaleString("th-TH", {
+        timeZone: "Asia/Bangkok",
+        ...options,
+      })
+    : "—";
+const day = (v) => when(v, { day: "numeric", month: "short", year: "2-digit" });
+const time = (v) => when(v, { hour: "2-digit", minute: "2-digit" });
+const range = (b) =>
+  day(b.startAt) +
+  " · " +
+  time(b.startAt) +
+  "–" +
+  (day(b.endAt) !== day(b.startAt) ? day(b.endAt) + " " : "") +
+  time(b.endAt);
+const price = (n) =>
+  "฿" + Number(n).toLocaleString("th-TH", { maximumFractionDigits: 2 });
+const paymentTitle = (p) =>
+  p.kind === "booking"
+    ? "ค่าจองสนาม"
+    : p.kind.startsWith("pos")
+      ? "สินค้า POS"
+      : "ค่าเล่น Match";
+const holds = computed(() => {
+  if (!state.bookingToken || member.value?.active === false) return [];
+  const groups = new Map();
+  for (const b of state.slipHolds || []) {
+    const key = b.batchId || b.id;
+    if (!groups.has(key))
+      groups.set(key, {
+        id: key,
+        items: [],
+        total: 0,
+        holdExpiresAt: b.holdExpiresAt,
+      });
+    const g = groups.get(key);
+    g.items.push(b);
+    g.total += Number(b.totalPriceThb);
+  }
+  return [...groups.values()].filter((g) =>
+    g.items.every(
+      (b) =>
+        b.status === "hold" &&
+        b.paymentStatus === "unpaid" &&
+        timestamp(b.holdExpiresAt) > state.now,
+    ),
+  );
+});
+const first = computed(() => holds.value[0]);
+const group = computed(() =>
+  holds.value.find((g) => g.items.some((b) => b.id === selected.value?.id)),
+);
+const expired = (b) =>
+  b.status === "hold" &&
+  b.holdExpiresAt &&
+  timestamp(b.holdExpiresAt) <= state.now;
+function openPanel(title, row, event) {
+  if (!panel.value.open) {
+    opener = event?.currentTarget || document.activeElement;
+    scrollPosition = window.scrollY;
+    overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+  }
+  selected.value = row;
+  mode.value = title;
+  slip.value = null;
+  slipError.value = "";
+  toastMessage.value = "";
+  if (title === "แก้ไขโปรไฟล์") resetProfileForm();
+  nextTick(() => {
+    if (!panel.value || ended || !mode.value) return;
+    if (!panel.value.open) panel.value.showModal?.();
+    panel.value.querySelector(".body").scrollTop = 0;
+    panel.value.querySelector(".head button").focus({ preventScroll: true });
+  });
+}
+function closePanel(force = false) {
+  if (
+    !mode.value ||
+    (!force && (uploadingId.value || saving.value || avatarUploading.value))
+  )
+    return;
+  panel.value?.close?.();
+  document.body.style.overflow = overflow;
+  mode.value = "";
+  selected.value = null;
+  slip.value = null;
+  const previous = opener,
+    y = scrollPosition;
+  nextTick(() => {
+    if (ended) return;
+    const target = previous?.isConnected ? previous : journal.value;
+    target?.focus?.({ preventScroll: true });
+    if (scrollY !== y) window.scrollTo(0, y);
+  });
+}
+function choose(event) {
+  const f = event.target.files?.[0];
   event.target.value = "";
-  if (!file || uploadingId.value) return;
-  uploadingId.value = booking.id;
-  uploadStatus.value = "";
+  slip.value = null;
+  slipError.value = "";
+  if (!f) return;
+  if (
+    !["image/jpeg", "image/png", "image/webp"].includes(f.type) ||
+    !f.size ||
+    f.size > 5 * 1024 * 1024
+  ) {
+    slipError.value = "เลือกรูป JPEG, PNG หรือ WebP ไม่เกิน 5 MB";
+    return;
+  }
+  slip.value = f;
+}
+async function send() {
+  const g = group.value;
+  if (!slip.value || !g || uploadingId.value) return;
+  uploadingId.value = g.id;
+  slipError.value = "";
   try {
-    const compressed = await compressBookingSlip(file);
-    const form = new FormData();
-    form.append("slip", compressed, compressed.name);
+    const file = await compressBookingSlip(slip.value);
+    state.now = Date.now() + state.clockOffsetMs;
+    if (ended || group.value?.id !== g.id) return;
+    const body = new FormData();
+    body.append("slip", file, file.name);
     const result = await props.apiRequest(
-      `/api/public-booking/${state.bookingToken}/slip/${booking.id}`,
-      { method: "POST", body: form },
+      "/api/public-booking/" +
+        state.bookingToken +
+        "/slip/" +
+        encodeURIComponent(g.id),
+      { method: "POST", body },
     );
-    uploadStatus.value = result.status === "confirmed"
-      ? "ชำระเงินผ่านและยืนยันการจองแล้ว"
-      : "อัปโหลดสลิปแล้ว รอผู้ดูแลตรวจสอบ";
+    if (ended) return;
+    if (result.status === "rejected")
+      throw new Error("สลิปไม่ผ่านการตรวจสอบ กรุณาตรวจสอบสถานะการจอง");
+    if (!["confirmed", "pending_review"].includes(result.status))
+      throw new Error("กรุณาตรวจสอบสถานะการจองอีกครั้ง");
+    state.slipHolds = state.slipHolds.filter(
+      (b) => (b.batchId || b.id) !== g.id,
+    );
+    uploadStatus.value =
+      result.status === "confirmed"
+        ? "ชำระเงินผ่านและยืนยันการจองแล้ว"
+        : "อัปโหลดสลิปแล้ว รอผู้ดูแลตรวจสอบ";
+    closePanel(true);
+    showProfileToast(uploadStatus.value, "success");
     await load();
-  } catch (error) {
-    showProfileToast(error.message || "อัปโหลดสลิปไม่สำเร็จ กรุณาตรวจสอบสถานะการจอง");
-    await load();
+  } catch (e) {
+    if (!ended) {
+      slipError.value = e.message || "อัปโหลดสลิปไม่สำเร็จ";
+      await load();
+    }
   } finally {
     uploadingId.value = "";
   }
 }
-onMounted(async () => {
-  window.addEventListener("livematch:session-ended", handleSessionEnded);
-  await load();
-  clock = window.setInterval(async () => {
-    state.now = Date.now() + state.clockOffsetMs;
-    const expired = state.bookings.some(
-      (booking) =>
-        booking.status === "hold" &&
-        booking.holdExpiresAt &&
-        timestamp(booking.holdExpiresAt) <= state.now,
-    );
-    if (expired && !refreshingExpired) {
-      refreshingExpired = true;
-      await load();
+function updateCover() {
+  frame = 0;
+  if (!hero.value) return;
+  const p = Math.max(0, Math.min(1, scrollY / (hero.value.offsetHeight || 1)));
+  hero.value.style.setProperty("--p", p);
+  compact.value = p > 0.94;
+}
+function scheduleCover() {
+  if (!frame) frame = requestAnimationFrame(updateCover);
+}
+function viewport() {
+  panel.value?.style.setProperty(
+    "--screen",
+    (window.visualViewport?.height || innerHeight) + "px",
+  );
+}
+function tick() {
+  const before = first.value;
+  state.now = Date.now() + state.clockOffsetMs;
+  if (
+    before &&
+    timestamp(before.holdExpiresAt) <= state.now &&
+    !refreshingExpired &&
+    !uploadingId.value &&
+    !state.loading
+  ) {
+    refreshingExpired = true;
+    load().finally(() => {
       refreshingExpired = false;
-    }
-  }, 1000);
+    });
+  }
+}
+onMounted(() => {
+  window.addEventListener("livematch:session-ended", handleSessionEnded);
+  window.addEventListener("scroll", scheduleCover, { passive: true });
+  window.addEventListener("resize", scheduleCover);
+  window.visualViewport?.addEventListener("resize", viewport);
+  viewport();
+  load();
+  clock = window.setInterval(tick, 1000);
 });
 onUnmounted(() => {
+  ended = true;
+  closePanel(true);
   window.removeEventListener("livematch:session-ended", handleSessionEnded);
-  window.clearInterval(clock);
-  window.clearTimeout(toastTimer);
+  window.removeEventListener("scroll", scheduleCover);
+  window.removeEventListener("resize", scheduleCover);
+  window.visualViewport?.removeEventListener("resize", viewport);
+  if (frame) cancelAnimationFrame(frame);
+  clearInterval(clock);
+  clearTimeout(toastTimer);
 });
 </script>
-
 <template>
-  <div class="public-renew-stage profile-stage">
-  <main class="profile-shell profile-renew">
-    <div v-if="toastMessage" class="booking-toast" :class="`booking-toast--${toastTone}`" :role="toastTone === 'error' ? 'alert' : 'status'">
-      <span>{{ toastMessage }}</span><button aria-label="ปิดข้อความ" @click="toastMessage = ''"><X class="h-4 w-4" /></button>
-    </div>
-    <header class="profile-header">
-      <div class="profile-heading">
-        <button class="booking-icon-button" aria-label="กลับ" @click="goBack"><ArrowLeft class="h-5 w-5" /></button>
-        <div class="min-w-0">
-          <p class="profile-caption">LiveMatch / สมาชิก</p>
-          <h1>โปรไฟล์สมาชิก</h1>
-        </div>
-      </div>
-      <div class="profile-header-actions">
-        <button class="booking-icon-button" :aria-label="props.theme === 'dark' ? 'ใช้โหมดสว่าง' : 'ใช้โหมดมืด'" @click="emit('toggle-theme')">
-          <Sun v-if="props.theme === 'dark'" class="h-4 w-4" /><Moon v-else class="h-4 w-4" />
+  <div class="sportProfile" :class="{ night: theme === 'dark' }">
+    <header>
+      <div class="wrap">
+        <button aria-label="กลับ" @click="goBack"><ArrowLeft /></button
+        ><em v-if="!compact || !member">LiveMatch</em>
+        <button
+          v-else
+          class="miniBtn"
+          aria-label="แก้ไขโปรไฟล์"
+          @click="openPanel('แก้ไขโปรไฟล์', null, $event)"
+        >
+          <span class="thumb"
+            ><span
+              class="face"
+              role="img"
+              :aria-label="
+                photoReady
+                  ? 'รูปสมาชิก'
+                  : photoFailed
+                    ? 'โหลดรูปไม่ได้'
+                    : member.avatarUrl
+                      ? 'กำลังโหลดรูป'
+                      : 'ไม่มีรูปสมาชิก'
+              "
+              ><span class="initial" v-if="!photoReady">{{
+                memberInitial
+              }}</span
+              ><img
+                v-if="member.avatarUrl && !photoFailed"
+                :key="member.avatarUrl"
+                :src="member.avatarUrl"
+                alt=""
+                decoding="async"
+                :class="{ shown: photoReady }"
+                @load="photoReady = true"
+                @error="
+                  photoFailed = true;
+                  photoReady = false;
+                " /></span></span
+          ><b>{{ member.name }}</b
+          ><Pencil />
         </button>
-        <template v-if="state.member">
-          <button v-if="state.bookingToken" class="booking-primary-button" @click="goBooking"><CalendarDays class="h-4 w-4" /><span>จองสนาม</span></button>
-          <button class="booking-secondary-button" :disabled="loggingOut" @click="logout"><LogOut class="h-4 w-4" /><span>{{ loggingOut ? 'กำลังออกจากระบบ' : 'ออกจากระบบ' }}</span></button>
-        </template>
+        <div class="push"></div>
+        <button aria-label="สลับธีม" @click="emit('toggle-theme')">
+          <Sun v-if="theme === 'dark'" /><Moon v-else />
+        </button>
+        <button
+          v-if="member"
+          class="signout"
+          :disabled="loggingOut"
+          @click="logout"
+        >
+          <LogOut /><span>ออกจากระบบ</span>
+        </button>
       </div>
     </header>
-    <p v-if="state.error" class="profile-alert" role="alert">{{ state.error }}</p>
-    <div v-if="state.loading && !state.member" class="profile-loading" role="status"><RefreshCw class="h-5 w-5 animate-spin" />กำลังโหลดข้อมูลสมาชิก</div>
-
-    <template v-if="state.member">
-      <section class="profile-overview" aria-label="ภาพรวมสมาชิก">
-        <div class="profile-identity profile-court-pattern">
-          <div class="profile-avatar">
-            <img v-if="state.member.avatarUrl" :src="state.member.avatarUrl" :alt="`รูปโปรไฟล์ ${state.member.name}`" class="h-full w-full object-cover" />
-            <span v-else-if="memberInitial">{{ memberInitial }}</span><UserRound v-else class="h-8 w-8" />
+    <div
+      v-if="toastMessage"
+      class="toast"
+      :role="toastTone === 'error' ? 'alert' : 'status'"
+    >
+      {{ toastMessage
+      }}<button @click="toastMessage = ''" aria-label="ปิดข้อความ">
+        <X />
+      </button>
+    </div>
+    <div v-if="state.error" role="alert" class="notice">
+      {{ state.error }} <button v-if="!ended" @click="load()">ลองใหม่</button>
+    </div>
+    <div v-if="state.loading && !member" class="blank" role="status">
+      กำลังโหลดข้อมูลสมาชิก
+    </div>
+    <main v-if="member">
+      <section class="hero" ref="hero">
+        <div class="court"></div>
+        <div class="wrap">
+          <div class="figure">
+            <span
+              class="face"
+              role="img"
+              :aria-label="
+                photoReady
+                  ? 'รูปสมาชิก'
+                  : photoFailed
+                    ? 'โหลดรูปไม่ได้'
+                    : member.avatarUrl
+                      ? 'กำลังโหลดรูป'
+                      : 'ไม่มีรูปสมาชิก'
+              "
+              ><span class="initial" v-if="!photoReady">{{
+                memberInitial
+              }}</span
+              ><img
+                v-if="member.avatarUrl && !photoFailed"
+                :key="member.avatarUrl"
+                :src="member.avatarUrl"
+                alt=""
+                decoding="async"
+                :class="{ shown: photoReady }"
+                @load="photoReady = true"
+                @error="
+                  photoFailed = true;
+                  photoReady = false;
+                "
+            /></span>
           </div>
-          <div class="min-w-0">
-            <span class="profile-member-status" :data-inactive="state.member.active === false"><i></i>{{ state.member.active === false ? 'ปิดใช้งาน' : 'สมาชิกที่ใช้งานอยู่' }}</span>
-            <h2>{{ state.member.name }}</h2>
-            <p>{{ state.member.email }}</p>
+          <div class="intro">
+            <div class="eyebrow">LIVEMATCH / MEMBER</div>
+            <h1 :class="{ long: member.name.length > 8 }">{{ member.name }}</h1>
+            <div class="line">
+              <b>{{ member.active === false ? "ปิดใช้งาน" : "ใช้งานอยู่" }}</b>
+              ·
+              {{
+                member.memberType === "general"
+                  ? "สมาชิกทั่วไป"
+                  : member.memberType
+              }}
+            </div>
+            <div class="mail">{{ member.email }}</div>
+            <button
+              class="edit"
+              @click="openPanel('แก้ไขโปรไฟล์', null, $event)"
+            >
+              <Pencil /> แก้ไขโปรไฟล์
+            </button>
           </div>
-        </div>
-        <div class="profile-stat profile-stat-accent profile-court-pattern">
-          <CalendarDays class="profile-stat-icon" /><span>รายการที่กำลังดำเนินการ</span><strong>{{ upcomingCount }}</strong>
-        </div>
-        <div class="profile-stat">
-          <History class="profile-stat-icon" /><span>ประวัติการจองทั้งหมด</span><strong>{{ historyTotal('bookings') }}</strong>
+          <div class="stats">
+            <div>
+              <strong>{{ upcomingCount }}</strong
+              >กำลังดำเนินการ
+            </div>
+            <div>
+              <strong>{{ historyTotal("bookings") }}</strong
+              >จองทั้งหมด
+            </div>
+          </div>
         </div>
       </section>
-
-      <div class="profile-layout">
-        <form class="profile-editor" @submit.prevent="save">
-          <div class="profile-section-heading">
-            <div class="profile-section-icon"><UserRound class="h-5 w-5" /></div>
-            <div><h2>ข้อมูลพื้นฐาน</h2><p>จัดการข้อมูลติดต่อและรูปโปรไฟล์</p></div>
-          </div>
-          <div class="profile-form-fields">
-            <div class="profile-image-field">
-              <div class="profile-image-preview">
-                <img v-if="state.member.avatarUrl" :src="state.member.avatarUrl" alt="รูปโปรไฟล์" class="h-full w-full object-cover" />
-                <UserRound v-else class="h-6 w-6" />
-              </div>
-              <div class="min-w-0">
-                <b>รูปโปรไฟล์</b><p>JPEG, PNG หรือ WebP · ไม่เกิน 5 MB</p>
-                <div class="profile-image-actions">
-                  <label class="profile-outline-action cursor-pointer" :class="avatarUploading && 'pointer-events-none opacity-60'">
-                    <ImagePlus class="h-4 w-4" />{{ avatarUploading ? 'กำลังอัปโหลด...' : 'เลือกรูป' }}
-                    <input class="sr-only" type="file" accept="image/jpeg,image/png,image/webp" :disabled="avatarUploading" data-testid="profile-avatar-input" @change="uploadAvatar" />
-                  </label>
-                  <button v-if="state.member.avatarUrl" type="button" class="profile-outline-action profile-danger-action" :disabled="avatarUploading" @click="deleteAvatar">ลบรูป</button>
-                </div>
-              </div>
+      <section v-if="first" class="sticky">
+        <div class="slip">
+          <div class="wrap">
+            <i><Clock3 /></i>
+            <div>
+              <b
+                >รอชำระ ·
+                {{
+                  first.items.length > 1
+                    ? first.items.length + " รายการ"
+                    : first.items[0].courtName
+                }}</b
+              ><small>{{
+                first.items.length > 1
+                  ? day(first.items[0].startAt) + " · ดูทั้งชุด"
+                  : range(first.items[0])
+              }}</small>
             </div>
-            <label class="booking-field">
-              <span class="profile-field-label"><span>ชื่อสมาชิก</span><small :class="profileNameTooLong ? 'profile-invalid' : ''">{{ profileNameLength }}/30</small></span>
-              <div class="profile-input-wrap"><UserRound class="h-4 w-4" /><input v-model="profileForm.name" autocomplete="name" placeholder="กรอกชื่อสมาชิก" required :maxlength="profileNameChanged || profileNameLength <= 30 ? 30 : undefined" :aria-invalid="profileNameTooLong" /></div>
-              <small :class="profileNameTooLong ? 'profile-invalid' : ''">{{ profileNameTooLong ? 'ชื่อสมาชิกต้องไม่เกิน 30 ตัวอักษร' : 'จำกัด 30 ตัวอักษรเมื่อเปลี่ยนชื่อ' }}</small>
-            </label>
-            <label class="booking-field">
-              <span>เบอร์โทร</span>
-              <div class="profile-input-wrap"><Phone class="h-4 w-4" /><input v-model="profileForm.phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="08x-xxx-xxxx" required /></div>
-            </label>
-            <label class="booking-field">
-              <span>อีเมล (แก้ไขไม่ได้)</span>
-              <div class="profile-input-wrap profile-input-readonly"><Mail class="h-4 w-4" /><input :value="state.member.email" type="email" disabled /></div>
-              <small>อีเมลจากบัญชีที่ใช้เข้าสู่ระบบ</small>
-            </label>
-          </div>
-          <p v-if="saveError" class="profile-alert" role="alert">{{ saveError }}</p>
-          <p v-if="saveStatus" class="profile-save-status" role="status">{{ saveStatus }}</p>
-          <MemberPrivate :api-request="apiRequest" :url="`/api/profile/${token}/private`" />
-          <div class="profile-form-actions">
-            <button class="profile-outline-action" type="button" :disabled="!profileChanged || saving" @click="resetProfileForm">ยกเลิก</button>
-            <button class="booking-primary-button" type="submit" :disabled="profileNameTooLong || saving"><RefreshCw v-if="saving" class="h-4 w-4 animate-spin" /><Save v-else class="h-4 w-4" />{{ saving ? 'กำลังบันทึก...' : 'บันทึกข้อมูล' }}</button>
-          </div>
-        </form>
-        <section class="profile-activity">
-          <div class="profile-section-heading">
-            <div class="profile-section-icon"><History class="h-5 w-5" /></div><div><h2>ประวัติของฉัน</h2><p>การจองสนาม การชำระเงิน และการแข่งขัน</p></div>
-          </div>
-          <nav class="profile-tabs" aria-label="ประวัติสมาชิก">
+            <b class="money">{{ price(first.total) }}</b>
+            <div class="push"></div>
+            <div class="timer">
+              <small>เหลือเวลา</small
+              ><strong>{{ remainingText(first) }}</strong>
+            </div>
             <button
-              :class="activeSection === 'bookings' && 'is-active'" :aria-pressed="activeSection === 'bookings'"
-              @click="activeSection = 'bookings'"
+              class="action upload"
+              @click="
+                openPanel(
+                  holds.length > 1 ? 'เลือกชุดการจอง' : 'ส่งสลิป',
+                  first.items[0],
+                  $event,
+                )
+              "
             >
-              <CalendarDays class="h-4 w-4" />การจอง
-              <span>{{ historyTotal("bookings") }}</span>
+              <Upload />ส่งสลิป{{
+                holds.length > 1 ? " (" + holds.length + ")" : ""
+              }}
             </button>
+          </div>
+        </div>
+      </section>
+      <section v-if="rank" class="rankBar">
+        <div class="wrap">
+          <div>
+            <small class="eyebrow">RANK</small><strong>{{ rank.label }}</strong>
+          </div>
+          <div class="progress">
+            <b>{{ rank.score }} คะแนน</b
+            ><span v-if="rank.base"> · ระดับคะแนน {{ rank.base }}</span>
+            <div class="track" aria-hidden="true">
+              <div :style="{ width: rank.percent + '%' }"></div>
+            </div>
+            <span v-if="!rank.target">ถึงระดับคะแนนสูงสุดแล้ว</span>
+            <span v-else-if="rank.gap === '0'"
+              >ถึงเกณฑ์ {{ rank.target }} แล้ว · รอประเมิน</span
+            >
+            <span v-else
+              >อีก <b>{{ rank.gap }}</b> คะแนนถึง {{ rank.target }}</span
+            >
+          </div>
+        </div>
+      </section>
+      <p v-else-if="state.rank" class="wrap">ยังโหลดคะแนนแรงค์ไม่ได้</p>
+      <div class="wrap journal" ref="journal" tabindex="-1">
+        <div class="line">
+          <div>
+            <small class="eyebrow">ACTIVITY LOG</small>
+            <h2>ประวัติของฉัน</h2>
+          </div>
+          <div class="push"></div>
+          <button class="book" v-if="state.bookingToken" @click="goBooking">
+            <Plus />จองสนาม
+          </button>
+        </div>
+        <nav aria-label="ประวัติสมาชิก">
+          <button
+            v-for="(title, key) in tabs"
+            :key="key"
+            :aria-pressed="activeSection === key"
+            @click="activeSection = key"
+          >
+            {{ title }} <small>{{ historyTotal(key) }}</small>
+          </button>
+        </nav>
+        <p v-if="!rows.length" class="blank">
+          {{
+            state.loading
+              ? "กำลังโหลด…"
+              : "ยังไม่มีประวัติ" + tabs[activeSection]
+          }}
+        </p>
+        <template v-if="activeSection === 'bookings'">
+          <article
+            v-for="b in rows"
+            :key="b.id"
+            class="inspect profile-booking-row"
+          >
+            <div class="date">
+              <strong>{{ when(b.startAt, { day: "numeric" }) }}</strong
+              >{{ when(b.startAt, { month: "short" }) }}
+            </div>
+            <div class="desc">
+              <b>{{ b.courtName }}</b
+              ><small>{{ time(b.startAt) }}–{{ time(b.endAt) }} น.</small>
+            </div>
+            <span class="state">{{
+              statusText(expired(b) ? "expired" : b.status)
+            }}</span
+            ><strong class="amount">{{ price(b.totalPriceThb) }}</strong>
             <button
-              :class="activeSection === 'payments' && 'is-active'" :aria-pressed="activeSection === 'payments'"
-              @click="activeSection = 'payments'"
+              class="go inspectRow"
+              :aria-label="'ดูการจอง ' + b.courtName + ' ' + range(b)"
+              @click="openPanel('รายละเอียดการจอง', b, $event)"
             >
-              <CreditCard class="h-4 w-4" />การชำระเงิน
-              <span>{{ historyTotal("payments") }}</span>
-            </button>
-            <button
-              :class="activeSection === 'matches' && 'is-active'" :aria-pressed="activeSection === 'matches'"
-              @click="activeSection = 'matches'"
-            >
-              <History class="h-4 w-4" />ประวัติการแข่งขัน
-              <span>{{ historyTotal("matches") }}</span>
-            </button>
-          </nav>
-
-          <div v-if="activeSection === 'bookings'" class="profile-list">
-            <p
-              v-if="uploadStatus"
-              class="m-3 rounded-xl bg-court-50 p-3 text-sm font-black text-court-700"
-            >
-              {{ uploadStatus }}
-            </p>
-            <article
-              v-for="booking in state.bookings"
-              :key="booking.id"
-              class="profile-list-row profile-booking-row"
-            >
-              <div class="profile-row-icon">
-                <CalendarDays class="h-5 w-5" />
-              </div>
-              <div class="min-w-0">
-                <p class="font-black">{{ booking.courtName }}</p>
-                <p class="mt-1 text-sm text-stone-500">
-                  {{ new Date(booking.startAt).toLocaleString("th-TH") }}–{{
-                    new Date(booking.endAt).toLocaleTimeString("th-TH", {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })
-                  }}
-                </p>
-              </div>
-              <div class="profile-booking-actions text-right">
-                <span class="profile-status" :data-tone="statusTone(booking.status)">{{
-                  statusText(booking.status)
-                }}</span>
-                <p class="mt-2 font-black">฿{{ booking.totalPriceThb }}</p>
-                <p
-                  v-if="booking.status === 'hold' && booking.holdExpiresAt"
-                  class="mt-1 text-xs font-black text-amber-600"
-                >
-                  เหลือ {{ remainingText(booking) }} นาที
-                </p>
-                <label
-                  v-if="booking.status === 'hold' && state.bookingToken"
-                  class="mt-2 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-court-500 px-3 text-xs font-black text-white"
-                  :class="uploadingId === booking.id && 'pointer-events-none opacity-60'"
-                >
-                  <Upload class="h-3.5 w-3.5" />
-                  {{ uploadingId === booking.id ? "กำลังอัปโหลด" : "อัปโหลดสลิป" }}
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    class="hidden"
-                    :disabled="Boolean(uploadingId)"
-                    @change="uploadSlip($event, booking)"
-                  />
-                </label>
-              </div>
-            </article>
-            <p v-if="!state.bookings.length" class="profile-empty">
-              ยังไม่มีประวัติการจอง
-            </p>
-            <div v-if="historyTotal('bookings') > historyPages.pageSize" class="profile-pager">
-              <button :disabled="historyPages.bookings <= 1 || state.loading" @click="loadHistoryPage('bookings', historyPages.bookings - 1)">ก่อนหน้า</button>
-              <span>หน้า {{ historyPages.bookings }} / {{ historyTotalPages('bookings') }}</span>
-              <button :disabled="historyPages.bookings >= historyTotalPages('bookings') || state.loading" @click="loadHistoryPage('bookings', historyPages.bookings + 1)">ถัดไป</button>
+              <ChevronRight />
+            </button></article
+        ></template>
+        <template v-else-if="activeSection === 'payments'"
+          ><article
+            v-for="p in rows"
+            :key="p.kind + p.id + p.createdAt"
+            class="inspect"
+          >
+            <div class="date">{{ p.createdAt }}</div>
+            <div class="desc">
+              <b>{{ paymentTitle(p) }}</b
+              ><small>{{ p.sessionName }}</small>
             </div>
-          </div>
-
-          <div v-else-if="activeSection === 'payments'" class="profile-list">
-            <article
-              v-for="payment in state.payments"
-              :key="`${payment.kind}-${payment.id}-${payment.createdAt}`"
-              class="profile-list-row"
+            <span class="state">{{ statusText(p.status) }}</span
+            ><strong class="amount">{{ price(p.amountThb) }}</strong
+            ><button
+              class="go inspectRow"
+              :aria-label="'ดูบิล ' + paymentTitle(p) + ' ' + p.createdAt"
+              @click="openPanel('รายละเอียดการชำระเงิน', p, $event)"
             >
-              <div class="profile-row-icon"><CreditCard class="h-5 w-5" /></div>
-              <div>
-                <p class="font-black">
-                  {{
-                    payment.kind === "booking" ? "ค่าจองสนาม" : payment.kind.startsWith("pos") ? "สินค้า POS" : "ค่าเล่น Match"
-                  }}
-                </p>
-                <p class="mt-1 text-sm text-stone-500">
-                  {{ payment.createdAt }}
-                </p>
-              </div>
-              <div class="text-right">
-                <span class="profile-status" :data-tone="statusTone(payment.status)">{{
-                  statusText(payment.status)
-                }}</span>
-                <p class="mt-2 font-black">฿{{ payment.amountThb }}</p>
-				<button type="button" class="mt-2 rounded-lg border px-2.5 py-1.5 text-xs font-black dark:border-stone-600" @click="paymentDetail=payment">ดูเพิ่มเติม</button>
-              </div>
-            </article>
-            <p v-if="!state.payments.length" class="profile-empty">
-              ยังไม่มีรายการชำระเงิน
-            </p>
-            <div v-if="historyTotal('payments') > historyPages.pageSize" class="profile-pager">
-              <button :disabled="historyPages.payments <= 1 || state.loading" @click="loadHistoryPage('payments', historyPages.payments - 1)">ก่อนหน้า</button>
-              <span>หน้า {{ historyPages.payments }} / {{ historyTotalPages('payments') }}</span>
-              <button :disabled="historyPages.payments >= historyTotalPages('payments') || state.loading" @click="loadHistoryPage('payments', historyPages.payments + 1)">ถัดไป</button>
+              <ChevronRight />
+            </button></article
+        ></template>
+        <template v-else
+          ><article v-for="m in rows" :key="m.sessionName + m.matchId">
+            <div class="date">เกม {{ m.matchId }}</div>
+            <div class="desc">
+              <b>{{ m.sessionName }}</b
+              ><small
+                >{{ m.startedAt }}–{{ m.endedAt }} · ลูกแบด
+                {{ m.shuttles || 0 }} ลูก</small
+              >
             </div>
-          </div>
-
-          <div v-else class="profile-list">
-            <article
-              v-for="match in state.matches"
-              :key="`${match.sessionName}-${match.matchId}`"
-              class="profile-list-row"
-            >
-              <div class="profile-row-icon"><History class="h-5 w-5" /></div>
-              <div>
-                <p class="font-black">
-                  {{ match.sessionName }} · เกม {{ match.matchId }}
-                </p>
-                <p class="mt-1 text-sm text-stone-500">
-				  {{ match.startedAt }}–{{ match.endedAt }} · ลูกแบด {{ match.shuttles || 0 }} ลูก
-                </p>
-              </div>
-              <div class="text-right">
-                <span class="profile-status" :data-tone="statusTone(match.status)">{{ statusText(match.status) }}</span>
-                <p class="mt-2 font-black">{{ match.court }}</p>
-              </div>
-            </article>
-            <p v-if="!state.matches.length" class="profile-empty">
-              ยังไม่มีประวัติการแข่งขันที่เชื่อมสมาชิก
-            </p>
-            <div v-if="historyTotal('matches') > historyPages.pageSize" class="profile-pager">
-              <button :disabled="historyPages.matches <= 1 || state.loading" @click="loadHistoryPage('matches', historyPages.matches - 1)">ก่อนหน้า</button>
-              <span>หน้า {{ historyPages.matches }} / {{ historyTotalPages('matches') }}</span>
-              <button :disabled="historyPages.matches >= historyTotalPages('matches') || state.loading" @click="loadHistoryPage('matches', historyPages.matches + 1)">ถัดไป</button>
-            </div>
-          </div>
-        </section>
+            <span class="state">{{ statusText(m.status) }}</span
+            ><strong class="amount">{{ m.court }}</strong>
+          </article></template
+        >
+        <div
+          v-if="historyTotalPages(activeSection) > 1"
+          class="pager historyPager"
+        >
+          <button
+            :disabled="historyPages[activeSection] <= 1 || state.loading"
+            @click="
+              loadHistoryPage(activeSection, historyPages[activeSection] - 1)
+            "
+          >
+            ก่อนหน้า
+          </button>
+          <span
+            >{{ historyPages[activeSection] }} /
+            {{ historyTotalPages(activeSection) }}</span
+          >
+          <button
+            :disabled="
+              historyPages[activeSection] >= historyTotalPages(activeSection) ||
+              state.loading
+            "
+            @click="
+              loadHistoryPage(activeSection, historyPages[activeSection] + 1)
+            "
+          >
+            ถัดไป
+          </button>
+        </div>
+        <footer><em>LiveMatch</em></footer>
       </div>
-    </template>
-	<div v-if="paymentDetail" class="fixed inset-0 z-[80] grid place-items-end bg-black/60 p-3 sm:place-items-center" role="dialog" aria-modal="true" aria-label="รายละเอียดการชำระเงิน" @click.self="paymentDetail=null">
-	  <section class="profile-payment-detail max-h-[88dvh] w-full max-w-lg overflow-y-auto">
-		<div class="flex items-start justify-between gap-3"><div><p class="text-sm font-black text-court-700">รายละเอียดการชำระเงิน</p><h2 class="text-xl font-black">{{ paymentDetail.kind==='booking'?'ค่าจองสนาม':paymentDetail.kind.startsWith('pos')?'สินค้า POS':'ค่าแข่งขัน' }}</h2></div><button aria-label="ปิด" @click="paymentDetail=null"><X class="h-5 w-5" /></button></div>
-		<div class="mt-4 divide-y rounded-xl border dark:border-stone-700 dark:divide-stone-700">
-		  <div v-for="(item,index) in paymentDetail.detailItems || []" :key="index" class="grid grid-cols-[1fr_auto] gap-3 p-3 text-sm"><div><p class="font-black">{{ item.label || item.name || '-' }}</p><p v-if="item.description" class="mt-1 text-xs text-stone-500">{{ item.description }}</p><p class="mt-1 text-xs text-stone-500">จำนวน {{ item.quantity || 1 }}</p></div><b>฿{{ (Number(item.amountSatang || item.amountThb*100 || 0)/100).toLocaleString('th-TH',{minimumFractionDigits:2}) }}</b></div>
-		  <p v-if="!paymentDetail.detailItems?.length" class="p-5 text-center text-sm font-bold text-stone-500">ไม่มีรายละเอียดรายการเพิ่มเติม</p>
-		</div>
-		<div class="profile-payment-total mt-4 flex items-center justify-between rounded-lg p-3"><b>ยอดชำระรวม</b><b class="text-lg text-court-700">฿{{ Number(paymentDetail.amountThb || 0).toLocaleString('th-TH') }}</b></div>
-	  </section>
-	</div>
-  </main>
+    </main>
+    <dialog
+      ref="panel"
+      @cancel.prevent="closePanel()"
+      @click.self="closePanel()"
+      :class="{ editor: mode === 'แก้ไขโปรไฟล์' }"
+      aria-labelledby="profileTitle"
+    >
+      <div class="panel" v-if="mode && member">
+        <div class="head">
+          <h2 id="profileTitle">{{ mode }}</h2>
+          <button aria-label="ปิด" @click="closePanel()"><X /></button>
+        </div>
+        <div class="body">
+          <form
+            v-if="mode === 'แก้ไขโปรไฟล์'"
+            class="memberEdit"
+            id="profileEdit"
+            @submit.prevent="save"
+          >
+            <div class="line">
+              <div class="thumb big">
+                <span
+                  class="face"
+                  role="img"
+                  :aria-label="
+                    photoReady
+                      ? 'รูปสมาชิก'
+                      : photoFailed
+                        ? 'โหลดรูปไม่ได้'
+                        : member.avatarUrl
+                          ? 'กำลังโหลดรูป'
+                          : 'ไม่มีรูปสมาชิก'
+                  "
+                  ><span class="initial" v-if="!photoReady">{{
+                    memberInitial
+                  }}</span
+                  ><img
+                    v-if="member.avatarUrl && !photoFailed"
+                    :key="member.avatarUrl"
+                    :src="member.avatarUrl"
+                    alt=""
+                    decoding="async"
+                    :class="{ shown: photoReady }"
+                    @load="photoReady = true"
+                    @error="
+                      photoFailed = true;
+                      photoReady = false;
+                    "
+                /></span>
+              </div>
+              <button
+                type="button"
+                class="link"
+                :disabled="avatarUploading"
+                @click="$refs.photo.click()"
+              >
+                {{ avatarUploading ? "กำลังอัปโหลด…" : "เปลี่ยนรูป" }}
+              </button>
+              <button
+                type="button"
+                v-if="member.avatarUrl"
+                :disabled="avatarUploading"
+                @click="deleteAvatar"
+              >
+                ลบรูป
+              </button>
+            </div>
+            <input
+              hidden
+              type="file"
+              ref="photo"
+              accept="image/jpeg,image/png,image/webp"
+              data-testid="profile-avatar-input"
+              @change="uploadAvatar"
+            /><small>JPEG, PNG หรือ WebP ไม่เกิน 5 MB · รูปเปลี่ยนทันที</small>
+            <label class="memberField"
+              >ชื่อสมาชิก <small>{{ profileNameLength }}/30</small
+              ><input
+                v-model="profileForm.name"
+                required
+                autocomplete="name"
+                :maxlength="
+                  profileNameChanged || profileNameLength <= 30 ? 30 : undefined
+                "
+            /></label>
+            <p v-if="profileNameTooLong" role="alert">
+              ชื่อสมาชิกต้องไม่เกิน 30 ตัวอักษร
+            </p>
+            <label class="memberField"
+              >เบอร์โทร<input
+                type="tel"
+                autocomplete="tel"
+                v-model="profileForm.phone"
+                required
+            /></label>
+            <label
+              >อีเมล (แก้ไขไม่ได้)<input :value="member.email" disabled
+            /></label>
+            <MemberPrivate
+              :api-request="apiRequest"
+              :url="'/api/profile/' + token + '/private'"
+            />
+            <p role="alert" v-if="saveError">{{ saveError }}</p>
+            <p role="status" v-if="toastMessage">{{ toastMessage }}</p>
+          </form>
+          <template v-else-if="mode === 'รายละเอียดการจอง'"
+            ><h2>{{ selected.courtName }}</h2>
+            <p>{{ range(selected) }} น.</p>
+            <div class="item">
+              สถานะการจอง<b>{{
+                statusText(expired(selected) ? "expired" : selected.status)
+              }}</b>
+            </div>
+            <div class="item">
+              ราคาช่วงนี้<b>{{ price(selected.totalPriceThb) }}</b>
+            </div>
+            <div class="item" v-if="group">
+              เวลาส่งสลิปที่เหลือ<b>{{ remainingText(group) }} นาที</b>
+            </div>
+            <div v-if="group?.items.length > 1" class="item">
+              รวมทั้งชุด {{ group.items.length }} รายการ<b>{{
+                price(group.total)
+              }}</b>
+            </div>
+            <div class="proof">
+              รูปสลิป<small>ไม่มีภาพให้แสดง</small>
+            </div></template
+          >
+          <template v-else-if="mode === 'รายละเอียดการชำระเงิน'">
+            <h2>{{ paymentTitle(selected) }}</h2>
+            <p>{{ selected.createdAt }} · {{ statusText(selected.status) }}</p>
+            <div
+              v-for="(item, i) in selected.detailItems"
+              :key="i"
+              class="item"
+            >
+              <div>
+                {{ item.label || item.name }} × {{ item.quantity ?? 1 }}
+                <p>{{ item.description }}</p>
+              </div>
+              <b>{{
+                price(
+                  item.amountSatang != null
+                    ? item.amountSatang / 100
+                    : item.amountThb || 0,
+                )
+              }}</b>
+            </div>
+            <p v-if="!selected.detailItems?.length">
+              ไม่มีรายละเอียดรายการเพิ่มเติม
+            </p>
+            <div class="item">
+              ยอดชำระรวม<b>{{ price(selected.amountThb) }}</b>
+            </div></template
+          >
+          <template v-else-if="mode === 'เลือกชุดการจอง'"
+            ><button
+              class="expand"
+              v-for="g in holds"
+              :key="g.id"
+              @click="openPanel('ส่งสลิป', g.items[0])"
+            >
+              <span
+                ><span v-for="b in g.items" :key="b.id" class="slotLine"
+                  >{{ b.courtName }} · {{ range(b) }}</span
+                >{{ price(g.total) }} · เหลือ {{ remainingText(g) }} นาที</span
+              ><ChevronRight />
+            </button>
+            <p v-if="!first">ไม่มีชุดที่ส่งสลิปได้แล้ว</p></template
+          >
+          <template v-else-if="mode === 'ส่งสลิป'">
+            <template v-if="group"
+              ><div class="item" v-for="b in group.items" :key="b.id">
+                <div>
+                  {{ b.courtName }}
+                  <p>{{ range(b) }}</p>
+                </div>
+                <b>{{ price(b.totalPriceThb) }}</b>
+              </div>
+              <div class="item">
+                ยอดรวม<b>{{ price(group.total) }}</b>
+              </div>
+              <h2>เหลือ {{ remainingText(group) }} นาที</h2>
+              <input
+                ref="file"
+                type="file"
+                hidden
+                accept="image/jpeg,image/png,image/webp"
+                @change="choose"
+              /><button
+                class="link"
+                :disabled="!!uploadingId"
+                @click="$refs.file.click()"
+              >
+                <ImagePlus />{{ slip ? "เปลี่ยนรูป" : "เลือกรูป" }}
+              </button>
+              <p>{{ slip?.name }}</p>
+              <small>JPEG, PNG หรือ WebP ไม่เกิน 5 MB</small></template
+            >
+            <p v-else role="status">
+              {{
+                uploadingId
+                  ? "กำลังตรวจสอบ…"
+                  : expired(selected)
+                    ? "หมดเวลาส่งสลิปแล้ว"
+                    : "ไม่สามารถส่งสลิปรายการนี้ได้แล้ว"
+              }}
+            </p>
+            <p v-if="slipError" role="alert">{{ slipError }}</p></template
+          >
+        </div>
+        <div class="bottom" v-if="mode === 'แก้ไขโปรไฟล์'">
+          <button @click="closePanel()">ยกเลิก</button
+          ><button
+            class="action"
+            form="profileEdit"
+            type="submit"
+            :disabled="profileNameTooLong || saving || avatarUploading"
+          >
+            {{ saving ? "กำลังบันทึก…" : "บันทึกข้อมูล" }}
+          </button>
+        </div>
+        <div class="bottom" v-else>
+          <button @click="closePanel()">ปิด</button>
+          <button
+            class="action upload"
+            v-if="mode === 'รายละเอียดการจอง' && group"
+            @click="openPanel('ส่งสลิป', selected)"
+          >
+            <Upload />ไปส่งสลิป
+          </button>
+          <button
+            class="action upload"
+            v-if="mode === 'ส่งสลิป' && group"
+            @click="send"
+            :disabled="!slip || !!uploadingId"
+          >
+            <Upload />{{ uploadingId ? "กำลังส่ง…" : "ส่งสลิป" }}
+          </button>
+        </div>
+      </div>
+    </dialog>
   </div>
 </template>
+<style scoped src="./publicProfileRenew.css"></style>

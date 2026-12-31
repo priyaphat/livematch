@@ -18,30 +18,69 @@ type telegramAccount struct{ token, fingerprint, chat string }
 
 func (c telegramAccount) ready() bool { return c.token != "" && c.chat != "" }
 
+type bookingEvents struct {
+	Pending       bool `json:"pending"`
+	AutoApproved  bool `json:"autoApproved"`
+	AutoRejected  bool `json:"autoRejected"`
+	AdminApproved bool `json:"adminApproved"`
+	AdminRejected bool `json:"adminRejected"`
+}
+
+type bookingEvent int
+
+const (
+	pendingReview bookingEvent = iota
+	autoApproved
+	autoRejected
+	adminApproved
+	adminRejected
+)
+
+func (s telegramLink) allowsBooking(event bookingEvent) bool {
+	if !s.BookingOn {
+		return false
+	}
+	switch event {
+	case pendingReview:
+		return s.BookingEvents.Pending
+	case autoApproved:
+		return s.BookingEvents.AutoApproved
+	case autoRejected:
+		return s.BookingEvents.AutoRejected
+	case adminApproved:
+		return s.BookingEvents.AdminApproved
+	case adminRejected:
+		return s.BookingEvents.AdminRejected
+	}
+	return false
+}
+
 type telegramLink struct {
-	Source             string `json:"source"`
-	Revision           int64  `json:"revision"`
-	POSOn              bool   `json:"posOn"`
-	BookingOn          bool   `json:"bookingOn"`
-	Primary            bool   `json:"primary"`
-	Secondary          bool   `json:"secondary"`
-	SecondaryAvailable bool   `json:"secondaryAvailable"`
-	PrimaryName        string `json:"primaryName"`
-	SecondaryName      string `json:"secondaryName"`
-	POSChat            string `json:"posChat"`
-	BookingChat        string `json:"bookingChat"`
-	POSConfigured      bool   `json:"posConfigured"`
-	BookingConfigured  bool   `json:"bookingConfigured"`
+	BookingEvents      bookingEvents `json:"bookingEvents"`
+	Source             string        `json:"source"`
+	Revision           int64         `json:"revision"`
+	POSOn              bool          `json:"posOn"`
+	BookingOn          bool          `json:"bookingOn"`
+	Primary            bool          `json:"primary"`
+	Secondary          bool          `json:"secondary"`
+	SecondaryAvailable bool          `json:"secondaryAvailable"`
+	PrimaryName        string        `json:"primaryName"`
+	SecondaryName      string        `json:"secondaryName"`
+	POSChat            string        `json:"posChat"`
+	BookingChat        string        `json:"bookingChat"`
+	POSConfigured      bool          `json:"posConfigured"`
+	BookingConfigured  bool          `json:"bookingConfigured"`
 	pos, booking       telegramAccount
 }
 type telegramInput struct {
-	Source    string `json:"source"`
-	Revision  int64  `json:"revision"`
-	Enabled   bool   `json:"enabled"`
-	Primary   bool   `json:"primary"`
-	Secondary bool   `json:"secondary"`
-	BotToken  string `json:"botToken"`
-	ChatID    string `json:"chatId"`
+	BookingEvents *bookingEvents `json:"bookingEvents,omitempty"`
+	Source        string         `json:"source"`
+	Revision      int64          `json:"revision"`
+	Enabled       bool           `json:"enabled"`
+	Primary       bool           `json:"primary"`
+	Secondary     bool           `json:"secondary"`
+	BotToken      string         `json:"botToken"`
+	ChatID        string         `json:"chatId"`
 }
 
 func (s telegramLink) target(system string) telegramAccount {
@@ -63,10 +102,13 @@ func readTelegramLink(ctx context.Context, db telegramReader, id string) (telegr
 	err := db.QueryRowContext(ctx, `select coalesce(t.source,''),coalesce(t.revision,0),coalesce(t.pos_enabled,false),coalesce(t.booking_enabled,true),
  coalesce(t.watch_primary,true),coalesce(t.watch_secondary,false),coalesce(t.pos_token,''),coalesce(t.pos_fingerprint,''),coalesce(t.pos_chat,''),
  coalesce(b.telegram_bot_token,''),coalesce(b.telegram_bot_fingerprint,''),coalesce(b.telegram_chat_id,''),
- coalesce(p.secondary_stock_enabled,false),coalesce(p.primary_stock_name,'สต็อกหลัก'),coalesce(p.secondary_stock_name,'สต็อกรอง')
+ coalesce(p.secondary_stock_enabled,false),coalesce(p.primary_stock_name,'สต็อกหลัก'),coalesce(p.secondary_stock_name,'สต็อกรอง'),
+ coalesce(t.booking_pending,true),coalesce(t.booking_auto_approved,true),coalesce(t.booking_auto_rejected,true),
+ coalesce(t.booking_admin_approved,false),coalesce(t.booking_admin_rejected,false)
  from admin_users a left join telegram_preferences t on t.admin_id=a.id left join booking_settings b on b.admin_id=a.id
  left join pos_settings p on p.admin_id=a.id where a.id=$1`, id).Scan(&s.Source, &s.Revision, &s.POSOn, &s.BookingOn, &s.Primary, &s.Secondary,
-		&s.pos.token, &s.pos.fingerprint, &s.pos.chat, &s.booking.token, &s.booking.fingerprint, &s.booking.chat, &s.SecondaryAvailable, &s.PrimaryName, &s.SecondaryName)
+		&s.pos.token, &s.pos.fingerprint, &s.pos.chat, &s.booking.token, &s.booking.fingerprint, &s.booking.chat, &s.SecondaryAvailable, &s.PrimaryName, &s.SecondaryName,
+		&s.BookingEvents.Pending, &s.BookingEvents.AutoApproved, &s.BookingEvents.AutoRejected, &s.BookingEvents.AdminApproved, &s.BookingEvents.AdminRejected)
 	s.POSChat, s.BookingChat = s.pos.chat, s.booking.chat
 	s.POSConfigured, s.BookingConfigured = s.pos.ready(), s.booking.ready()
 	return s, err
@@ -124,6 +166,9 @@ func (a *app) saveTelegramLink(ctx context.Context, tx *sql.Tx, id, system strin
 		}
 	} else {
 		s.BookingOn = in.Enabled
+		if in.BookingEvents != nil {
+			s.BookingEvents = *in.BookingEvents
+		}
 	}
 	if s.Source == "" || s.Source == system {
 		token := strings.TrimSpace(in.BotToken)
@@ -168,8 +213,10 @@ func (a *app) saveTelegramLink(ctx context.Context, tx *sql.Tx, id, system strin
 		return errors.New("กรุณาตั้งค่า Bot Token และ Chat ID ให้ครบ")
 	}
 	if _, err = tx.ExecContext(ctx, `update telegram_preferences set source=$2,pos_token=$3,pos_fingerprint=$4,pos_chat=$5,
- booking_enabled=$6,pos_enabled=$7,watch_primary=$8,watch_secondary=$9,revision=revision+1 where admin_id=$1`,
-		id, s.Source, s.pos.token, s.pos.fingerprint, s.pos.chat, s.BookingOn, s.POSOn, s.Primary, s.Secondary); err != nil {
+ booking_enabled=$6,pos_enabled=$7,watch_primary=$8,watch_secondary=$9,revision=revision+1,
+ booking_pending=$10,booking_auto_approved=$11,booking_auto_rejected=$12,booking_admin_approved=$13,booking_admin_rejected=$14 where admin_id=$1`,
+		id, s.Source, s.pos.token, s.pos.fingerprint, s.pos.chat, s.BookingOn, s.POSOn, s.Primary, s.Secondary,
+		s.BookingEvents.Pending, s.BookingEvents.AutoApproved, s.BookingEvents.AutoRejected, s.BookingEvents.AdminApproved, s.BookingEvents.AdminRejected); err != nil {
 		return errTelegramSave
 	}
 	if s.booking != old.booking {

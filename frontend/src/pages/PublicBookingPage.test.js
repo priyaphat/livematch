@@ -66,6 +66,22 @@ function apiMock({ holdError = false, queues = [], canCreateBooking, blockedReas
 }
 
 describe("PublicBookingPage", () => {
+  it("prefills Google for a new claim and reloads the venue member after linking", async () => {
+    let linked = false
+    const apiRequest = vi.fn(async (url) => {
+      if (url.includes("/public-auth/me")) return {user: {name: "Google Name"}, member: linked ? {name: "ปุ้ย BPPS", phone: "0812345678"} : null}
+      if (url.endsWith("/public-auth/claim")) { linked = true; return {status: "ok"} }
+      return apiMock()(url)
+    })
+    const wrapper = mount(PublicBookingPage, {props: {apiRequest, token: "tenant-token"}})
+    await vi.waitFor(() => expect(wrapper.get('input[autocomplete="name"]').element.value).toBe("Google Name"))
+    expect(wrapper.text()).toContain("ชื่อเดิมของสนามนี้")
+    await wrapper.get('input[autocomplete="tel"]').setValue("0812345678")
+    await wrapper.get("form").trigger("submit")
+    await vi.waitFor(() => expect(wrapper.text()).toContain("ปุ้ย BPPS"))
+    expect(wrapper.text()).not.toContain("Google Name")
+    wrapper.unmount()
+  })
   it("disables a past slot unless the venue explicitly allows it", async () => {
     const locked = availability();
     locked.serverNow = "2026-07-22T18:04:00+07:00";

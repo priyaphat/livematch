@@ -11,6 +11,12 @@ create table if not exists telegram_preferences (
   watch_secondary boolean not null default false,
   revision bigint not null default 0
 );
+alter table telegram_preferences
+  add column if not exists booking_pending boolean not null default true,
+  add column if not exists booking_auto_approved boolean not null default true,
+  add column if not exists booking_auto_rejected boolean not null default true,
+  add column if not exists booking_admin_approved boolean not null default false,
+  add column if not exists booking_admin_rejected boolean not null default false;
 create unique index if not exists telegram_preferences_bot on telegram_preferences(pos_fingerprint) where pos_fingerprint <> '';
 
 create or replace view booking_telegram_delivery as

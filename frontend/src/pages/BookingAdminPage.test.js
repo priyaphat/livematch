@@ -27,6 +27,42 @@ function overview(settings = {}) {
 }
 
 describe('BookingAdminPage', () => {
+  it('restores draft event choices and reloads even an explicitly empty selection', async () => {
+    const link = {revision: 3, bookingOn: true, bookingEvents: {pending: false, autoApproved: false, autoRejected: true, adminApproved: true, adminRejected: false}}
+    const apiRequest = vi.fn(async (url, opts) => {
+      if (url.endsWith('/settings') && opts?.method === 'PUT') {
+        const body = JSON.parse(opts.body)
+        expect(body).not.toHaveProperty('telegram_pending')
+        link.bookingEvents = body.telegramUpdate.bookingEvents
+        link.revision++
+      }
+      return structuredClone(overview({telegramLink: link, telegramConfigured: true, telegramChatId: '123'}))
+    })
+    const wrapper = mount(BookingAdminPage, {props: {apiRequest}})
+    await vi.waitFor(() => expect(wrapper.text()).toContain('ตารางการจองสนาม'))
+    const click = label => wrapper.findAll('button').find(btn => btn.text().includes(label)).trigger('click')
+    await click('ตั้งค่า')
+    await click('การรับชำระ')
+    const checks = () => wrapper.findAll('.booking-alerts input')
+    const values = () => checks().map(c => c.element.checked)
+    expect(values()).toEqual([false, false, true, true, false])
+    expect(wrapper.text()).toContain('รายการใหม่จะไม่มีปุ่ม')
+    await checks()[0].setValue(true)
+    await wrapper.get('.settings-save-actions .court-secondary').trigger('click')
+    expect(values()).toEqual([false, false, true, true, false])
+    const master = wrapper.get('[data-testid="booking-telegram-enabled"]')
+    await master.setValue(false)
+    expect(wrapper.get('.booking-alerts').element.disabled).toBe(true)
+    await master.setValue(true)
+    expect(values()).toEqual([false, false, true, true, false])
+    for (const checkbox of checks()) await checkbox.setValue(false)
+    await click('บันทึกตั้งค่า')
+    await vi.waitFor(() => expect(link.revision).toBe(4))
+    expect(Object.values(link.bookingEvents)).toEqual([false, false, false, false, false])
+    await vi.waitFor(() => expect(wrapper.get('.settings-save-actions .court-secondary').element.disabled).toBe(true))
+    expect(values()).toEqual([false, false, false, false, false])
+    wrapper.unmount()
+  })
 	it('loads booking business metrics only after opening Dashboard and switches period', async () => {
 		const apiRequest = vi.fn((url) => {
 			if (url.includes('/booking/dashboard')) return Promise.resolve({
@@ -213,7 +249,8 @@ describe('BookingAdminPage', () => {
     await click('บันทึกตั้งค่า')
     const save = apiRequest.mock.calls.find(([url, options]) => url.endsWith('/settings') && options?.method === 'PUT')
     const data = JSON.parse(save[1].body)
-    expect(data.telegramUpdate).toEqual({ source: 'pos', revision: 4, enabled: false, chatId: '123', botToken: '' })
+    expect(data.telegramUpdate).toEqual({ source: 'pos', revision: 4, enabled: false, chatId: '123', botToken: '',
+      bookingEvents: {pending: true, autoApproved: true, autoRejected: true, adminApproved: false, adminRejected: false} })
     expect(data).not.toHaveProperty('telegramLink')
     wrapper.unmount()
   })
