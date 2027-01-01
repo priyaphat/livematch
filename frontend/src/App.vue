@@ -6,6 +6,7 @@ import { arrangeTeamsByTeammateHistory } from './utils/teamRotation.js'
 import { emptyMatchScores, validateMatchScores } from './matchScores.js'
 import {
   Activity,
+  ArrowLeft,
   BarChart3,
   BookOpen,
   Check,
@@ -14,7 +15,6 @@ import {
   Coins,
   Copy,
   CreditCard,
-  Database,
   House,
   LayoutDashboard,
   UsersRound,
@@ -4705,8 +4705,8 @@ const pageProps = computed(() => ({
     <SharedQueuePage v-else-if="share.isPublic && share.view === 'queue'" :state="state" :share="share" :share-link="queueShareLink()" :player-name="playerName" :match-level-label="matchLevelLabel" @photos-ready="acknowledgeQueuePhotos" />
 
     <template v-else>
-    <div class="match-workbench" :class="{ 'match-workbench-session': isAdmin && state.tab !== 'home', 'match-workbench-auth': !isAdmin && !auth.user }">
-    <header v-if="showAppHeader" class="match-topbar sticky top-0 z-30 border-b border-stone-200/80 bg-paper-50/80 dark:border-stone-700 dark:bg-paper-900/80">
+    <div class="match-workbench" :class="{ 'match-workbench-session': isAdmin && state.tab !== 'home', 'match-workbench-dashboard': isAdmin && state.tab === 'dashboard', 'match-workbench-auth': !isAdmin && !auth.user }">
+    <header v-if="showAppHeader && !isAdmin" class="match-topbar sticky top-0 z-30 border-b border-stone-200/80 bg-paper-50/80 dark:border-stone-700 dark:bg-paper-900/80">
       <div class="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-3 sm:gap-3 sm:px-4">
         <button class="flex min-w-0 items-center gap-2 text-left sm:gap-3" @click="isAdmin ? selectAdminTab('dashboard') : state.tab = 'home'">
           <img v-if="auth.branding?.logoData" :src="auth.branding.logoData" :alt="uiText('โลโก้ระบบ')" class="h-10 w-10 shrink-0 rounded-xl object-cover shadow-soft" />
@@ -4747,45 +4747,6 @@ const pageProps = computed(() => ({
           >
             <LogOut class="h-5 w-5" />
           </button>
-          <span v-if="isAdmin" class="hidden rounded-md border border-stone-200 bg-white px-3 py-1 text-xs text-stone-500 dark:border-stone-700 dark:bg-stone-900 md:inline">
-            {{ state.session.name }}
-          </span>
-          <button
-            v-if="isAdmin && auth.user"
-            class="relative grid h-10 w-10 place-items-center rounded-md border border-amber-200 bg-amber-50 text-amber-800 transition hover:bg-amber-100 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300 sm:inline-flex sm:w-auto sm:gap-2 sm:px-3 sm:text-xs sm:font-black"
-            :title="uiText('ประกาศ')"
-            :aria-label="uiText('เปิดรายการประกาศ')"
-            @click="openDashboardAnnouncements"
-          >
-            <Volume2 class="h-4 w-4" />
-            <span class="hidden sm:inline">{{ uiText('ประกาศ') }}</span>
-            <span v-if="dashboardAnnouncements().length" class="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-amber-600 px-1 text-[9px] font-black text-white sm:static sm:h-auto sm:min-w-0 sm:px-1.5 sm:py-0.5 sm:text-[10px]">{{ dashboardAnnouncements().length }}</span>
-          </button>
-          <button
-            v-if="isAdmin && auth.user"
-            class="hidden h-10 items-center gap-2 rounded-md border border-stone-200 bg-white px-3 text-xs font-black text-stone-700 transition hover:bg-paper-100 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100 dark:hover:bg-stone-700 sm:inline-flex"
-            :title="uiText('กลับ Admin dashboard')"
-            @click="backToAdminDashboard"
-          >
-            <Database class="h-4 w-4" />
-            Admin DB
-          </button>
-          <button
-            v-if="isAdmin && auth.user"
-            class="grid h-10 w-10 place-items-center rounded-md border border-stone-200 bg-white text-stone-700 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100 sm:hidden"
-            :title="uiText('กลับ Admin dashboard')"
-            @click="backToAdminDashboard"
-          >
-            <Database class="h-5 w-5" />
-          </button>
-          <button
-            v-if="isAdmin"
-            class="grid h-10 w-10 place-items-center rounded-md border border-stone-200 bg-white text-stone-700 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100 md:hidden"
-            :title="uiText('ตั้งค่า')"
-            @click="selectAdminTab('settings')"
-          >
-            <Settings class="h-5 w-5" />
-          </button>
           <button
             class="grid h-9 min-w-9 place-items-center rounded-md border border-stone-200 bg-white px-1.5 text-xs font-black text-stone-700 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100 sm:h-10 sm:min-w-10 sm:px-2"
             :title="language === 'th' ? 'Switch to English' : 'เปลี่ยนเป็นภาษาไทย'"
@@ -4804,8 +4765,21 @@ const pageProps = computed(() => ({
         </div>
       </div>
     </header>
-    <nav v-if="isAdmin && state.tab !== 'home'" class="match-sidebar match-session-nav hidden lg:flex" :aria-label="uiText('เมนู Match')">
-        <div class="match-sidebar-context"><span>Session</span><b>{{ state.session.name }}</b></div>
+    <header v-if="isAdmin && state.tab !== 'home'" class="match-session-bar">
+      <div class="match-session-brand">
+        <button type="button" class="match-session-control match-session-back" :title="uiText('กลับ Admin dashboard')" :aria-label="uiText('กลับ Admin dashboard')" @click="backToAdminDashboard">
+          <ArrowLeft class="h-5 w-5" />
+        </button>
+        <button type="button" class="match-session-logo" :title="uiText('แดชบอร์ด')" @click="selectAdminTab('dashboard')">
+          <img v-if="auth.branding?.logoData" :src="auth.branding.logoData" :alt="uiText('โลโก้ระบบ')" class="match-session-logo-image" />
+          <span v-else class="match-session-logo-image match-session-logo-fallback"><Medal class="h-5 w-5" /></span>
+          <span class="match-session-brand-text">
+            <strong>{{ auth.branding?.systemName || 'LiveMatch' }}</strong>
+            <small>{{ state.session.name }}</small>
+          </span>
+        </button>
+      </div>
+      <nav class="match-sidebar match-session-nav hidden lg:flex" :aria-label="uiText('เมนู Match')">
         <button
           v-for="tab in adminTabs"
           :key="tab.id"
@@ -4817,8 +4791,23 @@ const pageProps = computed(() => ({
           <component :is="tab.icon" class="h-4 w-4" />
           {{ uiText(tab.label) }}
         </button>
-
-    </nav>
+      </nav>
+      <div class="match-session-tools">
+        <InstallPwaButton />
+        <button v-if="auth.user" type="button" class="match-session-control match-session-announcements" :title="uiText('ประกาศ')" :aria-label="uiText('เปิดรายการประกาศ')" @click="openDashboardAnnouncements">
+          <Volume2 class="h-4 w-4" />
+          <span class="match-session-announcement-label">{{ uiText('ประกาศ') }}</span>
+          <span v-if="dashboardAnnouncements().length" class="match-session-announcement-count">{{ dashboardAnnouncements().length }}</span>
+        </button>
+        <button type="button" class="match-session-control match-session-language" :title="language === 'th' ? 'Switch to English' : 'เปลี่ยนเป็นภาษาไทย'" @click="toggleLanguage">
+          {{ language === 'th' ? 'EN' : 'TH' }}
+        </button>
+        <button type="button" class="match-session-control" :title="state.theme === 'dark' ? 'Light mode' : 'Dark mode'" :aria-label="state.theme === 'dark' ? 'Light mode' : 'Dark mode'" @click="toggleTheme">
+          <Sun v-if="state.theme === 'dark'" class="h-5 w-5" />
+          <Moon v-else class="h-5 w-5" />
+        </button>
+      </div>
+    </header>
 
     <main class="match-workbench-main mx-auto max-w-7xl px-4 pb-28 pt-4 lg:pb-8 md:pt-5">
       <AuthPage v-if="!auth.user && !isAdmin" v-bind="pageProps" />
@@ -4830,9 +4819,13 @@ const pageProps = computed(() => ({
         {{ uiText('กำลังโหลดข้อมูลล่าสุด...') }}
       </div>
 
-      <div v-if="isAdmin && isSessionReadOnly" class="mb-3 grid gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm font-bold text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200 sm:grid-cols-[1fr_auto] sm:items-center">
-        <span>{{ uiText(sessionReadOnlyMessage) }}</span>
-        <button class="h-10 rounded-md bg-court-500 px-4 text-white" @click="backToAdminDashboard">
+      <div v-if="isAdmin && isSessionReadOnly" class="match-session-notice" role="status">
+        <div class="match-session-notice-message">
+          <Clock3 class="h-5 w-5 shrink-0" aria-hidden="true" />
+          <span>{{ uiText(sessionReadOnlyMessage) }}</span>
+        </div>
+        <button type="button" class="match-session-notice-action" @click="backToAdminDashboard">
+          <Plus class="h-4 w-4 shrink-0" aria-hidden="true" />
           {{ uiText('สร้าง session ใหม่') }}
         </button>
       </div>

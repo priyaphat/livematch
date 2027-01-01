@@ -1,9 +1,9 @@
 <script setup>
 import { courtText, uiText, t } from '../i18n'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { useWaitClock, waitMinutes } from '../waitTime'
 import { CheckCircle2, Clock3, Play, QrCode, Volume2, X, XCircle } from '@lucide/vue'
 import LineArt from '../components/LineArt.vue'
-import { useWaitClock, waitMinutes } from '../waitTime'
 
 defineOptions({ inheritAttrs: false })
 
@@ -36,14 +36,14 @@ const shuttlePrice = (brand) => new Intl.NumberFormat('th-TH', { minimumFraction
 if (!props.state.settings) props.state.settings = {}
 if (props.state.settings.showWaitingOnQueueShare === undefined) props.state.settings.showWaitingOnQueueShare = false
 const waitClock = useWaitClock()
-const playerLabel = (id) => {
-  const name = props.playerName(id)
-  if (!props.state.settings?.showWaitTimeQueue) return name
-  const player = props.state.players.find((item) => item.id === Number(id))
-  const minutes = waitMinutes(player?.waitStartedAt, waitClock.value)
-  return minutes === null ? name : `${name} · ${minutes}${t(' นาที', ' min')}`
-}
-const teamName = (match, side) => (side === 'A' ? [match.a1, match.a2] : [match.b1, match.b2]).filter((id) => Number(id) > 0).map(playerLabel).join(' + ')
+const waitStarts = computed(() => new Map((props.state.players || []).map(player => [Number(player.id), player.waitStartedAt])))
+const teamPlayers = (match, side) => (side === 'A' ? [match.a1, match.a2] : [match.b1, match.b2])
+  .filter(id => Number(id) > 0)
+  .map(id => ({
+    id,
+    name: props.playerName(id),
+    minutes: props.state.settings.showWaitTimeQueue ? waitMinutes(waitStarts.value.get(Number(id)), waitClock.value) : null
+  }))
 if (!props.forms.matchShuttleBrands) props.forms.matchShuttleBrands = {}
 
 const startMatchSelection = ref(null)
@@ -112,48 +112,66 @@ function confirmStartMatch() {
 
     <div class="grid gap-3">
       <article v-for="match in state.queue" :key="match.id" class="match-queue-card relative rounded-lg border border-stone-200 bg-white p-4 dark:border-stone-700 dark:bg-stone-900">
-        <div class="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-center">
-          <div>
+        <div class="queue-layout">
+          <div class="min-w-0">
             <p class="text-sm text-stone-500">{{ uiText('เกมที่') }} {{ match.id }} {{ uiText('· ระดับ') }} {{ matchLevelLabel(match) }}</p>
-            <h2 class="mt-1 text-xl font-black">{{ teamName(match, 'A') }} vs {{ teamName(match, 'B') }}</h2>
+            <h2 class="mt-1 flex items-center gap-3 text-base font-bold sm:text-lg">
+              <template v-for="side in ['A', 'B']" :key="side">
+                <span v-if="side === 'B'" class="shrink-0 text-xs font-bold italic text-court-600 dark:text-court-300">VS</span>
+                <span class="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
+                  <span v-for="(player, index) in teamPlayers(match, side)" :key="player.id" class="min-w-0">
+                    <span v-if="index" class="text-stone-400">+ </span>{{ player.name }}
+                    <small v-if="player.minutes !== null" class="whitespace-nowrap text-xs font-medium tabular-nums text-court-700 dark:text-court-300">· {{ player.minutes }}{{ t(' นาที', ' min') }}</small>
+                  </span>
+                </span>
+              </template>
+            </h2>
           </div>
-          <div class="match-queue-actions">
-            <select v-model="forms.matchCourts[match.id]" class="h-10 rounded-md border border-stone-200 bg-paper-50 px-3 dark:border-stone-700 dark:bg-stone-800" :disabled="isSessionReadOnly">
-              <option disabled value="">{{ availableCourtNames.length ? uiText('เลือกสนาม') : uiText('สนามเต็ม') }}</option>
-              <option v-for="court in availableCourtNames" :key="court" :value="court">{{ courtText(court) }}</option>
-            </select>
-            <button
-              v-if="forms.matchCourts[match.id]"
-              class="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-court-200 bg-court-500/10 px-3 text-sm font-bold text-court-700 dark:border-court-900 dark:text-court-300"
-              type="button"
-              @click="announceQueuedMatch(match, forms.matchCourts[match.id])"
-            >
-              <Volume2 class="h-4 w-4" />
-              {{ uiText('ประกาศชื่อ') }}
-            </button>
-            <button
-              class="inline-flex h-10 items-center justify-center gap-2 rounded-md px-4 font-bold text-white transition disabled:cursor-not-allowed"
-              :class="forms.matchCourts[match.id] ? 'bg-court-500' : 'bg-stone-400'"
-              :disabled="isSessionReadOnly || !forms.matchCourts[match.id]"
-              @click="requestStartMatch(match)"
-            >
-              <Play class="h-4 w-4" />
-              {{ uiText('เริ่ม') }}
-            </button>
-            <button
-              class="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-rose-200 bg-rose-50 px-3 text-sm font-bold text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-45 dark:border-rose-900/60 dark:bg-rose-950/20 dark:text-rose-300 dark:hover:bg-rose-950/30"
-              :aria-label="uiText('ยกเลิกคิวเกม')"
-              :title="uiText('ยกเลิกคิวเกม')"
-              :disabled="isSessionReadOnly"
-              @click="cancelQueuedMatch(match)"
-            >
-              <XCircle class="h-4 w-4" />
-              {{ uiText('ยกเลิกคิว') }}
-            </button>
+          <div class="queue-controls">
+            <div class="match-queue-actions">
+              <select
+                :value="forms.matchCourts[match.id] || ''"
+                :aria-label="uiText('เลือกสนาม') + ' · ' + uiText('เกมที่') + ' ' + match.id"
+                class="h-10 rounded-md border border-stone-200 bg-paper-50 px-3 dark:border-stone-700 dark:bg-stone-800"
+                :disabled="isSessionReadOnly"
+                @change="forms.matchCourts[match.id] = $event.target.value"
+              >
+                <option disabled value="">{{ availableCourtNames.length ? uiText('เลือกสนาม') : uiText('สนามเต็ม') }}</option>
+                <option v-for="court in availableCourtNames" :key="court" :value="court">{{ courtText(court) }}</option>
+              </select>
+              <button
+                v-if="forms.matchCourts[match.id]"
+                class="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-court-200 bg-court-500/10 px-3 text-sm font-bold text-court-700 dark:border-court-900 dark:text-court-300"
+                type="button"
+                @click="announceQueuedMatch(match, forms.matchCourts[match.id])"
+              >
+                <Volume2 class="h-4 w-4" />
+                {{ uiText('ประกาศชื่อ') }}
+              </button>
+              <button
+                class="inline-flex h-10 items-center justify-center gap-2 rounded-md px-4 font-bold text-white transition disabled:cursor-not-allowed"
+                :class="forms.matchCourts[match.id] ? 'bg-court-500' : 'bg-stone-400'"
+                :disabled="isSessionReadOnly || !forms.matchCourts[match.id]"
+                @click="requestStartMatch(match)"
+              >
+                <Play class="h-4 w-4" />
+                {{ uiText('เริ่ม') }}
+              </button>
+              <button
+                class="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-rose-200 bg-rose-50 px-3 text-sm font-bold text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-45 dark:border-rose-900/60 dark:bg-rose-950/20 dark:text-rose-300 dark:hover:bg-rose-950/30"
+                :aria-label="uiText('ยกเลิกคิวเกม')"
+                :title="uiText('ยกเลิกคิวเกม')"
+                :disabled="isSessionReadOnly"
+                @click="cancelQueuedMatch(match)"
+              >
+                <XCircle class="h-4 w-4" />
+                {{ uiText('ยกเลิกคิว') }}
+              </button>
+            </div>
+            <p v-if="!forms.matchCourts[match.id]" class="mt-1.5 text-xs font-semibold text-amber-700 dark:text-shuttle-400">
+              {{ uiText('ต้องเลือกสนามก่อนเริ่มการแข่งขัน') }}
+            </p>
           </div>
-          <p v-if="!forms.matchCourts[match.id]" class="text-xs font-semibold text-amber-700 dark:text-shuttle-400 lg:col-span-2">
-            {{ uiText('ต้องเลือกสนามก่อนเริ่มการแข่งขัน') }}
-          </p>
         </div>
       </article>
     </div>

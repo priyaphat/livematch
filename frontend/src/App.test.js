@@ -839,6 +839,35 @@ describe('LiveMatch app', () => {
     localStorage.removeItem('livematch.language')
   })
 
+  it('keeps session navigation and header actions in a single session bar', async () => {
+    const { wrapper, originalFetch } = await openMockedOwnedSession('liveMatch')
+    try {
+      const bar = wrapper.get('.match-session-bar')
+      expect(wrapper.find('.match-topbar').exists()).toBe(false)
+      expect(bar.get('.match-session-logo').text()).toContain('Test Session')
+      expect(bar.get('nav[aria-label="เมนู Match"]').findAll('button').length).toBeGreaterThan(0)
+      await bar.get('.match-session-announcements').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('#dashboard-announcement-title').exists()).toBe(true)
+      await wrapper.get('button[aria-label="ปิดประกาศ"]').trigger('click')
+      expect(wrapper.find('#dashboard-announcement-title').exists()).toBe(false)
+      await bar.get('.match-session-language').trigger('click')
+      expect(bar.get('.match-session-language').text()).toBe('TH')
+      await bar.get('.match-session-language').trigger('click')
+      const themeButton = bar.findAll('button').find(button => /^(Dark mode|Light mode)$/.test(button.attributes('title') || ''))
+      const previousTitle = themeButton.attributes('title')
+      await themeButton.trigger('click')
+      expect(themeButton.attributes('title')).not.toBe(previousTitle)
+      await themeButton.trigger('click')
+      await bar.get('.match-session-back').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('.match-session-bar').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+      globalThis.fetch = originalFetch
+    }
+  })
+
   it('shows the guide tab after liveShare hours for liveShare sessions', async () => {
     localStorage.setItem('livematch.language', 'th')
     const { wrapper, originalFetch } = await openMockedOwnedSession('liveShare')
@@ -870,6 +899,22 @@ describe('LiveMatch app', () => {
 
     wrapper.unmount()
     globalThis.fetch = originalFetch
+  })
+
+  it('shows the session expiry notice and returns to admin dashboard from its action', async () => {
+    const { wrapper, originalFetch } = await openMockedOwnedSession('liveMatch', { expired: true, readOnly: true })
+    try {
+      const notice = wrapper.get('.match-session-notice')
+      expect(notice.text()).toContain('session นี้ครบ 3 วันแล้ว เปิดดูย้อนหลังได้ แต่ต้องสร้าง session ใหม่เพื่อจัดผู้เล่นหรือบันทึกเกมต่อ')
+      expect(notice.get('button').text()).toContain('สร้าง session ใหม่')
+      await notice.get('button').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('.match-session-notice').exists()).toBe(false)
+      expect(wrapper.find('.match-session-bar').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+      globalThis.fetch = originalFetch
+    }
   })
 
   it('opens an owned session from the admin supervisor', async () => {
@@ -2449,6 +2494,7 @@ describe('LiveMatch app', () => {
     expect(wrapper.text()).toContain('2')
     expect(wrapper.text()).toContain('ยกเลิก 1')
     expect(wrapper.get('[data-testid="export-dashboard"]').text()).toContain('Export Excel')
+    expect(wrapper.findAll('.dashboard-cover button').map(button => button.text())).toEqual(['Export Excel'])
     expect(wrapper.get('[data-testid="pairing-pattern-report"]').text()).toContain('การจับคู่ที่เกิดขึ้น')
     expect(wrapper.get('[data-testid="pairing-pattern-pair_pair"]').text()).toContain('1')
     expect(wrapper.get('[data-testid="pairing-pattern-pair_two_singles"]').text()).toContain('1')

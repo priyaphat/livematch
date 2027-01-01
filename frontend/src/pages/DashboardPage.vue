@@ -1,6 +1,6 @@
 <script setup>
 import { courtText, uiText } from '../i18n'
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Activity, BarChart3, CircleDollarSign, ClipboardList, Clock3, CreditCard, Download, Medal, RefreshCw, Shuffle, Trophy, Users } from '@lucide/vue'
 import { exportDashboardExcel } from '../excelExport'
 
@@ -31,10 +31,39 @@ const props = defineProps([
   'playerCost',
   'playerOutstandingCost',
   'playerScore',
-  'levelLabel',
-  'selectAdminTab'
+  'levelLabel'
 ])
 const outstandingCost = (player) => props.playerOutstandingCost ? props.playerOutstandingCost(player) : (player.paid ? 0 : Number(props.playerCost(player) || 0))
+
+const cover = ref(null)
+let coverFrame = 0
+let lastCoverProgress = -1
+
+function updateCover() {
+  coverFrame = 0
+  if (!cover.value) return
+  const bounds = cover.value.getBoundingClientRect()
+  const progress = Math.max(0, Math.min(1, -bounds.top / Math.max(1, bounds.height)))
+  if (progress === lastCoverProgress) return
+  lastCoverProgress = progress
+  cover.value.style.setProperty('--cover-progress', String(progress))
+}
+
+function scheduleCover() {
+  if (!coverFrame) coverFrame = window.requestAnimationFrame(updateCover)
+}
+
+onMounted(() => {
+  window.addEventListener('scroll', scheduleCover, { passive: true })
+  window.addEventListener('resize', scheduleCover)
+  updateCover()
+})
+
+onUnmounted(() => {
+  window.removeEventListener('scroll', scheduleCover)
+  window.removeEventListener('resize', scheduleCover)
+  if (coverFrame) window.cancelAnimationFrame(coverFrame)
+})
 
 const exportLoading = ref(false)
 const exportError = ref('')
@@ -152,6 +181,7 @@ const levelReport = computed(() => {
   }
   return [...groups.values()].sort((a, b) => b.total - a.total)
 })
+const maxLevelMatches = computed(() => Math.max(1, ...levelReport.value.map(item => item.total)))
 const playerReport = computed(() => [...activePlayers.value]
   .sort((a, b) => Number(b.games || 0) - Number(a.games || 0) || String(a.name).localeCompare(String(b.name), 'th')))
 const playerReportTotalPages = computed(() => Math.max(1, Math.ceil(playerReport.value.length / playerReportPageSize.value)))
@@ -187,24 +217,51 @@ async function exportExcel() {
 
 <template>
   <section class="match-page match-page-dashboard grid gap-4">
-    <div class="match-overview-panel rounded-lg border border-stone-200 bg-white p-4 dark:border-stone-700 dark:bg-stone-900 sm:p-5">
-      <div class="match-page-heading">
-        <div>
-          <p class="text-sm font-semibold text-court-600 dark:text-court-500">{{ uiText('ภาพรวมวันนี้') }}</p>
-          <h1 class="mt-1 text-2xl font-black leading-tight sm:text-3xl">{{ state.session.name }}</h1>
-          <p class="mt-1 text-sm text-stone-500 dark:text-stone-400">{{ uiText('อัปเดตจากสมาชิก คิว สนามที่กำลังเล่น และประวัติการแข่งขัน') }}</p>
+    <div class="dashboard-cover" ref="cover">
+      <div class="dashboard-court" aria-hidden="true"><i></i><i></i></div>
+      <div class="dashboard-cover-main">
+        <div class="dashboard-identity">
+          <p class="dashboard-kicker">{{ uiText('ภาพรวมวันนี้') }}</p>
+          <h1>{{ state.session.name }}</h1>
+          <p class="dashboard-context">{{ uiText('อัปเดตจากสมาชิก คิว สนามที่กำลังเล่น และประวัติการแข่งขัน') }}</p>
         </div>
-        <div class="grid grid-cols-2 gap-2 sm:min-w-64">
-          <button class="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-court-500 px-3 text-sm font-bold text-white" @click="selectAdminTab('livematch')">
-            <Shuffle class="h-4 w-4" />
-            {{ uiText('จัดคู่') }}
-          </button>
-          <button class="inline-flex h-11 items-center justify-center gap-2 rounded-md border border-stone-200 bg-paper-50 px-3 text-sm font-bold dark:border-stone-700 dark:bg-stone-800" @click="selectAdminTab('players')">
-            <Users class="h-4 w-4" />
-            {{ uiText('สมาชิก') }}
-          </button>
+        <div class="match-dashboard-primary dashboard-scoreboard">
+          <div class="dashboard-metric dashboard-player-total">
+            <div class="flex items-center justify-between gap-3">
+              <p class="text-sm">{{ uiText('ผู้เล่นวันนี้') }}</p>
+              <Users class="h-5 w-5" />
+            </div>
+            <p class="mt-2 text-3xl font-black">{{ activePlayerCount }}</p>
+          </div>
+          <div class="dashboard-metric dashboard-game-total">
+            <div class="flex items-center justify-between gap-3">
+              <p class="text-sm">{{ uiText('เกมทั้งหมด') }}</p>
+              <ClipboardList class="h-5 w-5" />
+            </div>
+            <p class="mt-2 text-3xl font-black">{{ totalRecordedMatches }}</p>
+            <p class="dashboard-game-detail text-xs"><span>{{ uiText('คิว') }} <b>{{ state.queue.length }}</b></span> <span>{{ uiText('· กำลังเล่น') }} <b>{{ state.live.length }}</b></span> <span>{{ uiText('· เกมจริง') }} <b>{{ state.history.length - cancelledMatches.length }}</b></span> <span>{{ uiText('· ยกเลิก') }} <b>{{ cancelledMatches.length }}</b></span></p>
+          </div>
+          <div class="dashboard-metric">
+            <div class="flex items-center justify-between gap-3">
+              <p class="text-sm">{{ uiText('เฉลี่ยเกมต่อคน') }}</p>
+              <BarChart3 class="h-5 w-5" />
+            </div>
+            <p class="mt-2 text-3xl font-black">{{ averageGames.toFixed(2) }}</p>
+            <p class="text-xs">{{ uiText('ต่ำสุด') }} {{ minGames }} {{ uiText('· สูงสุด') }} {{ maxGames }}</p>
+          </div>
+          <div class="dashboard-metric">
+            <div class="flex items-center justify-between gap-3">
+              <p class="text-sm">{{ uiText('ลูกแบดใช้จริง') }}</p>
+              <RefreshCw class="h-5 w-5" />
+            </div>
+            <p class="mt-2 text-3xl font-black">{{ totalShuttles }}</p>
+            <p class="text-xs">{{ uiText('ลูกแบดรวม') }} {{ totalShuttles * 4 }} {{ uiText('ลูก') }}</p>
+          </div>
+        </div>
+
+        <div class="dashboard-export-area">
           <button
-            class="col-span-2 inline-flex h-11 items-center justify-center gap-2 rounded-md border border-court-200 bg-court-500/10 px-3 text-sm font-bold text-court-700 disabled:cursor-wait disabled:opacity-60 dark:border-court-900/60 dark:text-court-300"
+            class="dashboard-export inline-flex items-center justify-center gap-2 text-sm font-bold disabled:cursor-wait disabled:opacity-60"
             :disabled="exportLoading"
             data-testid="export-dashboard"
             @click="exportExcel"
@@ -212,93 +269,60 @@ async function exportExcel() {
             <Download class="h-4 w-4" />
             {{ exportLoading ? uiText('กำลังสร้าง Excel...') : 'Export Excel' }}
           </button>
-          <p v-if="exportError" class="col-span-2 text-right text-xs font-bold text-rose-700 dark:text-rose-300">{{ uiText(exportError) }}</p>
+          <p v-if="exportError" class="dashboard-export-error text-xs font-bold">{{ uiText(exportError) }}</p>
         </div>
       </div>
-
-      <div class="match-dashboard-primary mt-5 grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
-        <div class="rounded-md bg-paper-100 p-4 dark:bg-stone-800">
-          <div class="flex items-center justify-between gap-3">
-            <p class="text-sm text-stone-500 dark:text-stone-400">{{ uiText('ผู้เล่นวันนี้') }}</p>
-            <Users class="h-5 w-5 text-court-500" />
+      <div class="dashboard-cover-strip">
+        <div class="match-dashboard-status dashboard-status-strip">
+          <div class="p-4">
+            <p class="text-sm font-bold">{{ uiText('ยอดเกมจริง') }}</p>
+            <p class="mt-1 text-3xl font-black">{{ totalRecordedMatches }}</p>
+            <p class="text-xs font-semibold">{{ uiText('กำลังเล่น + ประวัติที่ไม่ยกเลิก') }}</p>
           </div>
-          <p class="mt-2 text-3xl font-black">{{ activePlayerCount }}</p>
-        </div>
-        <div class="rounded-md bg-paper-100 p-4 dark:bg-stone-800">
-          <div class="flex items-center justify-between gap-3">
-            <p class="text-sm text-stone-500 dark:text-stone-400">{{ uiText('เกมทั้งหมด') }}</p>
-            <ClipboardList class="h-5 w-5 text-court-500" />
+          <div class="p-4">
+            <p class="text-sm font-bold">{{ uiText('รอคิว') }}</p>
+            <p class="mt-1 text-3xl font-black">{{ state.queue.length }}</p>
+            <p class="text-xs font-semibold">{{ uiText('ยังไม่รวมในยอดเกมจริง') }}</p>
           </div>
-          <p class="mt-2 text-3xl font-black">{{ totalRecordedMatches }}</p>
-          <p class="text-xs text-stone-500 dark:text-stone-400">{{ uiText('คิว') }} {{ state.queue.length }} {{ uiText('· กำลังเล่น') }} {{ state.live.length }} {{ uiText('· เกมจริง') }} {{ state.history.length - cancelledMatches.length }} {{ uiText('· ยกเลิก') }} {{ cancelledMatches.length }}</p>
-        </div>
-        <div class="rounded-md bg-paper-100 p-4 dark:bg-stone-800">
-          <div class="flex items-center justify-between gap-3">
-            <p class="text-sm text-stone-500 dark:text-stone-400">{{ uiText('เฉลี่ยเกมต่อคน') }}</p>
-            <BarChart3 class="h-5 w-5 text-court-500" />
-          </div>
-          <p class="mt-2 text-3xl font-black">{{ averageGames.toFixed(2) }}</p>
-          <p class="text-xs text-stone-500 dark:text-stone-400">{{ uiText('ต่ำสุด') }} {{ minGames }} {{ uiText('· สูงสุด') }} {{ maxGames }}</p>
-        </div>
-        <div class="rounded-md bg-paper-100 p-4 dark:bg-stone-800">
-          <div class="flex items-center justify-between gap-3">
-            <p class="text-sm text-stone-500 dark:text-stone-400">{{ uiText('ลูกแบดใช้จริง') }}</p>
-            <RefreshCw class="h-5 w-5 text-court-500" />
-          </div>
-          <p class="mt-2 text-3xl font-black">{{ totalShuttles }}</p>
-          <p class="text-xs text-stone-500 dark:text-stone-400">{{ uiText('ลูกแบดรวม') }} {{ totalShuttles * 4 }} {{ uiText('ลูก') }}</p>
-        </div>
-      </div>
-
-      <div class="match-dashboard-status mt-4 grid grid-cols-3 gap-2 sm:gap-3">
-        <div class="rounded-md border border-court-200 bg-court-500/10 p-4 dark:border-court-900/60 dark:bg-court-500/10">
-          <p class="text-sm font-bold text-court-700 dark:text-court-300">{{ uiText('ยอดเกมจริง') }}</p>
-          <p class="mt-1 text-3xl font-black">{{ totalRecordedMatches }}</p>
-          <p class="text-xs font-semibold text-stone-500 dark:text-stone-400">{{ uiText('กำลังเล่น + ประวัติที่ไม่ยกเลิก') }}</p>
-        </div>
-        <div class="rounded-md border border-amber-200 bg-amber-50 p-4 dark:border-amber-900/60 dark:bg-amber-950/20">
-          <p class="text-sm font-bold text-amber-800 dark:text-amber-300">{{ uiText('รอคิว') }}</p>
-          <p class="mt-1 text-3xl font-black">{{ state.queue.length }}</p>
-          <p class="text-xs font-semibold text-stone-500 dark:text-stone-400">{{ uiText('ยังไม่รวมในยอดเกมจริง') }}</p>
-        </div>
-        <div class="rounded-md border border-rose-200 bg-rose-50 p-4 dark:border-rose-900/60 dark:bg-rose-950/20">
-          <p class="text-sm font-bold text-rose-700 dark:text-rose-300">{{ uiText('ยกเลิก') }}</p>
-          <p class="mt-1 text-3xl font-black">{{ cancelledMatches.length }}</p>
-          <p class="text-xs font-semibold text-stone-500 dark:text-stone-400">{{ uiText('หักออกจากเกมทั้งหมดแล้ว') }}</p>
-        </div>
-      </div>
-
-      <div class="match-dashboard-payments mt-4 grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-3">
-        <div v-if="shuttleBrandSummary.length" class="col-span-2 lg:col-span-1 rounded-md border border-shuttle-400/50 bg-shuttle-400/10 p-4">
-          <p class="text-sm font-black text-amber-800 dark:text-shuttle-400">{{ uiText('ลูกแบดตามยี่ห้อ') }}</p>
-          <div class="mt-2 flex flex-wrap gap-2">
-            <span v-for="item in shuttleBrandSummary" :key="item.brandId" class="rounded-md bg-white px-2.5 py-1 text-xs font-black text-stone-700 dark:bg-stone-900 dark:text-stone-200">
-              {{ item.name }} {{ item.count }} {{ uiText('ลูก') }}
-            </span>
+          <div class="p-4">
+            <p class="text-sm font-bold">{{ uiText('ยกเลิก') }}</p>
+            <p class="mt-1 text-3xl font-black">{{ cancelledMatches.length }}</p>
+            <p class="text-xs font-semibold">{{ uiText('หักออกจากเกมทั้งหมดแล้ว') }}</p>
           </div>
         </div>
 
-        <div class="rounded-md border border-court-200 bg-court-500/10 p-4 dark:border-court-900/60">
-          <div class="flex items-center justify-between gap-3">
-            <p class="text-sm font-black text-court-700 dark:text-court-300">{{ uiText('ชำระแล้ว') }}</p>
-            <CreditCard class="h-5 w-5 text-court-500" />
+        <div class="match-dashboard-payments dashboard-payment-strip">
+          <div v-if="shuttleBrandSummary.length" class="col-span-2 lg:col-span-1 p-4">
+            <p class="text-sm font-black">{{ uiText('ลูกแบดตามยี่ห้อ') }}</p>
+            <div class="mt-2 flex flex-wrap gap-2">
+              <span v-for="item in shuttleBrandSummary" :key="item.brandId" class="px-2.5 py-1 text-xs font-black">
+                {{ item.name }} <b>{{ item.count }}</b> {{ uiText('ลูก') }}
+              </span>
+            </div>
           </div>
-          <p class="mt-1 text-3xl font-black text-court-700 dark:text-court-300">{{ activePlayerCount - unpaidPlayers.length }}</p>
-          <p class="text-xs font-semibold text-stone-500 dark:text-stone-400">{{ uiText('จากสมาชิก') }} {{ activePlayerCount }} {{ uiText('คน') }}</p>
-        </div>
 
-        <div class="rounded-md border border-amber-200 bg-amber-50 p-4 dark:border-amber-900/60 dark:bg-amber-950/20">
-          <div class="flex items-center justify-between gap-3">
-            <p class="text-sm font-black text-amber-800 dark:text-amber-300">{{ uiText('ยังไม่ชำระ') }}</p>
-            <CreditCard class="h-5 w-5 text-amber-600 dark:text-amber-300" />
+          <div class="p-4">
+            <div class="flex items-center justify-between gap-3">
+              <p class="text-sm font-black">{{ uiText('ชำระแล้ว') }}</p>
+              <CreditCard class="h-5 w-5" />
+            </div>
+            <p class="mt-1 text-3xl font-black">{{ activePlayerCount - unpaidPlayers.length }}</p>
+            <p class="text-xs font-semibold">{{ uiText('จากสมาชิก') }} {{ activePlayerCount }} {{ uiText('คน') }}</p>
           </div>
-          <p class="mt-1 text-3xl font-black text-amber-800 dark:text-amber-300">{{ unpaidPlayers.length }}</p>
-          <p class="text-xs font-semibold text-stone-500 dark:text-stone-400">{{ uiText('จากสมาชิก') }} {{ activePlayerCount }} {{ uiText('คน') }}</p>
+
+          <div class="p-4">
+            <div class="flex items-center justify-between gap-3">
+              <p class="text-sm font-black">{{ uiText('ยังไม่ชำระ') }}</p>
+              <CreditCard class="h-5 w-5" />
+            </div>
+            <p class="mt-1 text-3xl font-black">{{ unpaidPlayers.length }}</p>
+            <p class="text-xs font-semibold">{{ uiText('จากสมาชิก') }} {{ activePlayerCount }} {{ uiText('คน') }}</p>
+          </div>
         </div>
       </div>
     </div>
 
-    <section class="grid gap-4" aria-labelledby="match-report-title">
+    <section class="dashboard-report" aria-labelledby="match-report-title">
       <div class="flex flex-col gap-2 px-1 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p class="text-sm font-semibold text-court-600 dark:text-court-400">{{ uiText('รายงาน Match') }}</p>
@@ -307,64 +331,62 @@ async function exportExcel() {
         <p class="text-xs font-bold text-stone-500 dark:text-stone-400">{{ uiText('ข้อมูลคิว · เกมสด · ประวัติ · สมาชิก · การชำระเงิน') }}</p>
       </div>
 
-      <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <article class="rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900">
+      <div class="dashboard-report-metrics">
+        <article class="dashboard-report-stat p-4">
           <div class="flex items-center justify-between gap-2"><p class="text-xs font-bold text-stone-500">{{ uiText('รวมการลงเล่น') }}</p><Users class="h-4 w-4 text-court-500" /></div>
           <p class="mt-2 text-2xl font-black sm:text-3xl">{{ totalPlays }}</p>
           <p class="mt-1 text-xs font-semibold text-stone-500">{{ uiText('จากผู้เล่น') }} {{ activePlayerCount }} {{ uiText('คน') }}</p>
         </article>
-        <article class="rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900">
+        <article class="dashboard-report-stat p-4">
           <div class="flex items-center justify-between gap-2"><p class="text-xs font-bold text-stone-500">{{ uiText('เกมจบสมบูรณ์') }}</p><Medal class="h-4 w-4 text-court-500" /></div>
           <p class="mt-2 text-2xl font-black sm:text-3xl">{{ completedMatches.length }}</p>
           <p class="mt-1 text-xs font-semibold text-stone-500">{{ uiText('สำเร็จ') }} {{ completedPercent }}{{ uiText('% ของเกมที่ปิดแล้ว') }}</p>
         </article>
-        <article class="rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900">
+        <article class="dashboard-report-stat p-4">
           <div class="flex items-center justify-between gap-2"><p class="text-xs font-bold text-stone-500">{{ uiText('เวลาเฉลี่ยต่อเกม') }}</p><Clock3 class="h-4 w-4 text-court-500" /></div>
           <p class="mt-2 text-2xl font-black sm:text-3xl">{{ averageMatchMinutes || '-' }}<small v-if="averageMatchMinutes" class="ml-1 text-sm">{{ uiText('นาที') }}</small></p>
           <p class="mt-1 text-xs font-semibold text-stone-500">{{ uiText('จาก') }} {{ matchDurations.length }} {{ uiText('เกมที่มีเวลา') }}</p>
         </article>
-        <article class="rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900">
+        <article class="dashboard-report-stat p-4">
           <div class="flex items-center justify-between gap-2"><p class="text-xs font-bold text-stone-500">{{ uiText('ยอดค้างรับ') }}</p><CircleDollarSign class="h-4 w-4 text-amber-600" /></div>
           <p class="mt-2 text-2xl font-black text-amber-700 dark:text-amber-300 sm:text-3xl">{{ money(unpaidRevenue) }}</p>
           <p class="mt-1 text-xs font-semibold text-stone-500">{{ unpaidPlayers.length }} {{ uiText('คนยังไม่ชำระ') }}</p>
         </article>
       </div>
 
-      <article class="rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900 sm:p-5" data-testid="pairing-pattern-report">
+      <article class="dashboard-pairing" data-testid="pairing-pattern-report">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div>
             <p class="text-sm font-semibold text-stone-500">{{ uiText('รูปแบบต้นทางของผู้เล่น') }}</p>
             <h3 class="mt-1 text-xl font-black">{{ uiText('การจับคู่ที่เกิดขึ้น') }}</h3>
             <p class="mt-1 text-xs font-semibold text-stone-500">{{ uiText('นับเกมกำลังแข่งและเกมที่จบแล้ว · ไม่รวมรอคิวและเกมยกเลิก') }}</p>
           </div>
-          <div class="flex items-center gap-2 rounded-md bg-paper-100 px-3 py-2 dark:bg-stone-800">
+          <div class="flex items-center gap-2 px-3 py-2">
             <Shuffle class="h-5 w-5 text-court-500" />
             <span class="text-sm font-black">{{ uiText('รวม') }} {{ pairingPatternTotal }} {{ uiText('เกม') }}</span>
           </div>
         </div>
-        <div class="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          <div v-for="item in pairingPatternReport" :key="item.id" class="rounded-md border border-stone-200 p-3 dark:border-stone-700" :data-testid="`pairing-pattern-${item.id}`">
-            <div class="flex items-start justify-between gap-2">
-              <div class="min-w-0"><p class="text-base font-black sm:text-lg">{{ uiText(item.name) }}</p><p class="mt-0.5 text-xs font-semibold text-stone-500">{{ uiText(item.detail) }}</p></div>
-              <span class="text-2xl font-black">{{ item.count }}</span>
-            </div>
-            <div class="mt-3 h-1.5 overflow-hidden rounded-full bg-stone-100 dark:bg-stone-800"><div class="h-full rounded-full" :class="item.tone" :style="{ width: `${item.percent}%` }" /></div>
-            <p class="mt-1 text-right text-xs font-bold text-stone-500">{{ item.percent }}%</p>
+        <div class="dashboard-pairing-list">
+          <div v-for="item in pairingPatternReport" :key="item.id" class="dashboard-pairing-row" :data-testid="`pairing-pattern-${item.id}`">
+            <div class="dashboard-pairing-label"><p class="text-base font-black sm:text-lg">{{ uiText(item.name) }}</p><p class="mt-0.5 text-xs font-semibold text-stone-500">{{ uiText(item.detail) }}</p></div>
+            <span class="dashboard-pairing-count font-black">{{ item.count }}</span>
+            <div class="dashboard-pairing-track overflow-hidden"><div class="h-full" :class="item.tone" :style="{ width: `${item.percent}%` }" /></div>
+            <p class="dashboard-pairing-percent text-right text-xs font-bold text-stone-500">{{ item.percent }}%</p>
           </div>
         </div>
       </article>
 
-      <div class="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
-        <article class="rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900 sm:p-5">
+      <div class="dashboard-split dashboard-competition">
+        <article class="dashboard-section p-4 sm:p-5">
           <div class="flex items-center justify-between gap-3">
             <div><p class="text-sm font-semibold text-stone-500">{{ uiText('การใช้งานรายสนาม') }}</p><h3 class="mt-1 text-xl font-black">{{ uiText('ประสิทธิภาพสนาม') }}</h3></div>
             <Activity class="h-6 w-6 text-court-500" />
           </div>
           <div v-if="courtReport.length" class="mt-4 grid gap-3">
-            <div v-for="court in courtReport" :key="court.name" class="rounded-md border border-stone-200 p-3 dark:border-stone-700">
+            <div v-for="court in courtReport" :key="court.name" class="dashboard-stat-row p-3">
               <div class="flex items-start justify-between gap-3">
                 <div><p class="font-black">{{ courtText(court.name) }}</p><p class="text-xs font-semibold text-stone-500">{{ uiText('จบ') }} {{ court.finished }} {{ uiText('· สด') }} {{ court.live }} {{ uiText('· รอ') }} {{ court.queue }} {{ uiText('· ยกเลิก') }} {{ court.cancelled }}</p></div>
-                <span class="rounded-md bg-paper-100 px-2.5 py-1 text-sm font-black dark:bg-stone-800">{{ court.total }} {{ uiText('เกม') }}</span>
+                <span class="px-2.5 py-1 text-sm font-black">{{ court.total }} {{ uiText('เกม') }}</span>
               </div>
               <div class="mt-3 h-2 overflow-hidden rounded-full bg-stone-100 dark:bg-stone-800"><div class="h-full rounded-full bg-court-500" :style="{ width: `${(court.total / maxCourtMatches) * 100}%` }" /></div>
             </div>
@@ -372,23 +394,24 @@ async function exportExcel() {
           <p v-else class="mt-4 rounded-md bg-paper-100 p-4 text-center text-sm font-bold text-stone-500 dark:bg-stone-800">{{ uiText('ยังไม่มีข้อมูลสนาม') }}</p>
         </article>
 
-        <article class="rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900 sm:p-5">
+        <article class="dashboard-section p-4 sm:p-5">
           <div class="flex items-center justify-between gap-3">
             <div><p class="text-sm font-semibold text-stone-500">{{ uiText('ผลและระดับมือ') }}</p><h3 class="mt-1 text-xl font-black">{{ uiText('รูปแบบการแข่งขัน') }}</h3></div>
             <BarChart3 class="h-6 w-6 text-court-500" />
           </div>
           <div class="mt-4 grid grid-cols-2 gap-2">
-            <div class="rounded-md bg-paper-100 p-3 dark:bg-stone-800"><p class="text-xs font-bold text-stone-500">{{ uiText('ทีม A ชนะ') }}</p><p class="mt-1 text-2xl font-black">{{ resultSummary.A }}</p></div>
-            <div class="rounded-md bg-paper-100 p-3 dark:bg-stone-800"><p class="text-xs font-bold text-stone-500">{{ uiText('ทีม B ชนะ') }}</p><p class="mt-1 text-2xl font-black">{{ resultSummary.B }}</p></div>
-            <div class="rounded-md bg-paper-100 p-3 dark:bg-stone-800"><p class="text-xs font-bold text-stone-500">{{ uiText('เสมอ') }}</p><p class="mt-1 text-2xl font-black">{{ resultSummary.draw }}</p></div>
-            <div class="rounded-md bg-paper-100 p-3 dark:bg-stone-800"><p class="text-xs font-bold text-stone-500">{{ uiText('ไม่ระบุผล') }}</p><p class="mt-1 text-2xl font-black">{{ resultSummary.noResult }}</p></div>
+            <div class="dashboard-stat-row p-3"><p class="text-xs font-bold text-stone-500">{{ uiText('ทีม A ชนะ') }}</p><p class="mt-1 text-2xl font-black">{{ resultSummary.A }}</p></div>
+            <div class="dashboard-stat-row p-3"><p class="text-xs font-bold text-stone-500">{{ uiText('ทีม B ชนะ') }}</p><p class="mt-1 text-2xl font-black">{{ resultSummary.B }}</p></div>
+            <div class="dashboard-stat-row p-3"><p class="text-xs font-bold text-stone-500">{{ uiText('เสมอ') }}</p><p class="mt-1 text-2xl font-black">{{ resultSummary.draw }}</p></div>
+            <div class="dashboard-stat-row p-3"><p class="text-xs font-bold text-stone-500">{{ uiText('ไม่ระบุผล') }}</p><p class="mt-1 text-2xl font-black">{{ resultSummary.noResult }}</p></div>
           </div>
           <div class="mt-4 border-t border-stone-200 pt-4 dark:border-stone-700">
             <p class="text-sm font-black">{{ uiText('จำนวนเกมตามระดับมือ') }}</p>
             <div v-if="levelReport.length" class="mt-3 grid gap-2">
-              <div v-for="item in levelReport" :key="item.level" class="flex items-center justify-between gap-3 rounded-md border border-stone-200 px-3 py-2 dark:border-stone-700">
+              <div v-for="item in levelReport" :key="item.level" class="dashboard-level-row dashboard-stat-row">
                 <div><p class="font-bold">{{ levelLabel(item.level) }}</p><p class="text-xs text-stone-500">{{ uiText('จบ') }} {{ item.finished }} {{ uiText('· สด') }} {{ item.live }} {{ uiText('· รอ') }} {{ item.queue }}</p></div>
                 <span class="text-lg font-black">{{ item.total }}</span>
+                <div class="dashboard-level-track" aria-hidden="true"><div :style="{ width: (item.total / maxLevelMatches) * 100 + '%' }" /></div>
               </div>
             </div>
             <p v-else class="mt-3 text-sm font-bold text-stone-500">{{ uiText('ยังไม่มีข้อมูลระดับมือ') }}</p>
@@ -397,8 +420,8 @@ async function exportExcel() {
       </div>
     </section>
 
-    <div class="grid gap-4 lg:grid-cols-[1.15fr_0.85fr]">
-      <div class="rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900 sm:p-5">
+    <div class="dashboard-split dashboard-finance">
+      <div class="dashboard-section p-4 sm:p-5">
         <div class="flex items-start justify-between gap-3">
           <div>
             <p class="text-sm font-semibold text-stone-500 dark:text-stone-400">{{ uiText('การเงิน') }}</p>
@@ -407,20 +430,20 @@ async function exportExcel() {
           <CreditCard class="h-6 w-6 text-court-500" />
         </div>
         <div class="mt-4 grid gap-3 sm:grid-cols-3">
-          <div v-if="state.session.type === 'liveShare'" class="rounded-md border border-stone-200 p-3 dark:border-stone-700">
+          <div v-if="state.session.type === 'liveShare'" class="dashboard-stat-row p-3">
             <p class="text-xs text-stone-500 dark:text-stone-400">{{ uiText('ค่าคอร์ด/ค่าสนาม') }}</p>
             <p class="mt-1 text-xl font-black">{{ money(liveShareCourtCost) }}</p>
             <p class="mt-1 text-xs font-semibold text-stone-500 dark:text-stone-400">{{ liveShareCourtHours }} {{ uiText('ชม.สนาม · session') }} {{ money(liveShareSessionCost) }}</p>
           </div>
-          <div class="rounded-md border border-stone-200 p-3 dark:border-stone-700">
+          <div class="dashboard-stat-row p-3">
             <p class="text-xs text-stone-500 dark:text-stone-400">{{ uiText('รายรับรวม') }}</p>
             <p class="mt-1 text-xl font-black">{{ money(totalRevenue) }}</p>
           </div>
-          <div class="rounded-md border border-stone-200 p-3 dark:border-stone-700">
+          <div class="dashboard-stat-row p-3">
             <p class="text-xs text-stone-500 dark:text-stone-400">{{ uiText('รับแล้ว') }}</p>
             <p class="mt-1 text-xl font-black text-court-600 dark:text-court-500">{{ money(paidRevenue) }}</p>
           </div>
-          <div class="rounded-md border border-stone-200 p-3 dark:border-stone-700">
+          <div class="dashboard-stat-row p-3">
             <p class="text-xs text-stone-500 dark:text-stone-400">{{ uiText('ค้างชำระ') }}</p>
             <p class="mt-1 text-xl font-black text-amber-700 dark:text-shuttle-400">{{ money(unpaidRevenue) }}</p>
           </div>
@@ -431,7 +454,7 @@ async function exportExcel() {
         <p class="mt-2 text-xs font-semibold text-stone-500 dark:text-stone-400">{{ unpaidPlayers.length }} {{ uiText('คนค้างจ่าย') }}</p>
       </div>
 
-      <div class="rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900 sm:p-5">
+      <div class="dashboard-section p-4 sm:p-5">
         <div class="flex items-start justify-between gap-3">
           <div>
             <p class="text-sm font-semibold text-stone-500 dark:text-stone-400">{{ uiText('สถานะสนาม') }}</p>
@@ -440,15 +463,15 @@ async function exportExcel() {
           <Activity class="h-6 w-6 text-court-500" />
         </div>
         <div class="mt-4 grid grid-cols-3 gap-2 text-center">
-          <div class="rounded-md bg-paper-100 p-3 dark:bg-stone-800">
+          <div class="dashboard-stat-row p-3">
             <p class="text-2xl font-black">{{ state.queue.length }}</p>
             <p class="text-xs text-stone-500 dark:text-stone-400">{{ uiText('รอลง') }}</p>
           </div>
-          <div class="rounded-md bg-paper-100 p-3 dark:bg-stone-800">
+          <div class="dashboard-stat-row p-3">
             <p class="text-2xl font-black">{{ state.live.length }}</p>
             <p class="text-xs text-stone-500 dark:text-stone-400">{{ uiText('กำลังเล่น') }}</p>
           </div>
-          <div class="rounded-md bg-paper-100 p-3 dark:bg-stone-800">
+          <div class="dashboard-stat-row p-3">
             <p class="text-2xl font-black">{{ state.settings.courtNames.length }}</p>
             <p class="text-xs text-stone-500 dark:text-stone-400">{{ uiText('สนาม') }}</p>
           </div>
@@ -459,8 +482,8 @@ async function exportExcel() {
       </div>
     </div>
 
-    <div class="grid gap-4 lg:grid-cols-3">
-      <div class="rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900 sm:p-5">
+    <div class="dashboard-split dashboard-leaders">
+      <div class="dashboard-section p-4 sm:p-5">
         <div class="flex items-center justify-between">
           <h2 class="font-black">{{ uiText('ผู้ชนะมากสุด') }}</h2>
           <Trophy class="h-5 w-5 text-court-500" />
@@ -471,22 +494,22 @@ async function exportExcel() {
               <p class="truncate font-bold">{{ index + 1 }}. {{ player.name }}</p>
               <p class="text-xs text-stone-500 dark:text-stone-400">{{ uiText('เสมอ') }} {{ player.draws || 0 }} {{ uiText('· แพ้') }} {{ player.losses || 0 }} {{ uiText('· เล่น') }} {{ player.games }} {{ uiText('เกม') }}</p>
             </div>
-            <span class="rounded-md bg-paper-100 px-3 py-1 text-sm font-black dark:bg-stone-800">{{ playerScore(player) }} {{ uiText('แต้ม') }}</span>
+            <span class="px-3 py-1 text-sm font-black">{{ playerScore(player) }} {{ uiText('แต้ม') }}</span>
           </div>
         </div>
       </div>
 
-      <div class="rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900 sm:p-5">
+      <div class="dashboard-section p-4 sm:p-5">
         <h2 class="font-black">{{ uiText('ลงเล่นมากสุด') }}</h2>
         <div class="mt-4 space-y-3">
           <div v-for="player in topPlayers" :key="player.id" class="flex items-center justify-between gap-3">
             <p class="truncate font-bold">{{ player.name }}</p>
-            <span class="rounded-md bg-paper-100 px-3 py-1 text-sm font-black dark:bg-stone-800">{{ player.games }} {{ uiText('เกม') }}</span>
+            <span class="px-3 py-1 text-sm font-black">{{ player.games }} {{ uiText('เกม') }}</span>
           </div>
         </div>
       </div>
 
-      <div class="rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900 sm:p-5">
+      <div class="dashboard-section p-4 sm:p-5">
         <h2 class="font-black">{{ uiText('ควรได้ลงรอบถัดไป') }}</h2>
         <div class="mt-4 space-y-3">
           <div v-for="player in quietPlayers" :key="player.id" class="flex items-center justify-between gap-3">
@@ -494,13 +517,13 @@ async function exportExcel() {
               <p class="truncate font-bold">{{ player.name }}</p>
               <p class="text-xs text-stone-500 dark:text-stone-400">{{ uiText('ระดับ') }} {{ levelLabel(player.level) }}</p>
             </div>
-            <span class="rounded-md bg-paper-100 px-3 py-1 text-sm font-black dark:bg-stone-800">{{ player.games }} {{ uiText('เกม') }}</span>
+            <span class="px-3 py-1 text-sm font-black">{{ player.games }} {{ uiText('เกม') }}</span>
           </div>
         </div>
       </div>
     </div>
 
-    <section class="overflow-hidden rounded-lg border border-stone-200 bg-white shadow-soft dark:border-stone-700 dark:bg-stone-900" aria-labelledby="player-report-title">
+    <section class="dashboard-member-report min-w-0" aria-labelledby="player-report-title">
       <div class="flex flex-wrap items-end justify-between gap-3 border-b border-stone-200 p-4 dark:border-stone-700 sm:p-5">
         <div><p class="text-sm font-semibold text-stone-500">{{ uiText('รายงานสมาชิก') }}</p><h2 id="player-report-title" class="mt-1 text-xl font-black">{{ uiText('ผลงานและสถานะชำระทั้งหมด') }}</h2></div>
         <div class="flex items-center gap-2">
@@ -512,7 +535,7 @@ async function exportExcel() {
               <option :value="50">50</option>
             </select>
           </label>
-          <span class="rounded-md bg-paper-100 px-3 py-1 text-sm font-black dark:bg-stone-800">{{ playerReport.length }} {{ uiText('คน') }}</span>
+          <span class="px-3 py-1 text-sm font-black">{{ playerReport.length }} {{ uiText('คน') }}</span>
         </div>
       </div>
       <div v-if="playerReport.length" class="overflow-x-auto">
@@ -546,3 +569,5 @@ async function exportExcel() {
     </section>
   </section>
 </template>
+
+<style scoped src="./sessionDashboard.css"></style>

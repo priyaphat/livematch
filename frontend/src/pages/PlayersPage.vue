@@ -2,10 +2,11 @@
 import { courtText, uiText, t, memberTypeText, levelText } from '../i18n'
 import { computed, ref, watch } from 'vue'
 import QRCode from 'qrcode'
-import { ArrowDown, ArrowUp, Check, Copy, Download, Pencil, Play, Plus, QrCode, Save, Search, Trash2, X } from '@lucide/vue'
+import { ChevronRight, ArrowDown, ArrowUp, Check, Copy, Download, Pencil, Play, Plus, QrCode, Save, Search, Trash2, X } from '@lucide/vue'
 import { exportMembersExcel } from '../excelExport'
 import { useWaitClock, waitMinutes } from '../waitTime'
 
+const expanded = ref(new Set())
 const props = defineProps([
   'state',
   'forms',
@@ -601,7 +602,7 @@ async function exportExcel() {
         </select>
       </div>
 
-      <div class="grid grid-cols-[1fr_4rem_4rem_6rem] gap-2 border-b border-stone-200 bg-paper-100 p-3 text-sm font-black text-stone-600 dark:border-stone-800 dark:bg-stone-800 dark:text-stone-200" role="row">
+      <div class="roster-line roster-head border-b border-stone-200 bg-paper-100 p-3 text-sm font-black text-stone-600 dark:border-stone-800 dark:bg-stone-800 dark:text-stone-200" role="row">
         <span role="columnheader" :aria-sort="playerSortAria('name')">
           <button class="flex w-full items-center gap-1 text-left" type="button" :aria-label="uiText('เรียงตามชื่อ')" @click="changePlayerSort('name')">
             {{ uiText('ชื่อ') }}<ArrowDown v-if="playerSortKey === 'name' && playerSortDirection === 'asc'" class="h-3.5 w-3.5" /><ArrowUp v-else-if="playerSortKey === 'name'" class="h-3.5 w-3.5" />
@@ -622,6 +623,7 @@ async function exportExcel() {
             {{ uiText('ค่าใช้จ่าย') }}<ArrowDown v-if="playerSortKey === 'cost' && playerSortDirection === 'asc'" class="h-3.5 w-3.5" /><ArrowUp v-else-if="playerSortKey === 'cost'" class="h-3.5 w-3.5" />
           </button>
         </span>
+        <span class="text-right" role="columnheader">{{ t('การชำระเงิน / จัดการ', 'Payment / Actions') }}</span>
       </div>
 
       <div v-if="!pagedPlayers.length" class="p-4 text-sm text-stone-500">
@@ -632,22 +634,20 @@ async function exportExcel() {
         v-for="player in pagedPlayers"
         :key="player.id"
         data-testid="player-row"
-        class="block w-full border-b border-stone-100 p-3 text-left last:border-b-0 dark:border-stone-800"
+        class="block w-full border-b border-stone-100 text-left last:border-b-0 dark:border-stone-800"
         @click="forms.selectedPlayerId = player.id"
       >
-        <div class="grid grid-cols-[1fr_4rem_4rem_6rem] items-baseline gap-2">
-          <span class="flex min-w-0 flex-wrap items-center gap-1.5 text-base font-black"><span class="tabular-nums text-stone-500 dark:text-stone-400">#{{ player.id }}</span><span class="truncate">{{ player.name }}</span><span v-if="player.libero" class="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-black text-sky-700 dark:bg-sky-900/50 dark:text-sky-200">{{ uiText('ริโบโร่') }}</span><small v-if="state.settings?.showWaitTimePlayers && playerWaitMinutes(player) !== null" class="font-bold tabular-nums text-court-600 dark:text-court-300">· {{ playerWaitMinutes(player) }} {{ uiText('นาที') }}</small><span v-if="player.memberTypeName || player.clubMember" class="rounded bg-court-500/10 px-1.5 py-0.5 text-xs text-court-700 dark:text-court-300">{{ memberTypeText(player.memberTypeName) || uiText('สมาชิกชมรม') }}</span></span>
+        <div class="roster-line">
+          <span class="flex min-w-0 items-center gap-1.5 font-bold"><button type="button" class="disclose" :aria-label="t('รายละเอียด', 'Details') + ' ' + player.name" :aria-expanded="expanded.has(player.id)" @click.stop="expanded.has(player.id) ? expanded.delete(player.id) : expanded.add(player.id)"><ChevronRight class="size-4" /></button><span class="tabular-nums text-stone-500 dark:text-stone-400">#{{ player.id }}</span>
+            <span class="flex min-w-0 flex-wrap items-center gap-x-1.5">
+              <span class="truncate">{{ player.name }}</span>
+              <small v-if="state.settings?.showWaitTimePlayers && playerWaitMinutes(player) !== null" class="whitespace-nowrap text-xs font-bold tabular-nums text-court-600 dark:text-court-300">· {{ playerWaitMinutes(player) }} {{ uiText('นาที') }}</small>
+              <span v-if="player.libero" class="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-black text-sky-700 dark:bg-sky-900/50 dark:text-sky-200">{{ uiText('ริโบโร่') }}</span>
+            </span>
+          </span>
           <span class="text-right font-bold">{{ player.games }}</span>
           <span class="text-right font-bold">{{ player.shuttles }}</span>
           <span class="text-right font-black tabular-nums text-court-700 dark:text-court-300">{{ money(playerCost(player)) }}</span>
-        </div>
-        <div class="mt-2 flex flex-wrap items-start justify-between gap-3 text-sm">
-          <div class="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-            <span class="font-semibold text-stone-600 dark:text-stone-300">{{ uiText('ค่าใช้จ่าย') }} {{ money(playerCost(player)) }}</span>
-            <span v-if="settledCost(player) > 0" class="font-semibold text-court-700 dark:text-court-300">{{ uiText('ชำระแล้ว') }} {{ money(settledCost(player)) }}</span>
-            <span v-if="!player.paid && settledCost(player) > 0 && outstandingCost(player) <= 0" class="rounded bg-sky-50 px-2 py-1 text-xs font-black text-sky-700 dark:bg-sky-950/30 dark:text-sky-300">{{ uiText('กลับมาเล่นแล้ว · ยังไม่มียอดเพิ่ม') }}</span>
-            <span class="font-semibold text-stone-600 dark:text-stone-300">{{ uiText('ชนะ') }} {{ player.wins || 0 }} {{ uiText('· เสมอ') }} {{ player.draws || 0 }} {{ uiText('· แพ้') }} {{ player.losses || 0 }}</span>
-          </div>
           <div class="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2" data-testid="player-actions">
             <button
               v-if="!player.memberId"
@@ -671,7 +671,7 @@ async function exportExcel() {
             </button>
             <button
               class="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-bold"
-              :class="player.paid ? 'border border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/20 dark:text-rose-300' : 'bg-shuttle-400 text-stone-900'"
+              :class="player.paid && player.memberId ? 'text-court-700 dark:text-court-300' : player.paid ? 'border border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/20 dark:text-rose-300' : 'bg-shuttle-400 text-stone-900'"
               :disabled="isSessionReadOnly || (player.paid && player.memberId) || (!player.paid && settledCost(player) > 0 && outstandingCost(player) <= 0)"
               @click.stop="openPaymentModal(player)"
             >
@@ -689,6 +689,12 @@ async function exportExcel() {
             </button>
           </div>
         </div>
+        <div v-show="expanded.has(player.id)" class="roster-detail">
+          <b>{{ player.name }}</b><span v-if="player.memberTypeName || player.clubMember" class="rounded bg-court-500/10 px-1.5 py-0.5 text-xs text-court-700 dark:text-court-300">{{ memberTypeText(player.memberTypeName) || uiText('สมาชิกชมรม') }}</span>
+          <span v-if="settledCost(player) > 0" class="font-semibold text-court-700 dark:text-court-300">{{ uiText('ชำระแล้ว') }} {{ money(settledCost(player)) }}</span>
+            <span v-if="!player.paid && settledCost(player) > 0 && outstandingCost(player) <= 0" class="rounded bg-sky-50 px-2 py-1 text-xs font-black text-sky-700 dark:bg-sky-950/30 dark:text-sky-300">{{ uiText('กลับมาเล่นแล้ว · ยังไม่มียอดเพิ่ม') }}</span>
+            <span class="font-semibold text-stone-600 dark:text-stone-300">{{ uiText('ชนะ') }} {{ player.wins || 0 }} {{ uiText('· เสมอ') }} {{ player.draws || 0 }} {{ uiText('· แพ้') }} {{ player.losses || 0 }}</span>
+          </div>
       </article>
 
       <div class="flex items-center justify-between gap-3 border-t border-stone-200 p-3 text-sm dark:border-stone-800">
@@ -972,3 +978,23 @@ async function exportExcel() {
     </div>
   </section>
 </template>
+
+<style scoped>
+.match-member-list { container-type:inline-size }
+html:not(.dark) .match-member-list { border-color:#b9c9c0 !important }
+.roster-line { display:grid; grid-template-columns:minmax(0,1fr) 4rem 4rem 6rem minmax(19rem,36%); align-items:center; gap:.6rem; padding:8px 14px; font-size:14px; font-variant-numeric:tabular-nums }
+.roster-head { font-size:12px; padding-block:11px; padding-left:14px }
+.roster-head span:first-child { padding-left:38px }
+.disclose { display:grid; place-items:center; flex:none; width:32px; height:36px; color:var(--lm-ink); border-radius:6px }
+.disclose:hover,.disclose[aria-expanded=true],.roster-detail { background:var(--lm-bg-soft,#eef4f0) }
+.disclose[aria-expanded=true] svg { transform:rotate(90deg) }
+.roster-detail { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:10px 16px; font-size:13px; overflow-wrap:anywhere }
+.roster-line [data-testid=player-actions] { gap:5px }
+@container (max-width: 820px) {
+ .roster-line { grid-template-columns:minmax(0,1fr) 12% 12% 23%; gap:4px; padding:6px 8px; font-size:13px }
+ .roster-head { font-size:12px }
+ .roster-head span:last-child { display:none }
+ .roster-line [data-testid=player-actions] { grid-column:1/-1; margin-top:-3px; }
+ .roster-line [data-testid=player-actions] button { min-height:36px; height:auto }
+}
+</style>

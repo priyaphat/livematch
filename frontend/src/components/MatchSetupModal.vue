@@ -1,9 +1,11 @@
 <script setup>
+import { useLineupDialog } from './useLineupDialog'
 import { courtText, uiText, t } from '../i18n'
 import { computed, ref, watch } from 'vue'
 import { Plus, Search, X } from '@lucide/vue'
 import { useWaitClock, waitMinutes } from '../waitTime'
 
+const overlay = useLineupDialog()
 const props = defineProps([
   'state',
   'forms',
@@ -154,10 +156,10 @@ function changeGroupStatus(group, event) {
 </script>
 
 <template>
-  <div class="match-dialog-backdrop fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center">
-    <div class="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-lg bg-white p-4 shadow-soft dark:bg-stone-900">
-      <div class="flex items-center justify-between">
-        <h2 class="text-lg font-bold">{{ ui.showCouponModal ? uiText('คูปองระดับมือ / สิทธิ์สุ่ม') : uiText('จับคู่') }}</h2>
+  <div ref="overlay" class="lineup-overlay match-dialog-backdrop fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center">
+    <div role="dialog" aria-modal="true" aria-labelledby="setup-heading" class="lineup-panel rounded-lg bg-white shadow-soft dark:bg-stone-900">
+      <header class="flex items-center justify-between gap-2">
+        <h2 id="setup-heading" class="text-lg font-bold">{{ ui.showCouponModal ? uiText('คูปองระดับมือ / สิทธิ์สุ่ม') : uiText('จับคู่') }}</h2>
         <button
           class="grid h-9 w-9 place-items-center rounded-md border border-stone-200 dark:border-stone-700"
           :aria-label="uiText('ปิด modal')"
@@ -165,9 +167,10 @@ function changeGroupStatus(group, event) {
         >
           <X class="h-4 w-4" />
         </button>
-      </div>
+      </header>
 
-      <div v-if="ui.showCouponModal" class="mt-4 space-y-3">
+      <div v-if="ui.showCouponModal" class="lineup-content">
+        <p class="mb-3 text-sm">{{ t('เปลี่ยนระดับได้ทันที คู่ที่จับไว้จะเปลี่ยนพร้อมกัน', 'Changes apply immediately to both partners.') }}</p>
         <label class="flex h-11 items-center gap-2 rounded-md border border-stone-200 bg-paper-50 px-3 dark:border-stone-700 dark:bg-stone-800">
           <Search class="h-4 w-4 text-court-600" />
           <input v-model="forms.couponSearch" class="min-w-0 flex-1 bg-transparent outline-none" :placeholder="uiText('ค้นหาชื่อหรือเลขสมาชิก')" />
@@ -176,7 +179,7 @@ function changeGroupStatus(group, event) {
         <div
           v-for="group in pagedCouponGroups"
           :key="group.ids.join('-')"
-          class="grid grid-cols-[auto_1fr_auto] items-center gap-3 rounded-md bg-paper-100 p-3 dark:bg-stone-800"
+          class="pass-row grid grid-cols-[auto_1fr_auto] items-center gap-3"
         >
           <span class="font-bold">{{ group.ids.join('/') }}</span>
           <span class="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -204,16 +207,13 @@ function changeGroupStatus(group, event) {
           {{ uiText('ไม่พบสมาชิกว่างให้เลือก') }}
         </p>
 
-        <div class="flex items-center justify-between gap-3 text-sm">
-          <button class="h-9 rounded-md border border-stone-200 px-3 font-bold disabled:opacity-40 dark:border-stone-700" :disabled="forms.couponPage <= 1" @click="forms.couponPage--">{{ uiText('ก่อนหน้า') }}</button>
-          <span class="font-bold">{{ uiText('หน้า') }} {{ forms.couponPage }} / {{ couponPages }}</span>
-          <button class="h-9 rounded-md border border-stone-200 px-3 font-bold disabled:opacity-40 dark:border-stone-700" :disabled="forms.couponPage >= couponPages" @click="forms.couponPage++">{{ uiText('ถัดไป') }}</button>
-        </div>
+
       </div>
 
-      <div v-else class="mt-4 space-y-3">
-        <div class="grid items-start gap-3 rounded-md bg-paper-100 p-3 dark:bg-stone-800 sm:grid-cols-[1fr_1fr_auto]">
+      <div v-else class="lineup-content space-y-3">
+        <div class="grid items-start gap-3 rounded-md bg-paper-100 p-3 dark:bg-stone-800 sm:grid-cols-2">
           <div>
+            <p class="mb-2 text-sm font-bold">{{ t('ผู้เล่นคนที่ 1', 'Player 1') }}</p>
             <input
               :value="coupleAQuery"
               class="h-11 w-full rounded-md border border-stone-200 bg-white px-3 font-semibold outline-none transition focus:border-court-500 focus:ring-2 focus:ring-court-500/20 dark:border-stone-700 dark:bg-stone-900"
@@ -240,6 +240,7 @@ function changeGroupStatus(group, event) {
           </div>
 
           <div>
+            <p class="mb-2 text-sm font-bold">{{ t('ผู้เล่นคนที่ 2', 'Player 2') }}</p>
             <input
               :value="coupleBQuery"
               class="h-11 w-full rounded-md border border-stone-200 bg-white px-3 font-semibold outline-none transition focus:border-court-500 focus:ring-2 focus:ring-court-500/20 dark:border-stone-700 dark:bg-stone-900"
@@ -265,12 +266,10 @@ function changeGroupStatus(group, event) {
             </div>
           </div>
 
-          <button class="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-court-500 px-4 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45" :disabled="isSessionReadOnly" @click="submitCouple">
-            <Plus class="h-4 w-4" />
-            {{ uiText('สร้างคู่') }}
-          </button>
+
         </div>
 
+        <h3 class="text-sm font-bold">{{ t('คู่ที่จับไว้', 'Saved pairs') }} · {{ state.couples.length }}</h3>
         <div
           v-for="couple in state.couples"
           :key="couple.id"
@@ -290,6 +289,22 @@ function changeGroupStatus(group, event) {
           {{ uiText('ยังไม่มีคู่จับ') }}
         </p>
       </div>
+      <footer v-if="ui.showCouponModal">
+        <div class="flex items-center justify-between gap-3 text-sm">
+          <button class="h-9 rounded-md border border-stone-200 px-3 font-bold disabled:opacity-40 dark:border-stone-700" :disabled="forms.couponPage <= 1" @click="forms.couponPage--">{{ uiText('ก่อนหน้า') }}</button>
+          <span class="font-bold">{{ uiText('หน้า') }} {{ forms.couponPage }} / {{ couponPages }}</span>
+          <button class="h-9 rounded-md border border-stone-200 px-3 font-bold disabled:opacity-40 dark:border-stone-700" :disabled="forms.couponPage >= couponPages" @click="forms.couponPage++">{{ uiText('ถัดไป') }}</button>
+        </div>
+      </footer>
+      <footer v-else class="grid grid-cols-2 gap-3">
+        <button type="button" class="rounded-md border border-stone-300 dark:border-stone-600" @click="closeModal">{{ uiText('ปิด') }}</button>
+        <button class="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-court-500 px-4 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45" :disabled="isSessionReadOnly" @click="submitCouple">
+            <Plus class="h-4 w-4" />
+            {{ uiText('สร้างคู่') }}
+          </button>
+      </footer>
     </div>
   </div>
 </template>
+
+<style scoped src="./lineupDialog.css"></style>

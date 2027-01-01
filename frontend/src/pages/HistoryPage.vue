@@ -1,10 +1,11 @@
 <script setup>
 import { courtText, uiText, t } from '../i18n'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { CreditCard, Download, Plus, Search, Trophy, X } from '@lucide/vue'
+import { ChevronRight, CreditCard, Download, Plus, Search, Trophy, X } from '@lucide/vue'
 import { exportHistoryExcel, exportPaymentHistoryExcel } from '../excelExport'
 import { emptyMatchScores, matchScoreSummary, validateMatchScores } from '../matchScores.js'
 
+const expanded = ref(new Set())
 const props = defineProps([
   'state',
   'playerName',
@@ -300,12 +301,12 @@ async function exportExcel() {
       />
     </label>
 
-    <div v-if="activeTab === 'payments'" class="overflow-hidden rounded-lg border border-stone-200 bg-white dark:border-stone-700 dark:bg-stone-900">
+    <div v-if="activeTab === 'payments'" class="payment-log overflow-hidden rounded-lg border border-stone-200 bg-white dark:border-stone-700 dark:bg-stone-900">
       <p v-if="paymentLoading && !paymentEvents.length" class="p-5 text-center text-sm font-bold text-stone-500">{{ uiText('กำลังโหลดประวัติการชำระเงิน...') }}</p>
       <p v-else-if="paymentError" class="p-5 text-center text-sm font-bold text-rose-700 dark:text-rose-300">{{ uiText(paymentError) }}</p>
       <p v-else-if="!filteredPaymentEvents.length" class="p-5 text-center text-sm font-bold text-stone-500">{{ paymentEvents.length ? uiText('ไม่พบชื่อที่ค้นหา') : uiText('ยังไม่มีประวัติการชำระเงิน') }}</p>
       <div v-else class="divide-y divide-stone-100 dark:divide-stone-800">
-		<article v-for="event in filteredPaymentEvents" :key="event.id" data-testid="payment-history-item" class="grid cursor-pointer gap-2 p-4 hover:bg-paper-50 sm:grid-cols-[1fr_auto_auto] sm:items-center sm:gap-5 dark:hover:bg-stone-800/50" @click="openPaymentDetail(event)">
+		<article v-for="event in filteredPaymentEvents" :key="event.id" data-testid="payment-history-item" tabindex="0" role="button" @keydown.enter.self="openPaymentDetail(event)" @keydown.space.self.prevent="openPaymentDetail(event)" class="grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] gap-2 p-3 hover:bg-paper-50 sm:grid-cols-[1fr_auto_auto] sm:items-center sm:gap-5 dark:hover:bg-stone-800/50" @click="openPaymentDetail(event)">
           <div class="min-w-0">
             <p class="truncate font-black">{{ event.playerName }}</p>
             <p class="mt-1 text-xs font-semibold text-stone-500 dark:text-stone-400">{{ event.createdAt }}</p>
@@ -343,16 +344,22 @@ async function exportExcel() {
       data-testid="match-history-item"
       class="overflow-hidden rounded-lg border border-stone-200 bg-white shadow-soft dark:border-stone-700 dark:bg-stone-900"
     >
-      <div class="flex items-start justify-between gap-3 border-b border-stone-100 bg-paper-100 p-3 dark:border-stone-800 dark:bg-stone-800">
-        <div>
-          <p class="text-xs font-bold text-stone-500 dark:text-stone-400">{{ uiText('เกมที่') }}</p>
-          <h2 class="text-2xl font-black">{{ match.id }}</h2>
-          <span
-            class="mt-2 inline-flex rounded-md px-2 py-1 text-xs font-black"
-            :class="isCancelled(match) ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' : 'bg-court-500/10 text-court-700 dark:text-court-300'"
-          >
-            {{ isCancelled(match) ? uiText('สถานะ ยกเลิก') : uiText('สถานะ บันทึกผล') }}
-          </span>
+      <button class="score-line" type="button" :aria-expanded="expanded.has(match.id)"
+        @click="expanded.has(match.id) ? expanded.delete(match.id) : expanded.add(match.id)">
+        <ChevronRight class="size-4" />
+        <span class="text-left"><span class="sr-only">{{ uiText('เกมที่') }}</span>#{{ match.id }} <small>{{ uiText('สนาม') }} {{ courtText(match.court) }}</small></span>
+        <span class="side text-right" :title="teamText(match,'A')">{{ teamText(match, 'A') }}</span>
+        <strong :class="isCancelled(match) ? 'text-rose-600 dark:text-rose-300' : 'text-court-700 dark:text-court-300'">
+          {{ isCancelled(match) ? t('ยกเลิก','Void') : match.scores?.length ? uiText(matchScoreSummary(match.scores)) : match.winner === 'A' ? uiText('ทีม A ชนะ') : match.winner === 'B' ? uiText('ทีม B ชนะ') : match.winner === 'draw' ? uiText('เสมอ') : uiText('ไม่ระบุผล') }}
+        </strong>
+        <span class="side text-left" :title="teamText(match,'B')">{{ teamText(match, 'B') }}</span>
+        <span>{{ match.shuttles }} <small>{{ uiText('ลูก') }}</small></span>
+      </button>
+      <div v-show="expanded.has(match.id)" class="score-detail grid gap-3 border-t border-stone-200 p-3 dark:border-stone-700">
+        <div class="flex flex-wrap gap-3 text-sm font-bold [overflow-wrap:anywhere]">
+          <span>{{ uiText('ทีม A') }} · {{ teamText(match,'A') }}</span>
+          <span>{{ uiText('ทีม B') }} · {{ teamText(match,'B') }}</span>
+          <span>{{ isCancelled(match) ? uiText('สถานะ ยกเลิก') : uiText('สถานะ บันทึกผล') }}</span>
           <span
             v-if="isCancelled(match) && match.shuttleReturned"
             class="ml-2 mt-2 inline-flex rounded-md bg-shuttle-400/20 px-2 py-1 text-xs font-black text-amber-800 dark:text-shuttle-400"
@@ -361,31 +368,6 @@ async function exportExcel() {
             <span v-if="match.returnedShuttleNumber"> · {{ brandName(match.returnedShuttleBrandId) }} #{{ match.returnedShuttleNumber }}</span>
           </span>
         </div>
-        <div class="text-right">
-          <p class="text-xs font-bold text-stone-500 dark:text-stone-400">{{ uiText('สนาม') }}</p>
-          <p class="font-black">{{ courtText(match.court) }}</p>
-        </div>
-      </div>
-
-      <div class="grid gap-3 p-3">
-        <div class="grid gap-2 rounded-md border border-stone-100 p-3 dark:border-stone-800">
-          <div class="flex items-center justify-between gap-3">
-            <span class="text-sm font-bold text-stone-500">{{ uiText('ทีม A') }}</span>
-            <span v-if="match.winner === 'A'" class="rounded-md bg-court-500/10 px-2 py-1 text-xs font-black text-court-700 dark:text-court-300">{{ uiText('ชนะ') }}</span>
-            <span v-else-if="match.winner === 'draw'" class="rounded-md bg-shuttle-400/20 px-2 py-1 text-xs font-black text-amber-800 dark:text-shuttle-400">{{ uiText('เสมอ') }}</span>
-          </div>
-          <p class="text-lg font-black">{{ teamText(match, 'A') }}</p>
-        </div>
-
-        <div class="grid gap-2 rounded-md border border-stone-100 p-3 dark:border-stone-800">
-          <div class="flex items-center justify-between gap-3">
-            <span class="text-sm font-bold text-stone-500">{{ uiText('ทีม B') }}</span>
-            <span v-if="match.winner === 'B'" class="rounded-md bg-court-500/10 px-2 py-1 text-xs font-black text-court-700 dark:text-court-300">{{ uiText('ชนะ') }}</span>
-            <span v-else-if="match.winner === 'draw'" class="rounded-md bg-shuttle-400/20 px-2 py-1 text-xs font-black text-amber-800 dark:text-shuttle-400">{{ uiText('เสมอ') }}</span>
-          </div>
-          <p class="text-lg font-black">{{ teamText(match, 'B') }}</p>
-        </div>
-
         <div v-if="match.scores?.length" class="rounded-md border border-court-200 bg-court-500/5 p-3 dark:border-court-900/60">
           <div class="flex items-center justify-between gap-3">
             <p class="text-sm font-black">{{ uiText('คะแนนรายเซต') }}</p>
@@ -500,3 +482,29 @@ async function exportExcel() {
     </div>
   </section>
 </template>
+
+<style scoped>
+.payment-log article { font-size:14px; font-variant-numeric:tabular-nums }
+.payment-log article > :last-child { text-align:right }
+@media(max-width:639px) {
+ .payment-log article > :first-child { grid-row:span 2 }
+ .payment-log article > :nth-child(2) { justify-self:end }
+}
+
+html:not(.dark) .match-page-history > :is(article,div.border) { border-color:#b9c9c0 !important }
+.score-line { display:grid; width:100%; align-items:center; grid-template-columns:18px 7rem minmax(0,1fr) 8rem minmax(0,1fr) 5rem; gap:10px; padding:13px 16px; font-size:14px; font-weight:650; font-variant-numeric:tabular-nums }
+.score-line small { opacity:.76; font-weight:500 }
+.score-line strong { font-size:15px; line-height:1.4 }
+.score-line:hover,.score-line[aria-expanded=true] { background:var(--lm-bg-soft) }
+.score-line[aria-expanded=true] svg { transform:rotate(90deg) }
+.side { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.match-page-history { container-type:inline-size }
+@container (max-width:740px) {
+ .score-line { grid-template-columns:15px 3.6rem minmax(0,1fr) 4.5rem 2rem; gap:3px 5px; padding:9px 7px; font-size:13px }
+ .score-line > * { grid-row:1/3 }
+ .score-line small { display:block }
+ .score-line .side { grid-column:3; grid-row:1; text-align:left }
+ .score-line .side + strong + .side { grid-row:2 }
+ .score-line strong { font-size:12px; overflow-wrap:anywhere }
+}
+</style>

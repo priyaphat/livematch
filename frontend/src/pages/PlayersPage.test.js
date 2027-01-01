@@ -424,3 +424,31 @@ describe('PlayersPage payment modal', () => {
     expect(wrapper.text()).not.toContain('กลับมาเล่นแล้ว · ยังไม่มียอดเพิ่ม')
   })
 })
+it('keeps disclosure independent of selection and tied to the player ID', async () => {
+  const players = ['One', 'Two'].map((name, id) => ({ name, id: id+1, active:true, games:1, shuttles:1 }))
+  const {wrapper, forms} = mountPlayers(vi.fn(), {state:{players,settings:{},session:{type:'liveMatch'}}})
+  const rows = wrapper.findAll('[data-testid="player-row"]')
+  await rows[1].trigger('click')
+  await rows[0].get('.disclose').trigger('click')
+  expect(forms.selectedPlayerId).toBe(2)
+  expect(rows[0].get('.roster-detail').isVisible()).toBe(true)
+  expect(rows[1].get('.roster-detail').isVisible()).toBe(false)
+  await rows[0].get('.disclose').trigger('click')
+  expect(rows[0].get('.disclose').attributes('aria-expanded')).toBe('false')
+  wrapper.unmount()
+})
+
+it('shows the enabled wait time immediately after the name only once', async () => {
+  const state = {
+    players: [{ id: 1, name: 'Player', active: true, games: 1, waitStartedAt: new Date(Date.now() - 2038 * 60000).toISOString() }],
+    settings: { showWaitTimePlayers: true }, session: { type: 'liveMatch' }
+  }
+  const { wrapper } = mountPlayers(vi.fn(), { state })
+  const row = wrapper.get('[data-testid="player-row"]')
+  expect(row.get('.roster-line .truncate + small').text()).toContain('2038')
+  await row.get('.disclose').trigger('click')
+  expect(row.get('.roster-detail').text()).not.toContain('2038')
+  await wrapper.setProps({ state: { ...state, settings: { showWaitTimePlayers: false } } })
+  expect(row.text()).not.toContain('2038')
+  wrapper.unmount()
+})

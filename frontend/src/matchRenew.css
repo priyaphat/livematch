@@ -197,3 +197,175 @@
 .match-login-v2 footer { background:var(--lm-bg-soft);padding:12px; }
 @media(max-width:1023px){.match-login-v2 .match-login-intro{padding:20px;gap:12px;}.match-login-v2 .match-login-court{height:90px;}.match-login-v2 .match-login-form{padding:22px;}.match-login-v2 .match-login-copy h1{font-size:23px;}.match-admin-actions {justify-content:flex-start;}}
 @media(max-width:640px){.match-admin-kpi .tabular-nums{font-size:21px;}.match-admin-kpis{gap:8px;}.match-admin-modules > button{padding:12px;}.match-admin-actions{gap:6px;}.match-admin-actions button{flex:1;}.match-admin-heading .match-admin-pattern{width:70%;}}
+/* Session header: one shared green navigation row on every session screen. */
+.match-renew .match-session-bar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 5px clamp(10px, 1.5vw, 22px);
+  background: #102827;
+  color: #faf9f1;
+  border-bottom: 1px solid #47605a;
+  border-radius: 12px 12px 0 0;
+}
+.match-session-brand, .match-session-logo, .match-session-tools {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 7px;
+}
+.match-session-brand { grid-area: 1 / 1; padding-inline-end: 9px; border-inline-end: 1px solid #61756d; }
+.match-session-logo { text-align: left; min-width: 0; flex: 1; }
+.match-session-logo-image {
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+  flex: 0 0 36px;
+  border-radius: 4px;
+}
+.match-session-logo-fallback { display: grid; place-items: center; background: #203f38; color: #dcfc65; }
+.match-session-brand-text { min-width: 0; max-width: 145px; display: grid; gap: 1px; }
+.match-session-brand-text strong, .match-session-brand-text small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.match-session-brand-text strong { font-size: 16px; font-weight: 850; line-height: 1.2; color: #faf9f1; }
+.match-session-brand-text small { font-size: 11px; line-height: 1.35; color: #b8cec2; }
+.match-renew .match-session-bar .match-session-nav {
+  grid-area: 1 / 2;
+  position: static;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  align-self: stretch;
+  align-items: stretch;
+  gap: 2px;
+}
+#app .match-renew .match-session-bar .match-session-nav .match-nav-item {
+  color: #faf9f1;
+  background: transparent;
+  box-shadow: none;
+  min-height: 46px;
+  height: auto;
+  border-radius: 0;
+  padding-inline: clamp(7px, .75vw, 13px);
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 13px;
+}
+#app .match-renew .match-session-bar .match-session-nav .match-nav-active,
+#app .match-renew .match-session-bar .match-session-nav .match-nav-item:hover {
+  color: #dcfc65;
+  background: transparent;
+  box-shadow: inset 0 -3px #dcfc65;
+}
+.match-session-tools { grid-area: 1 / 3; justify-content: flex-end; flex-shrink: 0; gap: 5px; }
+.match-session-control {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 7px;
+  gap: 5px;
+  background: transparent;
+  color: #faf9f1;
+  border: 1px solid #49655a;
+  border-radius: 6px;
+  font-weight: 700;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.match-session-back { border-color: transparent; padding: 0; min-width: 27px; }
+.match-session-control:hover, .match-session-control:focus-visible,
+.match-session-logo:focus-visible { color: #dcfc65; border-color: #dcfc65; outline-offset: 2px; }
+.match-session-announcements { color: #ffdf9b; }
+.match-session-announcement-count { background: #dcfc65; color: #102827; border-radius: 10px; padding: 0 5px; font-size: 10px; }
+.match-session-tools > button:not(.match-session-control) {
+  background: transparent !important;
+  color: #dcfc65 !important;
+  border-color: #49655a !important;
+  min-width: 36px;
+  padding-inline: 7px;
+}
+@media (max-width: 1023px) {
+  .match-renew .match-session-bar { grid-template-columns: minmax(0,1fr) auto; border-radius: 0; gap: 6px; min-height: 54px; }
+  .match-session-brand { border-inline-end: 0; padding-inline-end: 0; }
+  .match-session-tools { grid-area: 1 / 2; }
+  .match-renew .match-session-bar .match-session-nav { display: none; }
+}
+@media (max-width: 639px) {
+  .match-renew .match-session-bar { padding-inline: 8px; gap: 4px; }
+  .match-session-brand, .match-session-logo { gap: 4px; }
+  .match-session-brand-text { max-width: none; }
+  .match-session-brand-text strong { font-size: 13px; }
+  .match-session-control { width: 32px; min-width: 32px; min-height: 34px; padding: 0; }
+  .match-session-back { width: 24px; min-width: 24px; }
+  .match-session-logo-image { width: 31px; height: 31px; flex-basis: 31px; }
+  .match-session-tools { gap: 4px; }
+  .match-session-announcement-label { display: none; }
+  .match-session-announcement-count { position: absolute; top: -5px; right: -3px; }
+  .match-session-tools > button:not(.match-session-control) { width: 32px; min-width: 32px; padding: 0; justify-content: center; }
+}
+/* Read-only notice uses the same matchday palette and angled action as the cover. */
+.match-session-notice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 12px;
+  padding: 10px clamp(14px, 2.4vw, 36px);
+  background: #17433b;
+  color: #faf9f1;
+  border-inline-start: 3px solid #dcfc65;
+  border-bottom: 1px solid #517568;
+  font-size: 13px;
+  font-weight: 650;
+}
+.match-workbench-dashboard .match-session-notice { margin-bottom: 0; }
+.match-session-notice-message {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.match-session-notice-message > svg { color: #dcfc65; }
+.match-session-notice-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 8px 18px;
+  background: #dcfc65;
+  color: #103732;
+  font-weight: 800;
+  white-space: nowrap;
+  clip-path: polygon(6% 0, 100% 0, 94% 100%, 0 100%);
+}
+.match-session-notice-action:hover { background: #e7ff8b; }
+.match-session-notice-action:focus-visible { clip-path: none; outline: 2px solid #faf9f1; outline-offset: 2px; }
+@media (max-width: 639px) {
+  .match-session-notice {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 12px 14px;
+  }
+  .match-session-notice-message { align-items: flex-start; }
+  .match-session-notice-action { justify-self: end; }
+}

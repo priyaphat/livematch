@@ -1,9 +1,11 @@
 <script setup>
+import { useLineupDialog } from './useLineupDialog'
 import { levelText, courtText, uiText, t } from '../i18n'
 import { computed, reactive, ref } from 'vue'
 import { Check, Users, X } from '@lucide/vue'
 import { useWaitClock, waitMinutes } from '../waitTime'
 
+const overlay = useLineupDialog()
 const props = defineProps({
   state: { type: Object, required: true },
   players: { type: Array, default: () => [] },
@@ -77,8 +79,8 @@ async function submit() {
 </script>
 
 <template>
-  <div class="match-dialog-backdrop fixed inset-0 z-50 grid place-items-end bg-black/45 p-3 sm:place-items-center" @click.self="emit('close')">
-    <section class="w-full max-w-2xl overflow-hidden rounded-xl border border-stone-200 bg-white shadow-xl dark:border-stone-700 dark:bg-stone-900">
+  <div ref="overlay" class="lineup-overlay match-dialog-backdrop fixed inset-0 z-50 grid place-items-end bg-black/45 p-3 sm:place-items-center" @click.self="emit('close')">
+    <section role="dialog" aria-modal="true" :aria-label="uiText('สร้างทีมแบบอิสระ')" class="lineup-panel w-full max-w-2xl overflow-hidden rounded-xl border border-stone-200 bg-white shadow-xl dark:border-stone-700 dark:bg-stone-900">
       <header class="flex items-start justify-between gap-3 border-b border-stone-200 px-4 py-4 dark:border-stone-700 sm:px-5">
         <div>
           <div class="flex items-center gap-2 text-court-700 dark:text-court-300">
@@ -93,7 +95,8 @@ async function submit() {
         </button>
       </header>
 
-      <form class="grid max-h-[72vh] gap-4 overflow-y-auto p-4 sm:p-5" @submit.prevent="submit">
+      <form @submit.prevent="submit">
+        <div class="lineup-content grid gap-4">
         <div class="grid grid-cols-2 overflow-hidden rounded-lg border border-stone-200 dark:border-stone-700" :aria-label="uiText('รูปแบบการแข่งขัน')">
           <button type="button" class="h-11 border-r border-stone-200 text-sm font-black transition dark:border-stone-700" :class="matchFormat === 'singles' ? 'bg-court-600 text-white' : 'bg-paper-50 text-stone-600 dark:bg-stone-800 dark:text-stone-300'" @click="setMatchFormat('singles')">{{ uiText('1 ต่อ 1') }}</button>
           <button type="button" class="h-11 text-sm font-black transition" :class="matchFormat === 'doubles' ? 'bg-court-600 text-white' : 'bg-paper-50 text-stone-600 dark:bg-stone-800 dark:text-stone-300'" @click="setMatchFormat('doubles')">{{ uiText('2 ต่อ 2') }}</button>
@@ -147,6 +150,7 @@ async function submit() {
         <p v-if="players.length < 2" class="text-sm font-bold text-amber-700 dark:text-amber-300">{{ uiText('ต้องมีผู้เล่นว่างอย่างน้อย 2 คน') }}</p>
         <p v-if="error" class="text-sm font-bold text-red-600 dark:text-red-400">{{ uiText(error) }}</p>
 
+        </div>
         <footer class="grid grid-cols-2 gap-2 border-t border-stone-200 pt-4 dark:border-stone-700">
           <button type="button" class="h-11 rounded-md border border-stone-300 font-bold dark:border-stone-700" @click="emit('close')">{{ uiText('กลับ') }}</button>
           <button type="submit" class="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-court-500 font-bold text-white disabled:cursor-not-allowed disabled:opacity-45" :disabled="!canSubmit">
@@ -158,3 +162,5 @@ async function submit() {
     </section>
   </div>
 </template>
+
+<style scoped src="./lineupDialog.css"></style>

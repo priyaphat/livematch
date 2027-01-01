@@ -1,0 +1,53 @@
+.lineup-overlay {
+  top: var(--visible-top, 0);
+  height: var(--visible-height, 100dvh);
+  bottom: auto;
+  backdrop-filter: blur(3px);
+}
+.match-dialog-backdrop.lineup-overlay > .lineup-panel {
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+  max-height:100%;
+  min-height:0;
+  width:100%;
+  max-width:42rem;
+  border-color:var(--lm-border-strong,#b7c9c1);
+}
+.lineup-panel > header {
+  flex:none;
+  padding:16px 20px;
+  border-bottom:1px solid var(--lm-border-strong,#bccdc4);
+  background:repeating-linear-gradient(119deg,transparent 0 16px,#1aaa851c 16px 18px,transparent 18px 31px) right 4rem center / 84px 100% no-repeat;
+}
+.lineup-panel > form { display:flex; flex-direction:column; min-height:0; flex:1 1 auto }
+.lineup-content { min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:18px 20px; scroll-padding:14px; overflow-wrap:anywhere }
+.lineup-content :is(fieldset,label,input,select) { min-width:0; max-width:100% }
+.lineup-content fieldset { border-top-width:3px; border-top-color:#21987e }
+.lineup-content fieldset + fieldset { border-top-color:#5783ae }
+.lineup-content fieldset legend { font-size:16px }
+.lineup-panel footer {
+  flex:none;
+  padding:12px 20px max(12px,env(safe-area-inset-bottom));
+  border-top:1px solid var(--lm-border-strong,#bccdc4);
+  background:var(--lm-bg-soft);
+}
+.lineup-panel footer button { min-height:42px }
+.lineup-panel footer button.bg-court-500 { background:#08755f }
+.lineup-content .pass-row { margin:0; padding:9px 0; border-bottom:1px solid var(--lm-border,#ccdad4); font-size:14px }
+.pass-row select { max-width:45vw }
+@media(max-width:639px) {
+  .lineup-overlay { padding:0; grid-template-rows:minmax(0,1fr) }
+  .match-dialog-backdrop.lineup-overlay > .lineup-panel { height:100%; border-radius:0; border:0 }
+  .lineup-panel > header { padding:10px 14px }
+  .lineup-content { flex:1; padding:14px }
+  .lineup-panel footer { padding-inline:14px }
+  .lineup-content input { font-size:16px }
+}
+
+.lineup-content.grid { align-content:start }
+.lineup-panel > form { padding:0; margin:0; gap:0 }
+html:not(.dark) .lineup-overlay .lineup-panel { --lm-border:#c5d3cb; --lm-border-strong:#b7c9c1 }
+@media(max-width:639px) {
+  .match-dialog-backdrop.lineup-overlay > .lineup-panel { border-radius:0 !important }
+}

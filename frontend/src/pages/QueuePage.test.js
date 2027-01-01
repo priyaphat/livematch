@@ -42,3 +42,39 @@ describe('QueuePage shuttle stock', () => {
     expect(props.startMatch).not.toHaveBeenCalled()
   })
 })
+
+it('shows a court prompt for a fresh queue entry and enables actions after selection', async () => {
+  const props = baseProps({ brandId: 'victor', selectable: true })
+  props.forms.matchCourts = {}
+  props.availableCourtNames = ['สนาม 5', 'สนาม 6']
+  const wrapper = mount(QueuePage, { props })
+  const court = wrapper.get('select')
+  const start = wrapper.findAll('button').find(button => button.text() === 'เริ่ม')
+  expect(court.element.selectedOptions[0].textContent).toBe('เลือกสนาม')
+  expect(start.element.disabled).toBe(true)
+  await court.setValue('สนาม 6')
+  expect(props.forms.matchCourts[7]).toBe('สนาม 6')
+  expect(start.element.disabled).toBe(false)
+  await wrapper.findAll('button').find(button => button.text() === 'ประกาศชื่อ').trigger('click')
+  expect(props.announceQueuedMatch).toHaveBeenCalledWith(props.state.queue[0], 'สนาม 6')
+  expect(props.startMatch).not.toHaveBeenCalled()
+  await start.trigger('click')
+  expect(props.startMatch).toHaveBeenCalledWith(props.state.queue[0], 'สนาม 6')
+  wrapper.unmount()
+})
+
+it('shows small wait labels only for timed players when queue timing is enabled', async () => {
+  const props = baseProps({ brandId: 'victor', selectable: true })
+  props.state.settings.showWaitTimeQueue = false
+  props.state.settings.showWaitTimePlayers = true
+  props.state.players[0].waitStartedAt = new Date(Date.now() - 2056 * 60000).toISOString()
+  props.state.players[1].waitStartedAt = new Date().toISOString()
+  const wrapper = mount(QueuePage, { props })
+  const lineup = wrapper.get('article h2')
+  expect(lineup.findAll('small')).toHaveLength(0)
+  for (const player of props.state.players) expect(lineup.text()).toContain(player.name)
+  await wrapper.setProps({ state: { ...props.state, settings: { ...props.state.settings, showWaitTimeQueue: true } } })
+  expect(lineup.findAll('small').map(label => label.text())).toEqual(['· 2056 นาที', '· 0 นาที'])
+  expect(props.state.settings.showWaitTimePlayers).toBe(true)
+  wrapper.unmount()
+})
