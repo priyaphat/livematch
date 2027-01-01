@@ -1,6 +1,7 @@
 <script setup>
 import { uiText, t, memberTypeText } from '../i18n'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { sportModalFocus as vSportModalFocus } from '../components/sportModalFocus.js'
 import ProductStockCombobox from '../components/ProductStockCombobox.vue'
 import {
   Activity,
@@ -239,10 +240,10 @@ const historyPercent = computed(() => percent(totals.value.historyMatches, Math.
 const primaryStats = computed(() => [
   { label: 'Coin ที่เหลือ', value: numberValue(props.auth.user?.coins), detail: liveMatchCost.value === null ? 'ยังไม่ได้ตั้งราคา liveMatch' : `liveMatch ${numberValue(liveMatchCost.value)} coin/session`, icon: Coins, tone: 'text-shuttle-700 bg-shuttle-400/20 dark:text-shuttle-300' },
   { label: 'Session ของคุณ', value: numberValue(props.auth.compact ? props.auth.sessionTotal : sessions.value.length), detail: 'session ที่สร้างด้วยบัญชีนี้', icon: Database, tone: 'text-court-600 bg-court-500/10 dark:text-court-300' },
-  { label: 'สมาชิกทั้งหมด', value: `${numberValue(totals.value.players)}${t(' คน', ' players')}`, detail: `${t('จ่ายแล้ว ', 'Paid ')}${numberValue(totals.value.paidPlayers)}${t(' / ค้าง ', ' / Unpaid ')}${numberValue(totals.value.unpaidPlayers)}`, icon: Users, tone: 'text-sky-700 bg-sky-100 dark:text-sky-300 dark:bg-sky-950/40' },
+  { label: 'สมาชิกทั้งหมด', value: numberValue(totals.value.players), unit: t('คน', 'players'), detail: `${t('จ่ายแล้ว ', 'Paid ')}${numberValue(totals.value.paidPlayers)}${t(' / ค้าง ', ' / Unpaid ')}${numberValue(totals.value.unpaidPlayers)}`, icon: Users, tone: 'text-sky-700 bg-sky-100 dark:text-sky-300 dark:bg-sky-950/40' },
   { label: 'รายรับประเมิน', value: moneyValue(totals.value.revenue), detail: `${t('ลูกแบดรวม ', 'Total: ')}${numberValue(totals.value.shuttles)}${t(' ลูก', ' shuttles')}`, icon: CreditCard, tone: 'text-rose-700 bg-rose-100 dark:text-rose-300 dark:bg-rose-950/40' }
 ])
-const visiblePrimaryStats = computed(() => primaryStats.value.filter((stat) => stat.label !== 'Coin ที่เหลือ'))
+const visiblePrimaryStats = computed(() => [...primaryStats.value.filter((stat) => stat.label !== 'Coin ที่เหลือ'), { label: 'ลูกแบดรวม', value: numberValue(totals.value.shuttles), detail: '', icon: Trophy }])
 const visibleFeatureCardCount = computed(() => [
   props.auth.features?.memberEnabled,
   props.auth.features?.bookingEnabled,
@@ -447,23 +448,19 @@ function updateDashboardAnnouncement(index, value) {
 </script>
 
 <template>
-  <section class="match-page match-page-admin-supervisor mx-auto grid max-w-6xl gap-4">
-    <header class="match-admin-heading grid gap-4 overflow-hidden rounded-lg p-4 lg:grid-cols-[1fr_auto] lg:items-center">
+  <section class="match-page match-page-admin-supervisor admin-sport">
+    <header class="match-admin-heading admin-sport-cover">
       <div class="match-admin-pattern" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="min-w-0">
-        <div class="inline-flex items-center gap-2 text-xs font-semibold text-court-700 dark:text-court-300">
+        <div class="admin-sport-cover-caption inline-flex items-center gap-2 text-xs font-semibold text-court-700 dark:text-court-300">
           <ShieldCheck class="h-4 w-4" />
           {{ uiText('แดชบอร์ดผู้ดูแล') }}
         </div>
-        <h1 class="mt-2 truncate text-2xl font-semibold leading-tight sm:text-3xl">{{ uiText('สวัสดี') }} {{ auth.user?.name || auth.user?.email }}</h1>
-        <p class="mt-1 text-sm font-semibold text-stone-500 dark:text-stone-400">{{ uiText('ภาพรวม session, รายรับ และสถานะเกมของบัญชี admin นี้') }}</p>
+        <h1 class="mt-2 truncate text-2xl font-semibold leading-tight sm:text-3xl">{{ auth.user?.name || auth.user?.email }}</h1>
+        <p class="admin-sport-cover-caption mt-1 text-sm font-semibold text-stone-500 dark:text-stone-400">{{ uiText('ภาพรวม session, รายรับ และสถานะเกมของบัญชี admin นี้') }}</p>
       </div>
-      <div class="match-admin-actions flex flex-wrap gap-2">
+      <div class="match-admin-actions admin-sport-actions">
         <button type="button" class="h-11 rounded-md border px-4 font-semibold" @click="openProfile">{{ t('โปรไฟล์', 'Profile') }}</button>
-        <button type="button" class="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-md border border-stone-200 bg-paper-50 px-4 text-sm font-bold transition hover:bg-paper-100 dark:border-stone-700 dark:bg-stone-800 sm:flex-none" @click="applyDashboardFilter(dashboardFilter)">
-          <RefreshCw class="h-4 w-4" />
-          {{ uiText('รีเฟรช') }}
-        </button>
         <button class="relative inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-4 text-sm font-black text-amber-800 transition hover:bg-amber-100 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300 sm:flex-none" @click="openDashboardAnnouncements">
           <Volume2 class="h-4 w-4" />
           {{ uiText('ประกาศ') }}
@@ -480,69 +477,71 @@ function updateDashboardAnnouncement(index, value) {
       </div>
   </header>
 
-    <section data-testid="admin-dashboard-filter" class="match-admin-filter rounded-lg border border-stone-200 bg-white p-3 shadow-soft dark:border-stone-700 dark:bg-stone-900 sm:flex sm:items-center sm:justify-between sm:gap-4">
+    <section data-testid="admin-dashboard-filter" class="match-admin-filter admin-sport-filter">
       <div class="min-w-0">
         <p class="text-xs font-black uppercase tracking-wider text-stone-500 dark:text-stone-400">{{ uiText('ช่วงเวลาภาพรวม') }}</p>
-        <p class="mt-1 truncate text-sm font-bold">{{ dashboardRangeLabel || uiText('เลือกช่วงเวลาที่ต้องการ') }}</p>
+
       </div>
       <div class="mt-3 grid grid-cols-3 overflow-hidden rounded-md border border-stone-200 dark:border-stone-700 sm:mt-0 sm:min-w-[20rem]">
         <button v-for="option in [{ id: 'week', label: t('สัปดาห์', 'Week') }, { id: 'month', label: t('เดือน', 'Month') }, { id: 'custom', label: uiText('กำหนดเอง') }]" :key="option.id" type="button" class="h-10 border-r border-stone-200 px-2 text-xs font-black transition last:border-r-0 dark:border-stone-700 sm:text-sm" :class="dashboardFilter === option.id ? 'bg-court-600 text-white' : 'bg-paper-50 text-stone-600 hover:bg-paper-100 dark:bg-stone-800 dark:text-stone-300'" :disabled="dashboardFilterLoading" @click="option.id === 'custom' ? dashboardFilter = 'custom' : applyDashboardFilter(option.id)">{{ uiText(option.label) }}</button>
       </div>
+      <div class="admin-sport-date"><CalendarDays class="h-5 w-5" />{{ dashboardRangeLabel || uiText('เลือกช่วงเวลาที่ต้องการ') }}</div>
     </section>
 
-    <form v-if="dashboardFilter === 'custom'" data-testid="admin-dashboard-custom-filter" class="grid gap-3 rounded-lg border border-stone-200 bg-white p-3 shadow-soft dark:border-stone-700 dark:bg-stone-900 sm:grid-cols-[1fr_1fr_auto] sm:items-end" @submit.prevent="applyDashboardFilter('custom')">
+    <form v-if="dashboardFilter === 'custom'" data-testid="admin-dashboard-custom-filter" class="admin-sport-custom-filter grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end" @submit.prevent="applyDashboardFilter('custom')">
       <label class="grid gap-1 text-sm font-black"><span>{{ uiText('วันเริ่มต้น') }}</span><input v-model="dashboardCustomRange.startDate" data-testid="admin-dashboard-custom-start" type="date" :max="dashboardCustomRange.endDate" class="h-11 rounded-md border border-stone-200 bg-paper-50 px-3 dark:border-stone-700 dark:bg-stone-800" required /></label>
       <label class="grid gap-1 text-sm font-black"><span>{{ uiText('วันสิ้นสุด') }}</span><input v-model="dashboardCustomRange.endDate" data-testid="admin-dashboard-custom-end" type="date" :min="dashboardCustomRange.startDate" class="h-11 rounded-md border border-stone-200 bg-paper-50 px-3 dark:border-stone-700 dark:bg-stone-800" required /></label>
       <button type="submit" class="h-11 rounded-md bg-court-600 px-5 text-sm font-black text-white disabled:opacity-50" :disabled="dashboardFilterLoading">{{ dashboardFilterLoading ? uiText('กำลังโหลด...') : uiText('แสดงผล') }}</button>
     </form>
     <p v-if="dashboardFilterError" class="rounded-md bg-rose-50 p-3 text-sm font-bold text-rose-700 dark:bg-rose-950/30 dark:text-rose-300">{{ uiText(dashboardFilterError) }}</p>
 
-    <div class="match-admin-kpis grid grid-cols-2 gap-3 xl:grid-cols-4">
+    <div class="match-admin-kpis admin-sport-scoreboard">
       <article
         v-for="stat in visiblePrimaryStats"
         :key="stat.label"
-        class="match-admin-kpi rounded-lg border border-stone-200 bg-white p-3 dark:border-stone-700 dark:bg-stone-900 sm:p-4"
-        :class="stat.icon === CreditCard ? 'match-admin-kpi-income col-span-2' : ''"
+        class="match-admin-kpi admin-sport-stat"
+        :class="stat.icon === CreditCard ? 'admin-sport-income' : ''"
       >
         <div class="flex items-start justify-between gap-3">
           <div class="min-w-0">
             <p class="text-xs font-bold text-stone-500 dark:text-stone-400 sm:text-sm">{{ uiText(stat.label) }}</p>
-            <p class="mt-2 truncate text-xl font-black tabular-nums sm:text-3xl">{{ uiText(stat.value) }}</p>
+            <p class="admin-sport-stat-value mt-2 text-xl font-black tabular-nums sm:text-3xl" :style="{ '--stat-length': Math.max(3, String(stat.value).length + (stat.unit ? 2 : 0)) }">{{ uiText(stat.value) }}<small v-if="stat.unit">{{ stat.unit }}</small></p>
           </div>
           <span class="grid h-8 w-8 shrink-0 place-items-center rounded-md sm:h-10 sm:w-10" :class="stat.tone">
             <component :is="stat.icon" class="h-4 w-4 sm:h-5 sm:w-5" />
           </span>
         </div>
-        <p class="mt-3 text-xs font-semibold text-stone-500 dark:text-stone-400">{{ uiText(stat.detail) }}</p>
+        <div v-if="stat.icon === Users" class="admin-sport-paid"><span>{{ t('จ่ายแล้ว', 'Paid') }} <strong>{{ numberValue(totals.paidPlayers) }}</strong></span><span>{{ t('ค้าง', 'Unpaid') }} <strong>{{ numberValue(totals.unpaidPlayers) }}</strong></span></div>
+        <p v-else-if="stat.icon !== CreditCard && stat.detail" class="admin-sport-stat-caption">{{ uiText(stat.detail) }}</p>
       </article>
     </div>
 
     <section
       v-if="visibleFeatureCardCount"
       data-testid="admin-feature-grid"
-      class="match-admin-modules grid gap-3"
+      class="match-admin-modules admin-sport-modules grid"
       :class="{
         'grid-cols-1': visibleFeatureCardCount === 1,
         'sm:grid-cols-2': visibleFeatureCardCount === 2,
         'sm:grid-cols-3': visibleFeatureCardCount >= 3
       }"
     >
-      <button v-if="auth.features?.memberEnabled" class="group rounded-xl border border-court-200 bg-white p-5 text-left shadow-soft transition hover:-translate-y-0.5 hover:border-court-500 dark:border-court-900 dark:bg-stone-900" @click="navigateAdminFeature('members')">
-        <span class="grid h-12 w-12 place-items-center rounded-xl bg-court-500/10 text-court-700 dark:text-court-300"><Users class="h-6 w-6" /></span>
+      <button v-if="auth.features?.memberEnabled" class="admin-sport-module" @click="navigateAdminFeature('members')">
+        <span class="admin-sport-module-icon"><Users class="h-6 w-6" /></span>
         <h2 class="mt-4 text-xl font-black">{{ uiText('ระบบสมาชิก') }}</h2>
         <p class="mt-1 text-sm font-semibold text-stone-500">{{ uiText('จัดการรายชื่อ โปรไฟล์ และประวัติสมาชิก') }}</p>
-        <p class="mt-3 text-sm font-black text-court-700 dark:text-court-300">{{ Number(auth.memberCount || 0).toLocaleString('th-TH') }} {{ uiText('สมาชิก →') }}</p>
+        <p class="admin-sport-module-cta">{{ Number(auth.memberCount || 0).toLocaleString('th-TH') }} {{ uiText('สมาชิก →') }}</p>
       </button>
-      <button v-if="auth.features?.bookingEnabled" class="group rounded-xl border border-sky-200 bg-white p-5 text-left shadow-soft transition hover:-translate-y-0.5 hover:border-sky-500 dark:border-sky-900 dark:bg-stone-900" @click="navigateAdminFeature('booking')">
-        <span class="grid h-12 w-12 place-items-center rounded-xl bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300"><CalendarDays class="h-6 w-6" /></span>
+      <button v-if="auth.features?.bookingEnabled" class="admin-sport-module" @click="navigateAdminFeature('booking')">
+        <span class="admin-sport-module-icon"><CalendarDays class="h-6 w-6" /></span>
         <h2 class="mt-4 text-xl font-black">{{ uiText('ระบบจองสนาม') }}</h2>
         <p class="mt-1 text-sm font-semibold text-stone-500">{{ uiText('ตารางสนาม การชำระเงิน และอนุมัติการจอง') }}</p>
-        <p class="mt-3 text-sm font-black text-sky-700 dark:text-sky-300">{{ Number(auth.bookingCount || 0).toLocaleString('th-TH') }} {{ uiText('รายการ →') }}</p>
+        <p class="admin-sport-module-cta">{{ Number(auth.bookingCount || 0).toLocaleString('th-TH') }} {{ uiText('รายการ →') }}</p>
       </button>
-      <button v-if="auth.features?.tournamentEnabled" type="button" data-testid="tournament-feature-card" class="group rounded-xl border border-amber-200 bg-white p-5 text-left shadow-soft transition hover:-translate-y-0.5 hover:border-amber-500 dark:border-amber-900 dark:bg-stone-900 disabled:opacity-60" :aria-label="uiText('เปิดระบบจัดแข่ง')" :disabled="tournamentOpening" @click="openTournament">
-        <div class="flex items-start justify-between gap-3">
-          <span class="grid h-12 w-12 place-items-center rounded-xl bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300"><Trophy class="h-6 w-6" /></span>
-          <span class="rounded-full bg-amber-100 px-3 py-1 text-xs font-black text-amber-800 dark:bg-amber-950 dark:text-amber-200">{{ tournamentOpening ? uiText('กำลังเข้าสู่ระบบ…') : uiText('เปิดระบบ →') }}</span>
+      <button v-if="auth.features?.tournamentEnabled" type="button" data-testid="tournament-feature-card" class="admin-sport-module disabled:opacity-60" :aria-label="uiText('เปิดระบบจัดแข่ง')" :disabled="tournamentOpening" @click="openTournament">
+        <div class="admin-sport-module-leading">
+          <span class="admin-sport-module-icon"><Trophy class="h-6 w-6" /></span>
+          <span class="admin-sport-module-cta">{{ tournamentOpening ? uiText('กำลังเข้าสู่ระบบ…') : uiText('เปิดระบบ →') }}</span>
         </div>
         <h2 class="mt-4 text-xl font-black">{{ uiText('ระบบจัดแข่ง') }}</h2>
         <p class="mt-1 text-sm font-semibold text-stone-500">{{ uiText('รับสมัคร จัดสาย และบริหารการแข่งขันแยกจาก Match') }}</p>
@@ -550,9 +549,9 @@ function updateDashboardAnnouncement(index, value) {
       </button>
     </section>
 
-    <div v-if="ui.showAdminDefaultSettingsModal" class="match-dialog-backdrop match-defaults-backdrop fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center" role="dialog" aria-modal="true" :aria-label="uiText('ค่าเริ่มต้น Session ใหม่')" @click.self="closeAdminDefaultSettingsModal">
-    <section class="match-defaults-dialog">
-      <div class="match-dialog-header match-defaults-header">
+    <div v-if="ui.showAdminDefaultSettingsModal" class="match-dialog-backdrop sport-modal-backdrop match-defaults-backdrop fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center" role="dialog" aria-modal="true" :aria-label="uiText('ค่าเริ่มต้น Session ใหม่')" @click.self="closeAdminDefaultSettingsModal">
+    <section v-sport-modal-focus class="sport-modal sport-defaults-modal match-defaults-dialog">
+      <div class="sport-modal-header match-dialog-header match-defaults-header">
         <div>
           <p class="match-section-kicker">Admin · Session</p>
           <h2>{{ uiText('ตั้งค่าส่วนกลางสำหรับกดสร้าง session') }}</h2>
@@ -585,7 +584,7 @@ function updateDashboardAnnouncement(index, value) {
         </button>
       </nav>
 
-      <div class="match-defaults-content" :data-settings-section="adminDefaultSettingsTab">
+      <div class="sport-modal-body match-defaults-content" :data-settings-section="adminDefaultSettingsTab">
       <div class="match-settings-section-heading">
         <h3>{{ uiText(adminDefaultSettingsTabs.find(tab => tab.id === adminDefaultSettingsTab)?.label) }}</h3>
         <p class="match-field-help">{{ adminDefaultSettingsTab === 'system' ? uiText('มีผลกับชื่อและรูปแบรนด์ของระบบบัญชีนี้') : adminDefaultSettingsTab === 'match' ? uiText('นโยบายขาจรมีผลทันทีทุก Session ส่วนค่าเริ่มต้นใช้เมื่อสร้าง Session ใหม่') : adminDefaultSettingsTab === 'announcements' ? uiText('ประกาศแสดงใน Admin Dashboard และ Session ของบัญชีนี้') : uiText('ใช้เป็นค่าเริ่มต้นเมื่อสร้าง Session ใหม่') }}</p>
@@ -780,7 +779,7 @@ function updateDashboardAnnouncement(index, value) {
 
       </div>
 
-      <div class="match-dialog-footer match-defaults-footer">
+      <div class="sport-modal-footer match-dialog-footer match-defaults-footer">
         <p v-if="forms.adminDefaultSettingsStatus" class="match-defaults-status min-w-0 flex-1 text-sm font-bold text-court-700 dark:text-court-300" role="status">{{ uiText(forms.adminDefaultSettingsStatus) }}</p>
         <span v-else class="hidden text-xs font-semibold text-stone-500 sm:block">{{ adminDefaultSettingsTab === 'system' ? uiText('บันทึกข้อมูลระบบ') : adminDefaultSettingsTab === 'match' ? uiText('บันทึกนโยบายและค่าเริ่มต้น') : adminDefaultSettingsTab === 'announcements' ? uiText('บันทึกประกาศ') : uiText('บันทึกค่าเริ่มต้น') }}</span>
         <div class="ml-auto grid grid-cols-2 gap-2">
@@ -795,110 +794,76 @@ function updateDashboardAnnouncement(index, value) {
     </section>
     </div>
 
-    <div class="match-admin-analysis grid gap-4 lg:grid-cols-[1.15fr_0.85fr]">
-      <section class="rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900">
-        <div class="flex items-center justify-between gap-3">
-          <div>
-            <p class="text-sm font-semibold text-stone-500 dark:text-stone-400">{{ uiText('การเงินรวม') }}</p>
-            <h2 class="mt-1 text-xl font-black">{{ uiText('สมาชิกจ่ายแล้ว') }} {{ paymentPercent }}%</h2>
-          </div>
-          <CreditCard class="h-6 w-6 text-court-600 dark:text-court-300" />
-        </div>
-        <div class="match-admin-payment-meter mt-4 h-3 overflow-hidden rounded-full bg-paper-100 dark:bg-stone-800">
-          <div class="h-full rounded-full bg-court-500 transition-all" :style="{ width: `${paymentPercent}%` }"></div>
-        </div>
-        <div class="mt-4 grid gap-3 sm:grid-cols-3">
-          <div class="rounded-md bg-paper-100 p-3 dark:bg-stone-800">
-            <p class="text-xs font-bold text-stone-500 dark:text-stone-400">{{ uiText('รายรับประเมิน') }}</p>
-            <p class="mt-1 text-lg font-black tabular-nums">{{ moneyValue(totals.revenue) }}</p>
-          </div>
-          <div class="rounded-md bg-court-500/10 p-3">
-            <p class="text-xs font-bold text-court-700 dark:text-court-300">{{ uiText('สมาชิกจ่ายแล้ว') }}</p>
-            <p class="mt-1 text-lg font-black tabular-nums">{{ numberValue(totals.paidPlayers) }} {{ uiText('คน') }}</p>
-          </div>
-          <div class="rounded-md bg-amber-100 p-3 dark:bg-amber-950/40">
-            <p class="text-xs font-bold text-amber-800 dark:text-amber-300">{{ uiText('ยังไม่จ่าย') }}</p>
-            <p class="mt-1 text-lg font-black tabular-nums">{{ numberValue(totals.unpaidPlayers) }} {{ uiText('คน') }}</p>
-          </div>
+    <div class="admin-sport-report">
+      <div class="match-admin-analysis">
+      <section class="admin-sport-finance">
+        <h2>{{ uiText('การเงินรวม') }}</h2>
+        <p class="admin-sport-report-caption">{{ uiText('สมาชิกจ่ายแล้ว') }}</p>
+        <strong class="admin-sport-payment-percent">{{ paymentPercent }}%</strong>
+        <div class="match-admin-payment-meter"><div :style="{ width: `${paymentPercent}%` }"></div></div>
+        <div class="admin-sport-revenue"><span>{{ uiText('รายรับประเมิน') }}</span><strong>{{ moneyValue(totals.revenue) }}</strong></div>
+      </section>
+      <section class="admin-sport-member-payment">
+        <h2>{{ t('การชำระเงินสมาชิก', 'Member payments') }}</h2>
+        <div v-for="item in [{label: 'สมาชิกจ่ายแล้ว', count: totals.paidPlayers}, {label: 'ยังไม่จ่าย', count: totals.unpaidPlayers}]" :key="item.label" class="admin-sport-payment-row">
+          <span>{{ uiText(item.label) }}</span>
+          <div><strong>{{ numberValue(item.count) }} {{ uiText('คน') }}</strong><small>({{ percent(item.count, totals.players) }}%)</small><div class="match-admin-payment-meter"><div :style="{ width: `${percent(item.count, totals.players)}%` }"></div></div></div>
         </div>
       </section>
-
-      <section class="rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900">
-        <div class="flex items-center justify-between gap-3">
+      <section class="admin-sport-pipeline">
+        <h2>{{ t('สถานะเกม (LiveMatch)', 'Game status (LiveMatch)') }}</h2>
+        <div class="admin-sport-pipeline-flow">
           <div>
-            <p class="text-sm font-semibold text-stone-500 dark:text-stone-400">{{ uiText('สถานะเกม') }}</p>
-            <h2 class="mt-1 text-xl font-black">{{ uiText('ภาพรวมการแข่งขัน') }}</h2>
-          </div>
-          <Activity class="h-6 w-6 text-court-600 dark:text-court-300" />
-        </div>
-        <div class="mt-4 space-y-3">
-          <div>
-            <div class="flex justify-between text-sm font-bold"><span>{{ uiText('รอคิว') }}</span><span>{{ numberValue(totals.queueMatches) }} {{ uiText('เกม') }}</span></div>
+            <div class="admin-sport-stage"><ReceiptText class="h-5 w-5" /><span>{{ uiText('รอคิว') }}</span><span>{{ numberValue(totals.queueMatches) }} <small>{{ uiText('เกม') }}</small></span></div>
             <div class="mt-2 h-2 overflow-hidden rounded-full bg-paper-100 dark:bg-stone-800"><div class="h-full rounded-full bg-amber-500" :style="{ width: `${queuePercent}%` }"></div></div>
           </div>
           <div>
-            <div class="flex justify-between text-sm font-bold"><span>{{ uiText('กำลังแข่ง') }}</span><span>{{ numberValue(totals.liveMatches) }} {{ uiText('เกม') }}</span></div>
+            <div class="admin-sport-stage"><Play class="h-5 w-5" /><span>{{ uiText('กำลังแข่ง') }}</span><span>{{ numberValue(totals.liveMatches) }} <small>{{ uiText('เกม') }}</small></span></div>
             <div class="mt-2 h-2 overflow-hidden rounded-full bg-paper-100 dark:bg-stone-800"><div class="h-full rounded-full bg-court-500" :style="{ width: `${livePercent}%` }"></div></div>
           </div>
           <div>
-            <div class="flex justify-between text-sm font-bold"><span>{{ uiText('ประวัติ') }}</span><span>{{ numberValue(totals.historyMatches) }} {{ uiText('เกม') }}</span></div>
+            <div class="admin-sport-stage"><CheckCircle2 class="h-5 w-5" /><span>{{ uiText('ประวัติ') }}</span><span>{{ numberValue(totals.historyMatches) }} <small>{{ uiText('เกม') }}</small></span></div>
             <div class="mt-2 h-2 overflow-hidden rounded-full bg-paper-100 dark:bg-stone-800"><div class="h-full rounded-full bg-stone-700 dark:bg-stone-300" :style="{ width: `${historyPercent}%` }"></div></div>
           </div>
         </div>
       </section>
     </div>
 
-    <div class="match-admin-details grid grid-cols-2 gap-3 xl:grid-cols-4">
-      <article v-for="stat in detailStats" :key="stat.label" class="rounded-lg border border-stone-200 bg-white p-3 dark:border-stone-700 dark:bg-stone-900 sm:p-4">
-        <div class="flex items-center gap-2 text-stone-500 dark:text-stone-400">
-          <component :is="stat.icon" class="h-4 w-4" />
-          <p class="text-xs font-bold sm:text-sm">{{ uiText(stat.label) }}</p>
-        </div>
-        <p class="mt-2 text-xl font-black tabular-nums sm:text-2xl">{{ uiText(stat.value) }}</p>
-        <p class="mt-1 text-xs font-semibold text-stone-500 dark:text-stone-400">{{ uiText(stat.caption) }}</p>
-      </article>
+    <section class="admin-sport-details">
+      <h2>{{ uiText('เกมจริงทั้งหมด') }}</h2>
+      <div class="admin-sport-game-summary">
+        <strong>{{ detailStats[0].value }} <small>{{ uiText('เกม') }}</small></strong>
+        <div><p>{{ detailStats[0].caption }}</p><p v-for="stat in detailStats.slice(1)" :key="stat.label"><span>{{ uiText(stat.label) }} {{ stat.value }}</span><small>{{ stat.caption }}</small></p></div>
+      </div>
+    </section>
+
     </div>
 
-    <div class="grid gap-4">
-      <section class="rounded-lg border border-stone-200 bg-white p-4 shadow-soft dark:border-stone-700 dark:bg-stone-900">
-        <div class="flex items-center justify-between gap-3">
-          <div>
-            <p class="text-sm font-semibold text-stone-500 dark:text-stone-400">{{ uiText('Session ล่าสุด') }}</p>
-            <h2 class="mt-1 font-black">{{ uiText('รายละเอียดแยกสนาม') }}</h2>
-          </div>
+    <div class="admin-sport-sessions">
+      <section class="admin-sport-session-panel">
+        <div class="admin-sport-session-title">
+          <h2>{{ uiText('Session ล่าสุด') }}</h2>
+          <span class="admin-sport-session-rule" aria-hidden="true"></span>
           <span class="rounded-md bg-paper-100 px-3 py-1 text-xs font-black text-stone-600 dark:bg-stone-800 dark:text-stone-300">{{ sessions.length }} {{ uiText('รายการ') }}</span>
         </div>
 
-        <div class="match-admin-session-list mt-4 overflow-hidden rounded-lg border border-stone-200 dark:border-stone-800">
-          <div class="hidden grid-cols-[1.2fr_0.65fr_0.8fr_0.65fr_0.75fr_5rem] gap-3 bg-paper-100 px-3 py-2 text-xs font-black text-stone-500 dark:bg-stone-800 dark:text-stone-300 md:grid">
-            <span>Session</span><span>{{ uiText('สมาชิก') }}</span><span>{{ uiText('เกม') }}</span><span>{{ uiText('ลูกแบด') }}</span><span class="text-right">{{ uiText('รายรับ') }}</span><span class="text-right">{{ uiText('เปิด') }}</span>
+        <div class="match-admin-session-list admin-sport-session-list">
+          <div class="admin-sport-session-grid admin-sport-table-header">
+            <span>{{ t('ชื่อ Session', 'Session name') }}</span><span>{{ t('ประเภท', 'Type') }}</span><span>{{ t('อัปเดตล่าสุด', 'Updated') }}</span><span>{{ uiText('สมาชิก') }}</span><span>{{ t('ชำระแล้ว', 'Paid') }}</span><span>{{ t('ยังไม่ชำระ', 'Unpaid') }}</span><span>{{ uiText('รอคิว') }}</span><span>{{ uiText('กำลังแข่ง') }}</span><span>{{ uiText('ประวัติ') }}</span><span>{{ uiText('ลูกแบด') }}</span><span>{{ uiText('รายรับ') }}</span><span>{{ uiText('เปิด') }}</span>
           </div>
-          <div v-for="session in pagedSessions" :key="session.id" class="border-t border-stone-200 p-3 first:border-t-0 dark:border-stone-800 md:grid md:grid-cols-[1.2fr_0.65fr_0.8fr_0.65fr_0.75fr_5rem] md:items-center md:gap-3">
-            <div class="min-w-0">
-              <p class="truncate font-black">{{ session.name }}</p>
-              <p class="mt-1 truncate text-xs font-semibold text-stone-500 dark:text-stone-400">
-                <span class="rounded bg-paper-100 px-1.5 py-0.5 font-black dark:bg-stone-800">{{ session.type || 'liveMatch' }}</span>
-                {{ uiText('· อัปเดต') }} {{ session.updatedAt || '-' }}
-              </p>
-            </div>
-            <div class="mt-3 grid grid-cols-2 gap-2 text-sm md:mt-0 md:block">
-              <p class="font-black tabular-nums">{{ numberValue(session.players) }} {{ uiText('คน') }}</p>
-              <p class="flex items-center gap-1 text-xs font-bold text-stone-500 dark:text-stone-400">
-                <CheckCircle2 class="h-3.5 w-3.5 text-court-600" />{{ numberValue(session.paidPlayers) }}
-                <XCircle class="ml-1 h-3.5 w-3.5 text-amber-600" />{{ numberValue(session.unpaidPlayers) }}
-              </p>
-            </div>
-            <div class="mt-3 grid grid-cols-3 gap-2 text-xs font-bold md:mt-0">
-              <span class="rounded-md bg-amber-100 px-2 py-1 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">{{ uiText('รอ') }} {{ numberValue(session.queueMatches) }}</span>
-              <span class="rounded-md bg-court-500/10 px-2 py-1 text-court-700 dark:text-court-300">{{ uiText('แข่ง') }} {{ numberValue(session.liveMatches) }}</span>
-              <span class="rounded-md bg-paper-100 px-2 py-1 text-stone-600 dark:bg-stone-800 dark:text-stone-300">{{ uiText('จบ') }} {{ numberValue(session.historyMatches) }}</span>
-            </div>
-            <p class="mt-3 font-black tabular-nums md:mt-0">{{ numberValue(session.shuttles) }} {{ uiText('ลูก') }}</p>
-            <p class="mt-3 text-right text-lg font-black tabular-nums md:mt-0">{{ moneyValue(session.revenue) }}</p>
-            <button class="mt-3 inline-flex h-10 w-full items-center justify-center gap-2 rounded-md border border-stone-200 bg-white px-3 text-sm font-black transition hover:bg-paper-100 dark:border-stone-700 dark:bg-stone-900 dark:hover:bg-stone-800 md:mt-0" @click="openOwnedSession(session.id)">
-              <Eye class="h-4 w-4" />
-              {{ uiText('เปิด') }}
-            </button>
+          <div v-for="session in pagedSessions" :key="session.id" class="admin-sport-session-grid admin-sport-table-row">
+            <strong class="admin-sport-table-name">{{ session.name }}</strong>
+            <span :data-label="t('ประเภท', 'Type')">{{ session.type || 'liveMatch' }}</span>
+            <span :data-label="t('อัปเดตล่าสุด', 'Updated')">{{ session.updatedAt || '-' }}</span>
+            <strong :data-label="uiText('สมาชิก')">{{ numberValue(session.players) }}</strong>
+            <strong :data-label="t('ชำระแล้ว', 'Paid')">{{ numberValue(session.paidPlayers) }}</strong>
+            <strong :data-label="t('ยังไม่ชำระ', 'Unpaid')">{{ numberValue(session.unpaidPlayers) }}</strong>
+            <strong :data-label="uiText('รอคิว')">{{ numberValue(session.queueMatches) }}</strong>
+            <strong :data-label="uiText('กำลังแข่ง')">{{ numberValue(session.liveMatches) }}</strong>
+            <strong :data-label="uiText('ประวัติ')">{{ numberValue(session.historyMatches) }}</strong>
+            <strong :data-label="uiText('ลูกแบด')">{{ numberValue(session.shuttles) }}</strong>
+            <strong :data-label="uiText('รายรับ')">{{ moneyValue(session.revenue) }}</strong>
+            <button class="admin-sport-table-open" @click="openOwnedSession(session.id)">{{ uiText('เปิด') }}</button>
           </div>
           <p v-if="!sessions.length" class="p-4 text-sm font-semibold text-stone-500 dark:text-stone-400">{{ uiText('ยังไม่มี session') }}</p>
         </div>
@@ -917,9 +882,9 @@ function updateDashboardAnnouncement(index, value) {
       </section>
     </div>
 
-    <div v-if="ui.showCreateSessionModal" class="match-dialog-backdrop fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center" role="dialog" aria-modal="true" aria-labelledby="create-session-title">
-      <div class="w-full max-w-lg rounded-lg bg-white p-4 shadow-soft dark:bg-stone-900">
-        <div class="flex items-start justify-between gap-3">
+    <div v-if="ui.showCreateSessionModal" class="match-dialog-backdrop sport-modal-backdrop fixed inset-0 z-40 grid place-items-end bg-black/40 p-3 sm:place-items-center" role="dialog" aria-modal="true" aria-labelledby="create-session-title">
+      <div v-sport-modal-focus class="sport-modal sport-create-modal w-full max-w-lg rounded-lg bg-white shadow-soft dark:bg-stone-900">
+        <header class="sport-modal-header flex items-start justify-between gap-3">
           <div>
             <h2 id="create-session-title" class="text-lg font-black">{{ uiText('สร้าง session') }}</h2>
             <p class="mt-1 text-sm font-semibold text-stone-500 dark:text-stone-400">{{ uiText('เลือกประเภท session ที่ต้องการสร้าง') }}</p>
@@ -927,8 +892,8 @@ function updateDashboardAnnouncement(index, value) {
           <button class="grid h-9 w-9 place-items-center rounded-md border border-stone-200 disabled:opacity-40 dark:border-stone-700" :aria-label="uiText('ปิด modal')" :disabled="forms.sessionCreateSubmitting" @click="ui.showCreateSessionModal = false">
             <X class="h-4 w-4" />
           </button>
-        </div>
-
+        </header>
+        <div class="sport-modal-body sport-create-content">
         <input v-model="forms.sessionCreateName" class="mt-4 h-11 w-full rounded-md border border-stone-200 bg-paper-50 px-3 font-semibold outline-none focus:border-court-500 disabled:opacity-60 dark:border-stone-700 dark:bg-stone-800" :placeholder="uiText('ชื่อ session')" :disabled="forms.sessionCreateSubmitting" />
 
         <div v-if="subscription" class="mt-3 rounded-md border px-3 py-2 text-sm" :class="canUseSubscription ? 'border-court-500 bg-court-500/10 text-court-700 dark:text-court-300' : 'border-stone-200 bg-paper-100 text-stone-600 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-300'">
@@ -939,7 +904,7 @@ function updateDashboardAnnouncement(index, value) {
         </div>
 
         <div class="mt-4 grid gap-3 sm:grid-cols-2">
-          <button type="button" class="rounded-md border p-4 text-left transition disabled:opacity-60" :disabled="forms.sessionCreateSubmitting" :class="forms.sessionCreateType === 'liveMatch' ? 'border-court-500 bg-court-500/10 ring-2 ring-court-500/20' : 'border-stone-200 bg-paper-100 hover:bg-paper-50 dark:border-stone-700 dark:bg-stone-800 dark:hover:bg-stone-700'" @click="forms.sessionCreateType = 'liveMatch'">
+          <button type="button" class="sport-modal-choice rounded-md border p-4 text-left transition disabled:opacity-60" :disabled="forms.sessionCreateSubmitting" :aria-pressed="forms.sessionCreateType === 'liveMatch'" :class="forms.sessionCreateType === 'liveMatch' ? 'border-court-500 bg-court-500/10 ring-2 ring-court-500/20' : 'border-stone-200 bg-paper-100 hover:bg-paper-50 dark:border-stone-700 dark:bg-stone-800 dark:hover:bg-stone-700'" @click="forms.sessionCreateType = 'liveMatch'">
             <Radio class="h-6 w-6 text-court-600 dark:text-court-300" />
             <p class="mt-3 text-lg font-black">liveMatch</p>
             <p class="mt-1 text-xs font-black text-court-700 dark:text-court-300">{{ uiText('ใช้งานได้ 3 วันนับจากเวลาสร้าง session') }}</p>
@@ -955,7 +920,7 @@ function updateDashboardAnnouncement(index, value) {
             <p v-if="forms.sessionCreateType === 'liveMatch' && createBlockedText" class="mt-2 text-xs font-black text-red-700 dark:text-red-300">{{ uiText(createBlockedText) }}</p>
           </button>
 
-          <button type="button" class="rounded-md border p-4 text-left transition disabled:opacity-60" :disabled="forms.sessionCreateSubmitting" :class="forms.sessionCreateType === 'liveShare' ? 'border-shuttle-500 bg-shuttle-400/15 ring-2 ring-shuttle-500/20' : 'border-stone-200 bg-paper-100 hover:bg-paper-50 dark:border-stone-700 dark:bg-stone-800 dark:hover:bg-stone-700'" @click="forms.sessionCreateType = 'liveShare'">
+          <button type="button" class="sport-modal-choice rounded-md border p-4 text-left transition disabled:opacity-60" :disabled="forms.sessionCreateSubmitting" :aria-pressed="forms.sessionCreateType === 'liveShare'" :class="forms.sessionCreateType === 'liveShare' ? 'border-shuttle-500 bg-shuttle-400/15 ring-2 ring-shuttle-500/20' : 'border-stone-200 bg-paper-100 hover:bg-paper-50 dark:border-stone-700 dark:bg-stone-800 dark:hover:bg-stone-700'" @click="forms.sessionCreateType = 'liveShare'">
             <Share2 class="h-6 w-6 text-stone-500" />
             <p class="mt-3 text-lg font-black">liveShare</p>
             <p class="mt-1 text-xs font-black text-court-700 dark:text-court-300">{{ uiText('คิดค่าสนามและลูกแบดตามชั่วโมงเล่น') }}</p>
@@ -971,29 +936,32 @@ function updateDashboardAnnouncement(index, value) {
           </button>
         </div>
 
-        <div class="mt-4 grid grid-cols-[1fr_auto] gap-2">
-          <button type="button" class="h-11 rounded-md border border-stone-200 px-4 font-bold disabled:opacity-40 dark:border-stone-700" :disabled="forms.sessionCreateSubmitting" @click="ui.showCreateSessionModal = false">{{ uiText('ยกเลิก') }}</button>
-          <button type="button" class="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-court-500 px-5 font-black text-white transition hover:bg-court-600 disabled:opacity-50" :disabled="!canCreateSelectedSession" @click="createSession">
+        <p v-if="forms.sessionCreateStatus" class="mt-2 rounded-md bg-paper-100 px-3 py-2 text-sm font-bold text-stone-600 dark:bg-stone-800 dark:text-stone-300">{{ uiText(forms.sessionCreateStatus) }}</p>
+        <p v-if="createBlockedText" class="mt-2 rounded-md bg-amber-50 px-3 py-2 text-sm font-bold text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">{{ uiText(createBlockedText) }}</p>
+        </div>
+        <footer class="sport-modal-footer">
+        <div class="sport-modal-actions">
+          <button type="button" class="sport-modal-secondary h-11 rounded-md border border-stone-200 px-4 font-bold disabled:opacity-40 dark:border-stone-700" :disabled="forms.sessionCreateSubmitting" @click="ui.showCreateSessionModal = false">{{ uiText('ยกเลิก') }}</button>
+          <button type="button" class="sport-modal-primary inline-flex h-11 items-center justify-center gap-2 rounded-md bg-court-500 px-5 font-black text-white transition hover:bg-court-600 disabled:opacity-50" :disabled="!canCreateSelectedSession" @click="createSession">
             <RefreshCw v-if="forms.sessionCreateSubmitting" class="h-4 w-4 animate-spin" />
             <Plus v-else class="h-4 w-4" />
             {{ forms.sessionCreateSubmitting ? uiText('กำลังสร้าง Session...') : uiText('สร้าง') }}
           </button>
         </div>
-        <p v-if="forms.sessionCreateStatus" class="mt-2 rounded-md bg-paper-100 px-3 py-2 text-sm font-bold text-stone-600 dark:bg-stone-800 dark:text-stone-300">{{ uiText(forms.sessionCreateStatus) }}</p>
-        <p v-if="createBlockedText" class="mt-2 rounded-md bg-amber-50 px-3 py-2 text-sm font-bold text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">{{ uiText(createBlockedText) }}</p>
+        </footer>
       </div>
     </div>
     <Teleport to="body">
-      <div v-if="profile" class="match-dialog-backdrop fixed inset-0 z-[100] grid place-items-center bg-black/60 p-3" @click.self="closeProfile()" @keydown.esc="closeProfile()">
-        <form role="dialog" aria-modal="true" aria-labelledby="match-profile-title" class="match-dialog-theme match-profile-dialog" @submit.prevent="saveProfile">
-          <header class="match-dialog-header">
+      <div v-if="profile" class="match-dialog-backdrop sport-modal-backdrop fixed inset-0 z-[100] grid place-items-center bg-black/60 p-3" @click.self="closeProfile()" @keydown.esc="closeProfile()">
+        <form v-sport-modal-focus role="dialog" aria-modal="true" aria-labelledby="match-profile-title" class="match-dialog-theme sport-modal sport-profile-modal match-profile-dialog" @submit.prevent="saveProfile">
+          <header class="sport-modal-header match-dialog-header">
             <div>
               <p class="match-section-kicker">{{ uiText('บัญชีผู้ดูแล') }}</p>
               <h2 id="match-profile-title">{{ uiText('โปรไฟล์แอดมิน') }}</h2>
             </div>
             <button type="button" class="match-icon-button" :aria-label="uiText('ปิดโปรไฟล์')" :disabled="profileBusy" @click="closeProfile()"><X :size="20" /></button>
           </header>
-          <div class="match-profile-content">
+          <div class="sport-modal-body match-profile-content">
             <fieldset :disabled="!profileLoaded || profileBusy" class="match-profile-fields">
               <section class="match-profile-avatar-row">
                 <div class="match-profile-avatar">
@@ -1026,7 +994,7 @@ function updateDashboardAnnouncement(index, value) {
             <p v-if="!profileLoaded && !profileError" class="match-field-help" role="status">{{ uiText('กำลังโหลดโปรไฟล์...') }}</p>
             <p v-if="profileError" role="alert" class="match-form-error">{{ uiText(profileError) }}</p>
           </div>
-          <footer class="match-dialog-footer">
+          <footer class="sport-modal-footer match-dialog-footer">
             <button type="button" :disabled="profileBusy" class="match-secondary-button" @click="closeProfile()">{{ uiText('ยกเลิก') }}</button>
             <button type="submit" :disabled="profileBusy || profileImageLoading || !profileLoaded" class="match-primary-button"><RefreshCw v-if="profileBusy" class="h-4 w-4 animate-spin" /><CheckCircle2 v-else :size="17" /> {{ profileBusy ? uiText('กำลังบันทึก...') : uiText('บันทึก') }}</button>
           </footer>
@@ -1035,3 +1003,5 @@ function updateDashboardAnnouncement(index, value) {
     </Teleport>
   </section>
 </template>
+
+<style scoped src="./adminDashboardSport.css"></style>

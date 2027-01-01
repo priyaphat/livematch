@@ -3,6 +3,7 @@ import App from './App.vue'
 import './style.css'
 import './matchRenew.css'
 import './matchWorkspace.css'
+import './sportModals.css'
 import { applyStoredTheme } from './theme'
 import { installImageFallback } from './imageFallback'
 

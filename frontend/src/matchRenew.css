@@ -369,3 +369,11 @@
   .match-session-notice-message { align-items: flex-start; }
   .match-session-notice-action { justify-self: end; }
 }
+
+/* Keep every session tab full-width, including the shared navigation bar. */
+.match-renew.match-session-shell { padding:0; }
+.match-renew.match-session-shell .match-workbench-session { width:100%; max-width:none; min-height:100vh; min-height:100dvh; border-radius:0; }
+.match-renew.match-session-shell .match-session-bar { border-radius:0; }
+
+.match-renew.match-session-shell .match-workbench-main { max-width:none; }
+.match-renew.match-session-shell .match-page-help { width:100%; max-width:none; }

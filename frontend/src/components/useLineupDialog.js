@@ -1,6 +1,6 @@
 import { onMounted, onBeforeUnmount, ref } from 'vue'
 
-export function useLineupDialog() {
+export function useLineupDialog(initialFocus = 'header button') {
   const overlay = ref(null)
   let opener
   function resize() {
@@ -11,7 +11,7 @@ export function useLineupDialog() {
   }
   onMounted(() => {
     opener = document.activeElement
-    overlay.value?.querySelector('header button')?.focus({ preventScroll: true })
+    overlay.value?.querySelector(initialFocus)?.focus({ preventScroll: true })
     resize()
     window.visualViewport?.addEventListener('resize', resize)
     window.visualViewport?.addEventListener('scroll', resize)

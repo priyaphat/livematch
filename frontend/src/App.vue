@@ -1,5 +1,6 @@
 <script setup>
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { sportModalFocus as vSportModalFocus } from './components/sportModalFocus.js'
 import { createAnnouncementAudioCache } from './utils/announcementAudioCache.js'
 import { playAudioUntilEnded } from './utils/audioPlayback.js'
 import { arrangeTeamsByTeammateHistory } from './utils/teamRotation.js'
@@ -433,6 +434,10 @@ const share = reactive({
   showTotal: true
 })
 const dashboardAnnouncementModal = ref(null)
+const coinModalBody = ref(null)
+watch(() => [forms.coinModalMode, forms.coinShopTab], () => {
+  nextTick(() => { if (coinModalBody.value) coinModalBody.value.scrollTop = 0 })
+})
 let dashboardAnnouncementTrigger = null
 const auth = reactive({
   loading: false,
@@ -563,7 +568,7 @@ function handleSessionEnded(event) {
   state.tab = 'home'
   clearAdminNavigation()
   sessionStorage.removeItem(adminReturnLoadingKey)
-  showToast(sessionEndedMessage(code))
+  showToast(sessionEndedMessage(code), event?.detail?.quickTeam ? 'quick-team-error' : 'error')
 }
 
 function showToast(message, type = 'error') {
@@ -610,7 +615,7 @@ function api(path, options = {}) {
 }
 
 async function requestAPI(path, options = {}) {
-  const { __staleRetried = false, ...fetchOptions } = options
+  const { __staleRetried = false, __quietConflict = false, ...fetchOptions } = options
   const isFormData = options.body instanceof FormData
   const csrfToken = document.cookie.split('; ').find((item) => item.startsWith('livematch_csrf='))?.split('=').slice(1).join('=') || ''
   const method = String(options.method || 'GET').toUpperCase()
@@ -644,10 +649,10 @@ async function requestAPI(path, options = {}) {
       window.dispatchEvent(new CustomEvent('livematch:booking-blocked', { detail: error }))
     }
     if (terminalSessionCodes.has(requestError.code)) {
-      window.dispatchEvent(new CustomEvent('livematch:session-ended', { detail: { code: requestError.code } }))
+      window.dispatchEvent(new CustomEvent('livematch:session-ended', { detail: { code: requestError.code, quickTeam: __quietConflict } }))
     }
     if (requestError.code === 'SESSION_VERSION_CONFLICT') {
-      showToast('ข้อมูล Session ถูกแก้ไขจากแท็บอื่น ระบบกำลังโหลดข้อมูลล่าสุด')
+      if (!__quietConflict) showToast('ข้อมูล Session ถูกแก้ไขจากแท็บอื่น ระบบกำลังโหลดข้อมูลล่าสุด')
       if (!versionConflictRefresh) {
         versionConflictRefresh = Promise.resolve().then(async () => {
           operationalContextSessionId = ''
@@ -4258,6 +4263,26 @@ async function createManualMatchApi(match) {
   }
 }
 
+async function createQuickManualMatchApi(match) {
+  if (isSessionReadOnly.value) throw Object.assign(new Error('Session is read-only'), { code: 'SESSION_READ_ONLY' })
+  const sessionId = state.session.id
+  if (sessionId === 'demo-session') {
+    createManualMatch(match)
+    return
+  }
+  try {
+    const payload = await api(`/api/sessions/${sessionId}/pending`, {
+      method: 'POST',
+      body: JSON.stringify(match),
+      __quietConflict: true
+    })
+    if (state.session.id === sessionId && state.session.unlocked) applyServerState(payload)
+  } catch (error) {
+    if (error.code === 'SESSION_VERSION_CONFLICT') await versionConflictRefresh
+    throw error
+  }
+}
+
 async function confirmPendingMatchApi(match) {
   if (!ensureSessionActive()) return
   try {
@@ -4534,6 +4559,7 @@ const pageProps = computed(() => ({
   updatePlayerRandomStatus: updatePlayerRandomStatusApi,
   updatePlayerLibero: updatePlayerLiberoApi,
   randomMatch: randomMatchApi,
+  createQuickManualMatch: createQuickManualMatchApi,
   confirmPendingMatch: confirmPendingMatchApi,
   cancelPendingMatch: cancelPendingMatchApi,
   startMatch: startMatchApi,
@@ -4646,7 +4672,7 @@ const pageProps = computed(() => ({
 </script>
 
 <template>
-  <div class="min-h-screen bg-paper-50 text-stone-900 transition dark:bg-paper-900 dark:text-stone-100" :class="{ 'match-renew': !adminFeaturePage && !publicBookingToken && !publicProfileToken && !backoffice.isPage && !verifyEmail.isPage, 'match-shared': share.isPublic }">
+  <div class="min-h-screen bg-paper-50 text-stone-900 transition dark:bg-paper-900 dark:text-stone-100" :class="{ 'match-renew': !adminFeaturePage && !publicBookingToken && !publicProfileToken && !backoffice.isPage && !verifyEmail.isPage, 'match-shared': share.isPublic, 'match-owner-shell': !isAdmin && auth.user && !share.isPublic, 'match-session-shell': isAdmin && state.tab !== 'home' && !share.isPublic }">
     <Transition
       enter-active-class="transition duration-200 ease-out"
       enter-from-class="translate-y-2 opacity-0"
@@ -4658,7 +4684,9 @@ const pageProps = computed(() => ({
       <div
         v-if="ui.toast"
         class="fixed z-[100] flex max-w-md items-start justify-between gap-3 rounded-md border p-3 shadow-soft"
-        :class="ui.toast.type === 'idle-warning'
+        :class="ui.toast.type === 'quick-team-error'
+          ? 'left-1/2 top-1/2 w-[90vw] -translate-x-1/2 -translate-y-1/2 border-red-300 bg-red-900 text-white'
+          : ui.toast.type === 'idle-warning'
           ? 'bottom-[max(5rem,env(safe-area-inset-bottom))] left-3 right-3 border-red-700 bg-red-600 text-white shadow-xl sm:right-auto sm:w-[26rem]'
           : ui.toast.type === 'error'
             ? 'inset-x-3 top-3 mx-auto border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100 sm:left-auto sm:right-4 sm:mx-0'
@@ -4705,7 +4733,7 @@ const pageProps = computed(() => ({
     <SharedQueuePage v-else-if="share.isPublic && share.view === 'queue'" :state="state" :share="share" :share-link="queueShareLink()" :player-name="playerName" :match-level-label="matchLevelLabel" @photos-ready="acknowledgeQueuePhotos" />
 
     <template v-else>
-    <div class="match-workbench" :class="{ 'match-workbench-session': isAdmin && state.tab !== 'home', 'match-workbench-dashboard': isAdmin && state.tab === 'dashboard', 'match-workbench-auth': !isAdmin && !auth.user }">
+    <div class="match-workbench" :class="{ 'match-workbench-session': isAdmin && state.tab !== 'home', 'match-workbench-dashboard': isAdmin && state.tab === 'dashboard', 'match-workbench-owner': !isAdmin && auth.user, 'match-workbench-auth': !isAdmin && !auth.user }">
     <header v-if="showAppHeader && !isAdmin" class="match-topbar sticky top-0 z-30 border-b border-stone-200/80 bg-paper-50/80 dark:border-stone-700 dark:bg-paper-900/80">
       <div class="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-3 sm:gap-3 sm:px-4">
         <button class="flex min-w-0 items-center gap-2 text-left sm:gap-3" @click="isAdmin ? selectAdminTab('dashboard') : state.tab = 'home'">
@@ -4722,7 +4750,7 @@ const pageProps = computed(() => ({
           <InstallPwaButton />
           <button
             v-if="auth.user && !isAdmin"
-            class="inline-flex h-9 max-w-[4rem] items-center justify-center gap-1 rounded-md border border-shuttle-500 bg-shuttle-400 px-1.5 text-xs font-black uppercase text-stone-950 shadow-[0_8px_24px_rgba(245,197,66,0.28)] transition hover:bg-shuttle-300 dark:border-shuttle-600 dark:bg-shuttle-400 dark:text-stone-950 sm:h-10 sm:max-w-none sm:gap-2 sm:px-3"
+            class="owner-coin-history inline-flex h-9 max-w-[4rem] items-center justify-center gap-1 rounded-md border border-shuttle-500 bg-shuttle-400 px-1.5 text-xs font-black uppercase text-stone-950 shadow-[0_8px_24px_rgba(245,197,66,0.28)] transition hover:bg-shuttle-300 dark:border-shuttle-600 dark:bg-shuttle-400 dark:text-stone-950 sm:h-10 sm:max-w-none sm:gap-2 sm:px-3"
             :title="uiText('ดูประวัติ coin')"
             @click="openCoinModal('history')"
           >
@@ -4732,7 +4760,7 @@ const pageProps = computed(() => ({
           </button>
           <button
             v-if="auth.user && !isAdmin"
-            class="grid h-9 w-9 place-items-center rounded-xl border border-court-200 bg-white text-court-700 transition hover:bg-court-500/10 dark:border-court-900 dark:bg-stone-800 dark:text-court-300 sm:inline-flex sm:h-10 sm:w-auto sm:gap-2 sm:px-3 sm:text-xs sm:font-black"
+            class="owner-coin-shop grid h-9 w-9 place-items-center rounded-xl border border-court-200 bg-white text-court-700 transition hover:bg-court-500/10 dark:border-court-900 dark:bg-stone-800 dark:text-court-300 sm:inline-flex sm:h-10 sm:w-auto sm:gap-2 sm:px-3 sm:text-xs sm:font-black"
             :title="uiText('ซื้อ coin')"
             @click="openCoinModal('shop')"
           >
@@ -4741,14 +4769,14 @@ const pageProps = computed(() => ({
           </button>
           <button
             v-if="auth.user && !isAdmin"
-            class="grid h-9 w-9 place-items-center rounded-xl border border-stone-200 bg-white text-stone-700 transition hover:bg-paper-100 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100 sm:h-10 sm:w-10"
+            class="owner-logout grid h-9 w-9 place-items-center rounded-xl border border-stone-200 bg-white text-stone-700 transition hover:bg-paper-100 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100 sm:h-10 sm:w-10"
             :title="uiText('ออกจากระบบ')"
             @click="logout"
           >
-            <LogOut class="h-5 w-5" />
+            <LogOut class="h-5 w-5" /><span v-if="auth.user" class="hidden lg:inline">{{ uiText('ออกจากระบบ') }}</span>
           </button>
           <button
-            class="grid h-9 min-w-9 place-items-center rounded-md border border-stone-200 bg-white px-1.5 text-xs font-black text-stone-700 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100 sm:h-10 sm:min-w-10 sm:px-2"
+            class="owner-language grid h-9 min-w-9 place-items-center rounded-md border border-stone-200 bg-white px-1.5 text-xs font-black text-stone-700 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100 sm:h-10 sm:min-w-10 sm:px-2"
             :title="language === 'th' ? 'Switch to English' : 'เปลี่ยนเป็นภาษาไทย'"
             @click="toggleLanguage"
           >
@@ -4897,14 +4925,14 @@ const pageProps = computed(() => ({
       @close="ui.showManualTeamModal = false"
     />
 
-    <div v-if="ui.showCoinModal" class="match-dialog-backdrop fixed inset-0 z-40 grid place-items-end bg-stone-950/55 backdrop-blur-sm sm:place-items-center sm:p-4">
-      <div class="flex h-[100dvh] w-full flex-col overflow-hidden bg-paper-50 shadow-2xl dark:bg-stone-900 sm:h-auto sm:max-h-[92vh] sm:max-w-6xl sm:rounded-2xl sm:border sm:border-stone-200 dark:sm:border-stone-700">
-        <header class="shrink-0 border-b border-stone-200 bg-white px-4 py-4 dark:border-stone-700 dark:bg-stone-900 sm:px-6">
+    <div v-if="ui.showCoinModal" class="match-dialog-backdrop sport-modal-backdrop fixed inset-0 z-40 grid place-items-end bg-stone-950/55 backdrop-blur-sm sm:place-items-center sm:p-4">
+      <div v-sport-modal-focus role="dialog" aria-modal="true" aria-labelledby="sport-coin-title" class="sport-modal sport-coin-modal flex h-[100dvh] w-full flex-col overflow-hidden bg-paper-50 shadow-2xl dark:bg-stone-900 sm:h-auto sm:max-h-[92vh] sm:max-w-6xl sm:rounded-2xl sm:border sm:border-stone-200 dark:sm:border-stone-700">
+        <header class="sport-modal-header shrink-0 border-b border-stone-200 bg-white px-4 py-4 dark:border-stone-700 dark:bg-stone-900 sm:px-6">
           <div class="flex items-start justify-between gap-3">
             <div class="flex min-w-0 items-center gap-3">
               <span class="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-shuttle-400 text-stone-950"><Coins class="h-5 w-5" /></span>
               <div class="min-w-0">
-                <h2 class="truncate text-xl font-black">{{ uiText('Coin และแพ็กเกจ') }}</h2>
+                <h2 id="sport-coin-title" class="text-xl font-black">{{ uiText('Coin และแพ็กเกจ') }}</h2>
                 <p class="mt-0.5 text-xs font-semibold text-stone-500 dark:text-stone-400">{{ uiText('เลือกแพ็กเกจ ชำระเงิน และส่งสลิปในที่เดียว') }}</p>
                 <span class="mt-2 inline-flex rounded-md bg-paper-100 px-2 py-1 text-[11px] font-black text-stone-600 dark:bg-stone-800 dark:text-stone-300 sm:hidden">{{ uiText('Coin คงเหลือ') }} {{ Number(auth.user?.coins || 0).toLocaleString('th-TH') }}</span>
               </div>
@@ -4918,30 +4946,30 @@ const pageProps = computed(() => ({
             </div>
           </div>
 
-          <nav class="mt-4 grid grid-cols-3 gap-1 rounded-lg bg-paper-100 p-1 dark:bg-stone-800" :aria-label="uiText('เมนู Coin และแพ็กเกจ')">
-            <button type="button" class="inline-flex h-10 items-center justify-center gap-2 rounded-md text-xs font-black transition sm:text-sm" :class="forms.coinModalMode === 'shop' ? 'bg-white text-stone-900 shadow-sm dark:bg-stone-700 dark:text-white' : 'text-stone-500'" @click="openCoinModal('shop')"><Coins class="h-4 w-4" />{{ uiText('ซื้อแพ็กเกจ') }}</button>
-            <button type="button" class="inline-flex h-10 items-center justify-center gap-2 rounded-md text-xs font-black transition sm:text-sm" :class="forms.coinModalMode === 'orders' ? 'bg-white text-stone-900 shadow-sm dark:bg-stone-700 dark:text-white' : 'text-stone-500'" @click="forms.coinModalMode = 'orders'"><ClipboardList class="h-4 w-4" />{{ uiText('รายการชำระ') }}</button>
-            <button type="button" class="inline-flex h-10 items-center justify-center gap-2 rounded-md text-xs font-black transition sm:text-sm" :class="forms.coinModalMode === 'history' ? 'bg-white text-stone-900 shadow-sm dark:bg-stone-700 dark:text-white' : 'text-stone-500'" @click="forms.coinModalMode = 'history'"><History class="h-4 w-4" />{{ uiText('ประวัติ Coin') }}</button>
+          <nav class="sport-modal-tabs mt-4 grid grid-cols-3 gap-1 rounded-lg bg-paper-100 p-1 dark:bg-stone-800" :aria-label="uiText('เมนู Coin และแพ็กเกจ')">
+            <button type="button" class="inline-flex h-10 items-center justify-center gap-2 rounded-md text-xs font-black transition sm:text-sm" :aria-pressed="forms.coinModalMode === 'shop'" :class="forms.coinModalMode === 'shop' ? 'bg-white text-stone-900 shadow-sm dark:bg-stone-700 dark:text-white' : 'text-stone-500'" @click="openCoinModal('shop')"><Coins class="h-4 w-4" />{{ uiText('ซื้อแพ็กเกจ') }}</button>
+            <button type="button" class="inline-flex h-10 items-center justify-center gap-2 rounded-md text-xs font-black transition sm:text-sm" :aria-pressed="forms.coinModalMode === 'orders'" :class="forms.coinModalMode === 'orders' ? 'bg-white text-stone-900 shadow-sm dark:bg-stone-700 dark:text-white' : 'text-stone-500'" @click="forms.coinModalMode = 'orders'"><ClipboardList class="h-4 w-4" />{{ uiText('รายการชำระ') }}</button>
+            <button type="button" class="inline-flex h-10 items-center justify-center gap-2 rounded-md text-xs font-black transition sm:text-sm" :aria-pressed="forms.coinModalMode === 'history'" :class="forms.coinModalMode === 'history' ? 'bg-white text-stone-900 shadow-sm dark:bg-stone-700 dark:text-white' : 'text-stone-500'" @click="forms.coinModalMode = 'history'"><History class="h-4 w-4" />{{ uiText('ประวัติ Coin') }}</button>
           </nav>
         </header>
 
-        <main class="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
+        <main ref="coinModalBody" class="sport-modal-body min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
           <section v-if="forms.coinModalMode === 'shop'" class="grid gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
             <div class="min-w-0">
-              <div class="mb-4 grid grid-cols-3 gap-2 text-center text-[11px] font-black text-stone-500">
+              <div class="sport-coin-steps mb-4 grid grid-cols-3 gap-2 text-center text-[11px] font-black text-stone-500">
                 <div class="rounded-lg bg-white px-2 py-2 dark:bg-stone-800"><span class="mr-1 text-court-600">1</span>{{ uiText('เลือกแพ็กเกจ') }}</div>
                 <div class="rounded-lg bg-white px-2 py-2 dark:bg-stone-800"><span class="mr-1 text-court-600">2</span>{{ uiText('สแกนจ่าย') }}</div>
                 <div class="rounded-lg bg-white px-2 py-2 dark:bg-stone-800"><span class="mr-1 text-court-600">3</span>{{ uiText('ส่งสลิป') }}</div>
               </div>
 
-              <div class="rounded-xl border border-stone-200 bg-white p-3 dark:border-stone-700 dark:bg-stone-900">
-                <nav class="grid grid-cols-2 gap-1 rounded-lg bg-paper-100 p-1 dark:bg-stone-800" :aria-label="uiText('ประเภทสินค้า')">
-                  <button type="button" class="h-11 rounded-md text-sm font-black transition" :class="forms.coinShopTab === 'coin' ? 'bg-white text-stone-900 shadow-sm dark:bg-stone-700 dark:text-white' : 'text-stone-500'" @click="forms.coinShopTab = 'coin'">{{ uiText('เติม Coin') }}</button>
-                  <button type="button" class="h-11 rounded-md text-sm font-black transition" :class="forms.coinShopTab === 'subscription' ? 'bg-white text-stone-900 shadow-sm dark:bg-stone-700 dark:text-white' : 'text-stone-500'" @click="forms.coinShopTab = 'subscription'">{{ uiText('แพ็กเกจรายเดือน') }}</button>
+              <div class="sport-coin-catalog rounded-xl border border-stone-200 bg-white p-3 dark:border-stone-700 dark:bg-stone-900">
+                <nav class="sport-modal-tabs grid grid-cols-2 gap-1 rounded-lg bg-paper-100 p-1 dark:bg-stone-800" :aria-label="uiText('ประเภทสินค้า')">
+                  <button type="button" class="h-11 rounded-md text-sm font-black transition" :aria-pressed="forms.coinShopTab === 'coin'" :class="forms.coinShopTab === 'coin' ? 'bg-white text-stone-900 shadow-sm dark:bg-stone-700 dark:text-white' : 'text-stone-500'" @click="forms.coinShopTab = 'coin'">{{ uiText('เติม Coin') }}</button>
+                  <button type="button" class="h-11 rounded-md text-sm font-black transition" :aria-pressed="forms.coinShopTab === 'subscription'" :class="forms.coinShopTab === 'subscription' ? 'bg-white text-stone-900 shadow-sm dark:bg-stone-700 dark:text-white' : 'text-stone-500'" @click="forms.coinShopTab = 'subscription'">{{ uiText('แพ็กเกจรายเดือน') }}</button>
                 </nav>
 
                 <div v-if="forms.coinShopTab === 'coin'" class="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                  <button v-for="pkg in auth.coinPackages" :key="pkg.id" type="button" class="relative min-h-40 rounded-xl border p-4 text-left transition" :class="forms.coinSelectedPackageId === pkg.id ? 'border-shuttle-500 bg-shuttle-400/10 ring-2 ring-shuttle-500/15' : 'border-stone-200 hover:border-stone-300 hover:bg-paper-50 dark:border-stone-700 dark:hover:bg-stone-800'" @click="forms.coinSelectedPackageId = pkg.id">
+                  <button v-for="pkg in auth.coinPackages" :key="pkg.id" type="button" class="sport-modal-choice relative min-h-40 rounded-xl border p-4 text-left transition" :aria-pressed="forms.coinSelectedPackageId === pkg.id" :class="forms.coinSelectedPackageId === pkg.id ? 'border-shuttle-500 bg-shuttle-400/10 ring-2 ring-shuttle-500/15' : 'border-stone-200 hover:border-stone-300 hover:bg-paper-50 dark:border-stone-700 dark:hover:bg-stone-800'" @click="forms.coinSelectedPackageId = pkg.id">
                     <span v-if="forms.coinSelectedPackageId === pkg.id" class="absolute right-3 top-3 grid h-6 w-6 place-items-center rounded-full bg-shuttle-400 text-stone-950"><Check class="h-3.5 w-3.5" /></span>
                     <p class="pr-8 text-base font-black">{{ pkg.name }}</p>
                     <p class="mt-3 text-2xl font-black tabular-nums">฿{{ Number(pkg.priceThb || 0).toLocaleString('th-TH') }}</p>
@@ -4952,7 +4980,7 @@ const pageProps = computed(() => ({
                 <p v-if="forms.coinShopTab === 'coin' && !auth.coinPackages.length" class="mt-3 rounded-lg bg-paper-100 p-5 text-center text-sm font-semibold text-stone-500 dark:bg-stone-800">{{ uiText('ยังไม่มีโปรโมชัน Coin') }}</p>
 
                 <div v-if="forms.coinShopTab === 'subscription'" class="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                  <button v-for="pkg in auth.subscriptionPackages" :key="pkg.id" type="button" class="relative min-h-40 rounded-xl border p-4 text-left transition" :class="forms.subscriptionSelectedPackageId === pkg.id ? 'border-court-500 bg-court-500/10 ring-2 ring-court-500/15' : 'border-stone-200 hover:border-stone-300 hover:bg-paper-50 dark:border-stone-700 dark:hover:bg-stone-800'" @click="forms.subscriptionSelectedPackageId = pkg.id">
+                  <button v-for="pkg in auth.subscriptionPackages" :key="pkg.id" type="button" class="sport-modal-choice relative min-h-40 rounded-xl border p-4 text-left transition" :aria-pressed="forms.subscriptionSelectedPackageId === pkg.id" :class="forms.subscriptionSelectedPackageId === pkg.id ? 'border-court-500 bg-court-500/10 ring-2 ring-court-500/15' : 'border-stone-200 hover:border-stone-300 hover:bg-paper-50 dark:border-stone-700 dark:hover:bg-stone-800'" @click="forms.subscriptionSelectedPackageId = pkg.id">
                     <span v-if="forms.subscriptionSelectedPackageId === pkg.id" class="absolute right-3 top-3 grid h-6 w-6 place-items-center rounded-full bg-court-500 text-white"><Check class="h-3.5 w-3.5" /></span>
                     <p class="pr-8 text-base font-black">{{ pkg.name }}</p>
                     <p class="mt-3 text-2xl font-black tabular-nums">฿{{ Number(pkg.priceThb || 0).toLocaleString('th-TH') }}</p>
@@ -4969,7 +4997,7 @@ const pageProps = computed(() => ({
               <div v-if="forms.coinShopTab === 'subscription' && !auth.subscriptionEligibility?.canPurchase" class="mt-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm font-bold text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">{{ auth.subscriptionEligibility?.reason || uiText('ยังไม่สามารถซื้อแพ็กเกจรายเดือนได้') }}</div>
             </div>
 
-            <aside class="h-max rounded-xl border border-stone-200 bg-white p-4 dark:border-stone-700 dark:bg-stone-900 lg:sticky lg:top-0">
+            <aside class="sport-coin-payment h-max rounded-xl border border-stone-200 bg-white p-4 dark:border-stone-700 dark:bg-stone-900 lg:sticky lg:top-0">
               <div class="flex items-start justify-between gap-3 border-b border-stone-100 pb-3 dark:border-stone-800">
                 <div>
                   <p class="text-xs font-black text-stone-400">{{ uiText('ยอดชำระ') }}</p>
@@ -4993,38 +5021,33 @@ const pageProps = computed(() => ({
               <label class="mt-4 flex min-h-20 cursor-pointer items-center justify-center gap-3 rounded-xl border border-dashed border-stone-300 px-3 text-center text-sm font-black transition hover:border-court-500 hover:bg-court-500/5 dark:border-stone-700">
                 <Upload class="h-5 w-5 text-court-600" />
                 <span>{{ forms.coinSlipImage ? uiText('เปลี่ยนรูปสลิป') : uiText('เลือกรูปสลิป') }}</span>
-                <input type="file" accept="image/*" class="hidden" :disabled="forms.coinOrderSubmitting" @change="handleCoinSlipFile" />
+                <input type="file" accept="image/*" class="sr-only" :aria-label="forms.coinSlipImage ? uiText('เปลี่ยนรูปสลิป') : uiText('เลือกรูปสลิป')" :disabled="forms.coinOrderSubmitting" @change="handleCoinSlipFile" />
               </label>
               <img v-if="forms.coinSlipImage" :src="forms.coinSlipImage" :alt="uiText('สลิปที่เลือก')" class="mt-3 h-28 w-full rounded-lg border border-stone-200 bg-paper-100 object-contain dark:border-stone-700 dark:bg-stone-800" />
-              <button class="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-court-500 px-4 font-black text-white transition hover:bg-court-600 disabled:cursor-not-allowed disabled:opacity-40" :disabled="!canSubmitShopOrder" @click="submitCoinOrder">
-                <RefreshCw v-if="forms.coinOrderSubmitting" class="h-4 w-4 animate-spin" />
-                {{ forms.coinOrderSubmitting ? uiText('กำลังส่งและตรวจสอบ...') : uiText('ส่งสลิปตรวจสอบ') }}
-              </button>
-              <p v-if="forms.coinOrderStatus" class="mt-3 rounded-lg bg-paper-100 px-3 py-2 text-sm font-bold text-stone-600 dark:bg-stone-800 dark:text-stone-300">{{ uiText(forms.coinOrderStatus) }}</p>
             </aside>
           </section>
 
-          <section v-else-if="forms.coinModalMode === 'orders'" class="mx-auto grid max-w-3xl gap-3">
+          <section v-else-if="forms.coinModalMode === 'orders'" class="sport-coin-list mx-auto grid max-w-3xl gap-3">
             <div class="mb-1 flex items-end justify-between gap-3">
               <div><h3 class="text-lg font-black">{{ uiText('รายการชำระเงิน') }}</h3><p class="mt-1 text-sm font-semibold text-stone-500">{{ uiText('ตรวจสอบสถานะสลิปและสิทธิ์ที่ได้รับ') }}</p></div>
               <span class="rounded-md bg-white px-3 py-1 text-xs font-black dark:bg-stone-800">{{ auth.coinOrders.length }} {{ uiText('รายการ') }}</span>
             </div>
             <article v-for="order in auth.coinOrders" :key="order.id" class="rounded-xl border border-stone-200 bg-white p-4 dark:border-stone-700 dark:bg-stone-900">
               <div class="flex items-start justify-between gap-3">
-                <div class="min-w-0"><p class="truncate font-black">{{ order.packageName || order.packageId }}</p><p class="mt-1 text-xs font-semibold text-stone-500">{{ order.createdAt }} · {{ order.productType === 'subscription' ? uiText('แพ็กเกจรายเดือน') : uiText('เติม Coin') }}</p></div>
+                <div class="min-w-0"><p class="font-black break-words">{{ order.packageName || order.packageId }}</p><p class="mt-1 text-xs font-semibold text-stone-500">{{ order.createdAt }} · {{ order.productType === 'subscription' ? uiText('แพ็กเกจรายเดือน') : uiText('เติม Coin') }}</p></div>
                 <span class="shrink-0 rounded-md px-2 py-1 text-xs font-black" :class="coinOrderStatusClass(order.status)">{{ uiText(coinOrderStatusText(order.status)) }}</span>
               </div>
               <div class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
                 <div class="rounded-lg bg-paper-100 p-3 dark:bg-stone-800"><p class="text-[10px] font-black text-stone-400">{{ uiText('ยอดชำระ') }}</p><p class="mt-1 font-black">฿{{ Number(order.priceThb || 0).toLocaleString('th-TH') }}</p></div>
                 <div class="rounded-lg bg-paper-100 p-3 dark:bg-stone-800"><p class="text-[10px] font-black text-stone-400">{{ uiText('ได้รับ') }}</p><p class="mt-1 font-black text-court-700 dark:text-court-300">{{ order.productType === 'subscription' ? `${Number(order.totalSessions || 0).toLocaleString('th-TH')} Session` : `${Number(order.coins || 0).toLocaleString('th-TH')} Coin` }}</p></div>
-                <div class="col-span-2 rounded-lg bg-paper-100 p-3 dark:bg-stone-800 sm:col-span-1"><p class="text-[10px] font-black text-stone-400">{{ uiText('เลขรายการ') }}</p><p class="mt-1 truncate text-xs font-black">{{ order.id }}</p></div>
+                <div class="col-span-2 rounded-lg bg-paper-100 p-3 dark:bg-stone-800 sm:col-span-1"><p class="text-[10px] font-black text-stone-400">{{ uiText('เลขรายการ') }}</p><p class="mt-1 break-all text-xs font-black">{{ order.id }}</p></div>
               </div>
               <p v-if="order.note" class="mt-3 text-xs font-semibold text-stone-500">{{ order.note }}</p>
             </article>
             <p v-if="!auth.coinOrders.length" class="rounded-xl bg-white p-8 text-center text-sm font-semibold text-stone-500 dark:bg-stone-800">{{ uiText('ยังไม่มีรายการชำระเงิน') }}</p>
           </section>
 
-          <section v-else class="mx-auto grid max-w-3xl gap-3">
+          <section v-else class="sport-coin-list sport-coin-ledger mx-auto grid max-w-3xl gap-3">
             <div class="mb-1 flex items-end justify-between gap-3"><div><h3 class="text-lg font-black">{{ uiText('ประวัติ Coin') }}</h3><p class="mt-1 text-sm font-semibold text-stone-500">{{ uiText('รายการเติมและใช้ Coin ของบัญชีนี้') }}</p></div><span class="rounded-lg bg-shuttle-400 px-3 py-2 text-sm font-black text-stone-950">{{ uiText('คงเหลือ') }} {{ Number(auth.user?.coins || 0).toLocaleString('th-TH') }}</span></div>
             <article v-for="item in auth.coinLedger" :key="item.id" class="flex items-center justify-between gap-4 rounded-xl border border-stone-200 bg-white p-4 dark:border-stone-700 dark:bg-stone-900">
               <div class="min-w-0"><p class="font-black" :class="item.delta > 0 ? 'text-court-700 dark:text-court-300' : 'text-red-700 dark:text-red-300'">{{ uiText(coinReasonText(item)) }}</p><p class="mt-1 text-xs font-semibold text-stone-500">{{ item.createdAt }} {{ uiText('· คงเหลือ') }} {{ Number(item.balance || 0).toLocaleString('th-TH') }}</p></div>
@@ -5039,12 +5062,26 @@ const pageProps = computed(() => ({
             </nav>
           </section>
         </main>
+        <footer class="sport-modal-footer sport-coin-footer">
+          <template v-if="forms.coinModalMode === 'shop'">
+              <p v-if="forms.coinOrderStatus" class="sport-coin-status rounded-lg bg-paper-100 px-3 py-2 text-sm font-bold text-stone-600 dark:bg-stone-800 dark:text-stone-300">{{ uiText(forms.coinOrderStatus) }}</p>
+            <div class="sport-coin-checkout"><span>{{ uiText('ยอดชำระ') }}</span><strong>฿{{ Number(selectedShopPackage()?.priceThb || 0).toLocaleString('th-TH') }}</strong></div>
+            <div class="sport-modal-actions">
+              <button type="button" class="sport-modal-secondary" :disabled="forms.coinOrderSubmitting" @click="ui.showCoinModal = false">{{ uiText('ปิด') }}</button>
+              <button class="sport-modal-primary inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-court-500 px-4 font-black text-white transition hover:bg-court-600 disabled:cursor-not-allowed disabled:opacity-40" :disabled="!canSubmitShopOrder" @click="submitCoinOrder">
+                <RefreshCw v-if="forms.coinOrderSubmitting" class="h-4 w-4 animate-spin" />
+                {{ forms.coinOrderSubmitting ? uiText('กำลังส่งและตรวจสอบ...') : uiText('ส่งสลิปตรวจสอบ') }}
+              </button>
+            </div>
+          </template>
+          <button v-else type="button" class="sport-modal-secondary" :disabled="forms.coinOrderSubmitting" @click="ui.showCoinModal = false">{{ uiText('ปิด') }}</button>
+        </footer>
       </div>
     </div>
 
-    <div v-if="ui.showDashboardAnnouncementsModal" class="match-dialog-backdrop fixed inset-0 z-50 grid place-items-end bg-black/55 p-3 backdrop-blur-sm sm:place-items-center" role="dialog" aria-modal="true" aria-labelledby="dashboard-announcement-title" @click.self="closeDashboardAnnouncements">
-      <section ref="dashboardAnnouncementModal" class="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900">
-        <header class="flex shrink-0 items-start justify-between gap-3 border-b border-stone-200 p-4 dark:border-stone-700">
+    <div v-if="ui.showDashboardAnnouncementsModal" class="match-dialog-backdrop sport-modal-backdrop fixed inset-0 z-50 grid place-items-end bg-black/55 p-3 backdrop-blur-sm sm:place-items-center" role="dialog" aria-modal="true" aria-labelledby="dashboard-announcement-title" @click.self="closeDashboardAnnouncements">
+      <section v-sport-modal-focus ref="dashboardAnnouncementModal" class="sport-modal sport-announcement-modal flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900">
+        <header class="sport-modal-header flex shrink-0 items-start justify-between gap-3 border-b border-stone-200 p-4 dark:border-stone-700">
           <div>
             <p class="text-xs font-black uppercase tracking-[0.16em] text-amber-700 dark:text-amber-300">{{ t('ประกาศ', 'Announcement') }}</p>
             <h2 id="dashboard-announcement-title" class="mt-1 text-xl font-black">{{ uiText('ประกาศส่วนกลาง') }}</h2>
@@ -5052,11 +5089,11 @@ const pageProps = computed(() => ({
           </div>
           <button class="grid h-10 w-10 shrink-0 place-items-center rounded-md border border-stone-200 dark:border-stone-700" :aria-label="uiText('ปิดประกาศ')" @click="closeDashboardAnnouncements"><X class="h-4 w-4" /></button>
         </header>
-        <div class="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-          <article v-for="(announcement, index) in dashboardAnnouncements()" :key="`${index}-${announcement}`" class="grid gap-3 rounded-lg border border-stone-200 p-3 dark:border-stone-700 sm:grid-cols-[auto_1fr_auto] sm:items-center">
+        <div class="sport-modal-body min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+          <article v-for="(announcement, index) in dashboardAnnouncements()" :key="`${index}-${announcement}`" class="sport-announcement-row grid gap-3 rounded-lg border border-stone-200 p-3 dark:border-stone-700 sm:grid-cols-[auto_1fr_auto] sm:items-center">
             <span class="grid h-10 w-10 place-items-center rounded-md bg-amber-100 text-sm font-black text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">{{ index + 1 }}</span>
             <p class="min-w-0 whitespace-pre-wrap text-sm font-semibold leading-relaxed">{{ announcement }}</p>
-            <button class="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-court-500 px-3 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-50" :disabled="forms.dashboardAnnouncementPlayingIndex === index" @click="announceDashboardAnnouncement(announcement, index)">
+            <button class="sport-modal-primary inline-flex h-10 items-center justify-center gap-2 rounded-md bg-court-500 px-3 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-50" :disabled="forms.dashboardAnnouncementPlayingIndex === index" @click="announceDashboardAnnouncement(announcement, index)">
               <RefreshCw v-if="forms.dashboardAnnouncementPlayingIndex === index" class="h-4 w-4 animate-spin" />
               <Volume2 v-else class="h-4 w-4" />
               {{ forms.dashboardAnnouncementPlayingIndex === index ? uiText('กำลังอ่าน...') : uiText('อ่านประกาศ') }}
@@ -5069,8 +5106,8 @@ const pageProps = computed(() => ({
           </div>
           <p v-if="forms.dashboardAnnouncementStatus" class="rounded-md bg-amber-50 p-3 text-sm font-bold text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">{{ uiText(forms.dashboardAnnouncementStatus) }}</p>
         </div>
-        <footer class="shrink-0 border-t border-stone-200 p-3 dark:border-stone-700">
-          <button class="h-11 w-full rounded-md border border-stone-200 font-black dark:border-stone-700" @click="closeDashboardAnnouncements">{{ uiText('ปิด') }}</button>
+        <footer class="sport-modal-footer shrink-0 border-t border-stone-200 p-3 dark:border-stone-700">
+          <button class="sport-modal-secondary h-11 w-full rounded-md border border-stone-200 font-black dark:border-stone-700" @click="closeDashboardAnnouncements">{{ uiText('ปิด') }}</button>
         </footer>
       </section>
     </div>

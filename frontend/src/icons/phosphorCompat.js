@@ -26,6 +26,7 @@ import {
   PhHouse,
   PhImageSquare,
   PhKey,
+  PhKeyboard,
   PhLightning,
   PhLink,
   PhListChecks,
@@ -94,6 +95,7 @@ export const Home = PhHouse
 export const House = PhHouse
 export const ImagePlus = PhImageSquare
 export const KeyRound = PhKey
+export const Keyboard = PhKeyboard
 export const LayoutDashboard = PhChartBar
 export const Link = PhLink
 export const ListChecks = PhListChecks

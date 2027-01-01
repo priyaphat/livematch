@@ -844,6 +844,7 @@ describe('LiveMatch app', () => {
     try {
       const bar = wrapper.get('.match-session-bar')
       expect(wrapper.find('.match-topbar').exists()).toBe(false)
+      expect(wrapper.find('.match-session-shell').exists()).toBe(true)
       expect(bar.get('.match-session-logo').text()).toContain('Test Session')
       expect(bar.get('nav[aria-label="เมนู Match"]').findAll('button').length).toBeGreaterThan(0)
       await bar.get('.match-session-announcements').trigger('click')
@@ -859,9 +860,20 @@ describe('LiveMatch app', () => {
       await themeButton.trigger('click')
       expect(themeButton.attributes('title')).not.toBe(previousTitle)
       await themeButton.trigger('click')
+      const tabs = bar.get('nav[aria-label="เมนู Match"]').findAll('button')
+      for (const tab of tabs) {
+        await tab.trigger('click')
+        await flushPromises()
+        expect(wrapper.find('.match-session-shell').exists()).toBe(true)
+        expect(tab.attributes('aria-current')).toBe('page')
+      }
+      await tabs.find((button) => button.text().trim() === 'แดชบอร์ด').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('.match-session-shell').exists()).toBe(true)
       await bar.get('.match-session-back').trigger('click')
       await flushPromises()
       expect(wrapper.find('.match-session-bar').exists()).toBe(false)
+      expect(wrapper.find('.match-session-shell').exists()).toBe(false)
     } finally {
       wrapper.unmount()
       globalThis.fetch = originalFetch

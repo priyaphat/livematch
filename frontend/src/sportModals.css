@@ -1,0 +1,248 @@
+/* Shared Sport Editorial theme for the five owner dialogs (including Teleport). */
+.sport-modal-backdrop {
+  --sport-paper: #faf9f1;
+  --sport-panel: #fffef8;
+  --sport-ink: #103732;
+  --sport-muted: #526b63;
+  --sport-rule: #b6c8bd;
+  --sport-soft: #e8eee5;
+  --sport-green: #073a35;
+  --sport-lime: #dcfc65;
+  --sport-strong: #527167;
+  place-items: center;
+  padding: 16px;
+  background: rgb(4 25 23 / 72%);
+  overscroll-behavior: contain;
+}
+.dark .sport-modal-backdrop {
+  --sport-paper: #142623;
+  --sport-panel: #1c332d;
+  --sport-ink: #eff4e6;
+  --sport-muted: #b8cec2;
+  --sport-rule: #4e6a5e;
+  --sport-soft: #28443a;
+  --sport-strong: #7ca18c;
+}
+:is(#app, body) .match-dialog-backdrop.sport-modal-backdrop > :is(div,section,form).sport-modal {
+  --lm-card: var(--sport-panel);
+  --lm-card-solid: var(--sport-panel);
+  --lm-ink: var(--sport-ink);
+  --lm-ink-soft: var(--sport-ink);
+  --lm-muted: var(--sport-muted);
+  --lm-bg-soft: var(--sport-soft);
+  --lm-border: var(--sport-rule);
+  --lm-border-strong: var(--sport-strong);
+  --lm-court-soft: var(--sport-soft);
+  --lm-court: #2b8272;
+  --match-deep: var(--sport-ink);
+  width: 100%;
+  min-width: 0;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow: hidden;
+  border: 1px solid var(--sport-rule);
+  border-radius: 6px;
+  background: var(--sport-paper);
+  color: var(--sport-ink);
+  box-shadow: 0 24px 70px rgb(0 18 15 / 32%);
+}
+:is(#app, body) .sport-modal:not(.sport-defaults-modal) { display: flex; flex-direction: column; }
+:is(#app, body) .sport-coin-modal { max-width: 1160px; height: min(88dvh, 850px); }
+:is(#app, body) .sport-profile-modal { max-width: 660px; }
+:is(#app, body) .sport-announcement-modal { max-width: 760px; }
+:is(#app, body) .sport-create-modal { max-width: 640px; }
+:is(#app, body) .sport-defaults-modal { max-width: 1140px; height: min(87dvh, 800px); grid-template-columns: 220px minmax(0,1fr); }
+:is(#app, body) .sport-modal .sport-modal-header {
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  padding: 20px 24px;
+  background: var(--sport-green);
+  color: #faf9f1;
+  border: 0;
+  overflow: clip;
+}
+:is(#app, body) .sport-modal .sport-modal-header::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 36%;
+  z-index: -1;
+  pointer-events: none;
+  background: repeating-linear-gradient(114deg, transparent 0 31px, rgb(219 233 218 / 27%) 31px 32px, transparent 32px 48px);
+}
+:is(#app, body) .sport-modal .sport-modal-header h2 { font-weight: 850; font-style: italic; line-height:1.25; font-size: clamp(1.35rem,2.1vw,1.9rem); color: #faf9f1; overflow-wrap: anywhere; letter-spacing: -.025em; }
+:is(#app, body) .sport-modal .sport-modal-header .match-section-kicker,
+:is(#app, body) .sport-modal .sport-modal-header .text-amber-700 { color: var(--sport-lime); font-weight: 800; }
+:is(#app, body) .sport-modal .sport-modal-header :is(.text-stone-500,.text-stone-400,.match-field-help) { color: #dbe9da; font-weight: 500; }
+:is(#app, body) .sport-modal-header button[aria-label] { flex-shrink: 0; width: 40px; height: 40px; background: transparent; color: #faf9f1; border: 1px solid #739487; border-radius: 4px; }
+:is(#app, body) .sport-modal-header button[aria-label]:hover:not(:disabled) { background: #225b50; }
+:is(#app, body) .sport-modal .sport-modal-body { min-height: 0; min-width: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: 20px 24px; background: var(--sport-paper); }
+:is(#app, body) .sport-modal .sport-modal-body :is(h3,h4) { color: var(--sport-ink); font-weight: 850; }
+:is(#app, body) .sport-modal .sport-modal-body :is(.text-stone-400,.text-stone-500,.text-stone-600,.match-field-help) { color: var(--sport-muted); }
+:is(#app, body) .sport-modal .sport-modal-body :is(.text-stone-700,.text-stone-900) { color: var(--sport-ink); }
+:is(#app, body) .sport-modal .sport-modal-body :is(p,span,small) { overflow-wrap: anywhere; }
+:is(#app, body) .sport-modal .sport-modal-body .truncate { white-space: normal; overflow: visible; text-overflow: clip; }
+:is(#app, body) .sport-modal .sport-modal-body :is(.bg-paper-50,.bg-paper-100,.bg-white,.match-locked-input) { background: var(--sport-panel); }
+:is(#app, body) .sport-modal .sport-modal-body :is(.border-stone-100,.border-stone-200,.border-stone-300) { border-color: var(--sport-rule); }
+:is(#app, body) .sport-modal .sport-modal-body :is(.rounded-2xl,.rounded-xl,.rounded-lg,.rounded-md) { border-radius: 5px; }
+:is(#app, body) .sport-modal .sport-modal-body :is(input,select,textarea):not([type=checkbox]):not([type=radio]):not([type=file]) {
+  color: var(--sport-ink);
+  background: var(--sport-panel);
+  border-color: var(--sport-rule);
+  border-radius: 4px;
+  min-width: 0;
+}
+:is(#app, body) .sport-modal .sport-modal-body input[readonly] { background: var(--sport-soft); }
+:is(#app, body) .sport-modal .sport-modal-body :is(input,select,textarea):focus-visible { border-color: var(--sport-strong); outline: 2px solid var(--sport-strong); outline-offset: 1px; }
+:is(#app, body) .sport-modal .sport-modal-body :is(input[type=checkbox],input[type=radio]) { accent-color: #2b8272; }
+:is(#app, body) .sport-modal .sport-modal-body button:not(:disabled):focus-visible,
+:is(#app, body) .sport-modal .sport-modal-footer button:not(:disabled):focus-visible,
+:is(#app, body) .sport-modal .sport-modal-header button:focus-visible,
+:is(#app, body) .sport-modal .match-defaults-navigation button:focus-visible { outline: 2px solid #269d86; outline-offset: 2px; }
+:is(#app, body) .sport-modal .sport-modal-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 24px;
+  border-top: 1px solid var(--sport-rule);
+  background: var(--sport-panel);
+  color: var(--sport-ink);
+}
+:is(#app, body) .sport-modal-actions { display: flex; align-items: stretch; justify-content: flex-end; gap: 8px; }
+:is(#app, body) .sport-modal :is(.sport-modal-primary,.match-primary-button),
+:is(#app, body) .sport-modal .sport-modal-body button.bg-court-500 {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  min-height: 42px;
+  height: auto;
+  padding: 9px 18px;
+  border: 1px solid var(--sport-lime);
+  border-radius: 4px;
+  color: #103732;
+  background: var(--sport-lime);
+  font-size: 14px;
+  font-weight: 800;
+  white-space: normal;
+  text-align: center;
+}
+:is(#app, body) .sport-modal :is(.sport-modal-primary,.match-primary-button):not(:disabled):hover,
+:is(#app, body) .sport-modal .sport-modal-body button.bg-court-500:not(:disabled):hover { background: #c7e94e; color: #103732; }
+:is(#app, body) .sport-modal :is(.sport-modal-secondary,.match-secondary-button) {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  min-height: 42px;
+  height: auto;
+  padding: 9px 18px;
+  border: 1px solid var(--sport-strong);
+  border-radius: 4px;
+  color: var(--sport-ink);
+  background: transparent;
+  font-weight: 750;
+  font-size: 14px;
+}
+:is(#app, body) .sport-modal :is(.sport-modal-secondary,.match-secondary-button):not(:disabled):hover { background: var(--sport-soft); }
+:is(#app, body) .sport-modal button:disabled { cursor: not-allowed; opacity: .5; }
+:is(#app, body) .sport-modal .sport-modal-choice { min-width: 0; position: relative; background: var(--sport-panel); border: 1px solid var(--sport-rule); border-radius: 5px; box-shadow: none; }
+:is(#app, body) .sport-modal .sport-modal-choice[aria-pressed=true] { background: var(--sport-soft); border-color: var(--sport-strong); box-shadow: inset 4px 0 var(--sport-lime), inset 0 0 0 1px var(--sport-strong); }
+:is(#app, body) .sport-modal .sport-modal-choice[aria-pressed=true]::after { content:''; position:absolute; top:0;right:0;border-top:12px solid var(--sport-lime);border-left:12px solid transparent; pointer-events:none; }
+:is(#app, body) .sport-modal .sport-modal-choice :is(.text-2xl,.text-lg) { color: var(--sport-ink); font-style: italic; }
+/* Coin: horizontal navigation, flat transaction rows, pinned checkout. */
+:is(#app, body) .sport-coin-modal .sport-modal-header > div > div:first-child > span:first-child { background: var(--sport-lime); color: #103732; border-radius: 4px; }
+:is(#app, body) .sport-coin-modal .sport-modal-header > div > div:nth-child(2) > div,
+:is(#app, body) .sport-coin-modal .sport-modal-header .sm\:hidden { background: var(--sport-lime); color: #103732; border-radius: 4px; }
+:is(#app, body) .sport-coin-modal .sport-modal-header > div > div:nth-child(2) > div p { color: #103732; }
+:is(#app, body) .sport-modal .sport-modal-tabs { background: transparent; padding: 0; gap: 6px; border-radius: 0; }
+:is(#app, body) .sport-modal .sport-modal-tabs button { background: transparent; color: var(--sport-muted); border: 1px solid var(--sport-rule); border-radius: 4px; box-shadow: none; height: auto; min-height: 42px; padding: 6px; white-space: normal; }
+:is(#app, body) .sport-modal .sport-modal-header .sport-modal-tabs button { border-color: #739487; color: #faf9f1; }
+:is(#app, body) .sport-modal .sport-modal-tabs button[aria-pressed=true] { background: var(--sport-lime); color: #103732; border-color: var(--sport-lime); }
+:is(#app, body) .sport-coin-steps > div { border: 0; border-bottom: 1px solid var(--sport-rule); border-radius: 0; background: transparent; }
+:is(#app, body) .sport-coin-modal .sport-coin-catalog, :is(#app, body) .sport-coin-modal .sport-coin-payment { border-radius: 5px; background: var(--sport-panel); border-color: var(--sport-rule); }
+:is(#app, body) .sport-coin-modal .sport-coin-payment { position: static; }
+:is(#app, body) .sport-coin-payment .text-3xl { font-weight: 900; font-style: italic; }
+:is(#app, body) .sport-coin-modal .sport-coin-list { max-width: 900px; gap: 0; }
+:is(#app, body) .sport-coin-modal .sport-coin-list > div:first-child { padding: 0 0 14px; border-bottom: 2px solid var(--sport-ink); }
+:is(#app, body) .sport-coin-modal .sport-coin-list > article { background: transparent; border: 0; border-bottom: 1px solid var(--sport-rule); border-radius: 0; padding: 14px 4px; }
+:is(#app, body) .sport-coin-modal .sport-coin-ledger > article > p:last-child { font-style: italic; font-size: 1.2rem; }
+:is(#app, body) .sport-coin-modal .sport-coin-list > article > .grid > div { border-left: 1px solid var(--sport-rule); background: transparent; padding: 4px 10px; border-radius: 0; }
+:is(#app, body) .sport-coin-modal .sport-coin-list > article > .grid > div:first-child { border: 0; padding-left: 0; }
+:is(#app, body) .sport-coin-modal .sport-coin-list > nav { padding-top: 12px; }
+:is(#app, body) .sport-coin-status { flex-basis: 100%; color: var(--sport-ink); background: var(--sport-soft); border-radius: 4px; margin: 0; }
+:is(#app, body) .sport-coin-checkout { display: grid; gap: 1px; margin-right: auto; font-size: 12px; }
+:is(#app, body) .sport-coin-checkout strong { font-size: 24px; font-style: italic; font-weight: 900; line-height: 1.15; overflow-wrap: anywhere; }
+/* Profile / default settings and session creation share the same form styling. */
+:is(#app, body) .sport-profile-modal .match-profile-avatar-row { background: var(--sport-soft); border-color: var(--sport-rule); border-radius: 4px; padding: 16px; }
+:is(#app, body) .sport-profile-modal .match-profile-avatar { color: var(--sport-ink); background: var(--sport-panel); }
+:is(#app, body) .sport-profile-modal .match-form-section { border-top-color: var(--sport-rule); }
+:is(#app, body) .sport-profile-modal .match-locked-input { color: var(--sport-muted); background: var(--sport-soft); }
+:is(#app, body) .sport-profile-modal .match-locked-input > input { border: 0; }
+:is(#app, body) .sport-defaults-modal .match-defaults-navigation { padding: 12px 8px; gap: 3px; background: var(--sport-soft); border-color: var(--sport-rule); }
+:is(#app, body) .sport-defaults-modal .match-settings-nav-item { border-radius: 3px; border: 1px solid transparent; color: var(--sport-ink); }
+:is(#app, body) .sport-defaults-modal .match-settings-nav-item.is-active { background: var(--sport-green); color: #faf9f1; box-shadow: inset 4px 0 var(--sport-lime); }
+:is(#app, body) .sport-defaults-modal .match-settings-nav-icon { background: transparent; border-radius: 3px; color: var(--sport-ink); }
+:is(#app, body) .sport-defaults-modal .match-settings-nav-item.is-active .match-settings-nav-icon { color: var(--sport-lime); }
+:is(#app, body) .sport-defaults-modal .match-settings-nav-item.is-active .match-settings-nav-hint { color: #dbe9da; }
+:is(#app, body) .sport-defaults-modal .match-settings-section-heading { border-bottom: 2px solid var(--sport-ink); }
+:is(#app, body) .sport-defaults-modal .match-settings-section-heading h3 { font-size: 1.3rem; font-style: italic; }
+:is(#app, body) .sport-defaults-modal .match-defaults-footer { justify-content: space-between; }
+:is(#app, body) .sport-defaults-modal .match-defaults-status { min-width: 0; overflow-wrap: anywhere; }
+:is(#app, body) .sport-create-content > input:first-child { margin-top: 0; }
+:is(#app, body) .sport-create-modal .sport-modal-actions { width: 100%; }
+:is(#app, body) .sport-create-modal .sport-modal-actions button { flex: 1; }
+:is(#app, body) .sport-create-modal .sport-modal-choice { min-height: 142px; }
+:is(#app, body) .sport-announcement-modal .sport-modal-body { padding-block: 6px; }
+:is(#app, body) .sport-announcement-modal .sport-announcement-row { grid-template-columns: 34px minmax(0,1fr) auto; gap: 12px; align-items: center; padding: 14px 0; border: 0; border-bottom: 1px solid var(--sport-rule); border-radius: 0; margin: 0; }
+:is(#app, body) .sport-announcement-row > span:first-child { width: 34px; height: 36px; border-radius: 3px; background: var(--sport-green); color: var(--sport-lime); font-style: italic; font-size: 16px; }
+:is(#app, body) .sport-announcement-modal .sport-announcement-row p { line-height: 1.6; white-space: pre-wrap; }
+:is(#app, body) .sport-announcement-modal .sport-modal-footer > button { width: auto; min-width: 120px; }
+/* Each mobile dialog has its own scroll body, pinned header and actions. */
+@media (max-width: 767px) {
+  .sport-modal-backdrop { padding: 0; place-items: stretch; }
+  :is(#app, body) .match-dialog-backdrop.sport-modal-backdrop > :is(div,section,form).sport-modal {
+    width: 100%; max-width: none; height: 100vh; height: 100dvh; max-height: 100vh; max-height: 100dvh;
+    border-radius: 0; border: 0; margin: 0;
+  }
+  :is(#app, body) .sport-modal .sport-modal-header { padding: max(14px,env(safe-area-inset-top)) 16px 14px; }
+  :is(#app, body) .sport-modal .sport-modal-header h2 { font-size: 1.35rem; }
+  :is(#app, body) .sport-modal .sport-modal-body { padding: 16px; }
+  :is(#app, body) .sport-modal .sport-modal-footer { padding: 10px 16px max(10px,env(safe-area-inset-bottom)); }
+  :is(#app, body) .sport-modal .sport-modal-footer > .match-secondary-button, :is(#app, body) .sport-modal .sport-modal-footer > .match-primary-button { flex: 1; }
+  :is(#app, body) .sport-modal .sport-modal-actions { flex: 1; min-width: 0; }
+  :is(#app, body) .sport-modal .sport-modal-actions button { flex: 1; padding-inline: 12px; }
+  :is(#app, body) .sport-modal .sport-modal-header button[aria-label] { width: 40px; height: 40px; }
+  :is(#app, body) .sport-defaults-modal { grid-template-columns: minmax(0,1fr); grid-template-rows: auto auto minmax(0,1fr) auto; }
+  :is(#app, body) .sport-defaults-modal .match-defaults-navigation { flex-direction: row; overflow-x: auto; overflow-y: hidden; padding: 8px; border-right: 0; border-bottom: 1px solid var(--sport-rule); }
+  :is(#app, body) .sport-defaults-modal .match-settings-nav-item { flex: 0 0 auto; min-width: 104px; padding: 8px; }
+  :is(#app, body) .sport-defaults-modal .match-settings-nav-item.is-active { box-shadow: inset 0 -3px var(--sport-lime); }
+  :is(#app, body) .sport-defaults-modal .match-settings-nav-hint { display: none; }
+  :is(#app, body) .sport-defaults-modal .match-defaults-footer > div { width: 100%; }
+  :is(#app, body) .sport-profile-modal .match-form-grid { grid-template-columns: minmax(0,1fr); }
+  :is(#app, body) .sport-announcement-modal .sport-announcement-row { grid-template-columns: 34px minmax(0,1fr); }
+  :is(#app, body) .sport-announcement-modal .sport-announcement-row > button { grid-column:2; justify-self:start; }
+  :is(#app, body) .sport-announcement-modal .sport-modal-footer > button { width: 100%; }
+  :is(#app, body) .sport-coin-modal .sport-modal-header > div > div:first-child > span:first-child { display: none; }
+  :is(#app, body) .sport-coin-modal .sport-modal-tabs button { font-size: 12px; gap: 4px; }
+  :is(#app, body) .sport-coin-modal .sport-modal-tabs button svg { width: 14px; flex-shrink: 0; }
+  :is(#app, body) .sport-coin-modal .sport-coin-footer > .sport-modal-secondary { width: 100%; }
+  :is(#app, body) .sport-coin-modal .sport-coin-checkout strong { font-size: 19px; }
+  :is(#app, body) .sport-coin-modal .sport-coin-footer .sport-modal-primary { min-width: 0; }
+}
+
+html:has(.sport-modal-backdrop) { overflow: hidden; }
+
+/* Contrast and keyboard QC. Do not let the legacy dark utilities override the shared cover. */
+.dark :is(#app, body) .sport-modal .sport-modal-header { background: var(--sport-green); }
+.dark :is(#app, body) .sport-modal .sport-modal-header .sport-modal-tabs button:not([aria-pressed=true]) { background: transparent; color: #faf9f1; }
+.dark :is(#app, body) .sport-modal :is(.text-court-500,.text-court-600,.text-court-700,.dark\:text-court-300) { color: #a4dfc8; }
+.dark :is(#app, body) .sport-modal .text-coral-500 { color: #ffb9b2; }
+.dark :is(#app, body) .sport-modal :is(.sport-modal-primary,.match-primary-button) { color: #103732; }
+:is(#app, body) .sport-modal .sport-modal-body label:focus-within { outline-offset: 2px; }
+:is(#app, body) .sport-modal .sport-modal-body label:has(input[type=file]):focus-within { outline: 2px solid var(--sport-strong); }
+:is(#app, body) .sport-modal .sport-modal-body label.bg-court-500 { color: var(--sport-ink); border: 1px solid var(--sport-strong); background: var(--sport-panel); border-radius: 4px; }

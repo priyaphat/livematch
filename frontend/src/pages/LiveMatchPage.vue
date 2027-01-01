@@ -1,6 +1,8 @@
 <script setup>
 import { uiText, t } from '../i18n'
-import { Check, ClipboardList, Plus, Shuffle, Users, X } from '@lucide/vue'
+import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { Check, ClipboardList, Keyboard, Plus, Shuffle, Users, X } from '@lucide/vue'
+import QuickTeamModal from '../components/QuickTeamModal.vue'
 import { useWaitClock, waitMinutes } from '../waitTime'
 
 const props = defineProps([
@@ -11,8 +13,39 @@ const props = defineProps([
   'confirmPendingMatch',
   'cancelPendingMatch',
   'playerName',
-  'isSessionReadOnly'
+  'isSessionReadOnly',
+  'createQuickManualMatch'
 ])
+const quickOpen = ref(false)
+let spaceTimes = []
+function openQuickTeam() {
+  if (props.isSessionReadOnly || quickOpen.value || !props.createQuickManualMatch) return
+  quickOpen.value = true
+  spaceTimes = []
+}
+function handleQuickKey(event) {
+  const target = event.target
+  const interactive = target instanceof Element && target.closest('input, textarea, select, button, a, [contenteditable], [role="textbox"], [role="button"]')
+  const anotherDialog = props.ui?.showManualTeamModal || props.ui?.showCouponModal || props.ui?.showCoupleModal || document.querySelector('[role="dialog"][aria-modal="true"]')
+  if (event.defaultPrevented || event.isComposing || event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || interactive || anotherDialog || quickOpen.value || props.isSessionReadOnly || !props.createQuickManualMatch) {
+    spaceTimes = []
+    return
+  }
+  if (event.code !== 'Space' && event.key !== ' ') {
+    spaceTimes = []
+    return
+  }
+  event.preventDefault()
+  const now = Date.now()
+  spaceTimes = spaceTimes.filter(time => now - time <= 1000)
+  spaceTimes.push(now)
+  if (spaceTimes.length === 3) openQuickTeam()
+}
+onMounted(() => window.addEventListener('keydown', handleQuickKey))
+onBeforeUnmount(() => window.removeEventListener('keydown', handleQuickKey))
+watch(() => props.isSessionReadOnly, readOnly => {
+  if (readOnly) { quickOpen.value = false; spaceTimes = [] }
+})
 const waitClock = useWaitClock()
 const playerLabel = (id) => {
   const name = props.playerName(id)
@@ -30,6 +63,9 @@ const teamPlayerIds = (match, side) => (side === 'A' ? [match.a1, match.a2] : [m
     <header class="match-page-heading">
       <div><p class="match-section-kicker">{{ state.session?.name || 'Session' }}</p><h1>{{ uiText('จัดคู่แข่งขัน') }}</h1><p class="match-heading-detail">{{ state.pending.length }} {{ uiText('คู่รอยืนยัน · จัดทีมและสุ่มคู่ก่อนลงคิว') }}</p></div>
       <div class="match-heading-actions">
+      <button v-if="createQuickManualMatch" type="button" class="inline-flex h-11 items-center gap-2 rounded-md border border-court-200 bg-court-500/10 px-3 font-semibold text-court-700 disabled:opacity-45 dark:text-court-300" :disabled="isSessionReadOnly" @click="openQuickTeam">
+        <Keyboard class="h-4 w-4" />{{ t('สร้างทีมเร็ว', 'Quick team') }}<kbd class="hidden text-xs sm:inline">Space ×3</kbd>
+      </button>
       <button class="inline-flex h-11 items-center gap-2 rounded-md border border-stone-200 bg-white px-4 font-semibold disabled:cursor-not-allowed disabled:opacity-45 dark:border-stone-700 dark:bg-stone-900" :disabled="isSessionReadOnly" @click="ui.showManualTeamModal = true">
         <Plus class="h-4 w-4" />
         {{ uiText('สร้างทีม') }}
@@ -85,5 +121,6 @@ const teamPlayerIds = (match, side) => (side === 'A' ? [match.a1, match.a2] : [m
         </div>
       </article>
     </div>
+    <QuickTeamModal v-if="quickOpen" :state="state" :create-team="createQuickManualMatch" :is-session-read-only="isSessionReadOnly" @close="quickOpen = false" />
   </section>
 </template>
